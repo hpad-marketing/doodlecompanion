@@ -45,10 +45,53 @@ export const LIGHT_PRESETS = [
 
 export const LIT = {
   litShade: { value: 0 }, litP: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }, litI: { value: [0, 0, 0] }, litR: { value: [1, 1, 1] },
+  litDots: { value: 0 }, litHeight: { value: 1 },
   litAmb: { value: AMBIENT }, litCast: { value: 0 }, litMap: { value: null }, litMat: { value: new THREE.Matrix4() }, litInk: { value: new THREE.Color('#1F1F1D') },
 };
 
-export const litPars = `uniform float litShade, litAmb, litCast; uniform vec3 litP[3]; uniform float litI[3]; uniform float litR[3]; uniform sampler2D litMap; uniform mat4 litMat; uniform vec3 litInk;
+export const previewLook = id => id === 'craft-clay' ? 1 : ['ink-mustard', 'clay', 'cel', 'vinyl', 'felt', 'plush', 'paper', 'ceramic'].indexOf(id);
+
+export function clayUniforms(look, params = {}) {
+  const craft = look === 'craft-clay';
+  return {
+    clayShape: { value: new THREE.Vector4(params.roughness ?? (craft ? .55 : .85),
+      craft ? (params.print_dent ?? .5) * (params.bump_strength ?? 1) : params.dents ?? .7,
+      (craft ? params.fingerprint_size ?? 1 : params.dentSize ?? 1) / Math.max(.01, params.pattern_scale ?? 1),
+      craft ? (params.tone_variation ?? .25) : params.wobble ?? .12) },
+    clayFinish: { value: new THREE.Vector4(craft ? params.subsurface ?? .35 : params.glow ?? .12,
+      params.specular ?? .35, params.fingerprint_depth ?? 0, params.micro_grain ?? .25) }
+  };
+}
+
+export const lookPars = `uniform float surfaceLook;
+uniform vec4 clayShape, clayFinish;
+vec3 previewSurface(vec3 color, vec3 normal, vec3 point) {
+  if (surfaceLook < 0.5) return color;
+  vec3 key = normalize(vec3(-0.45, -0.55, 0.85));
+  vec3 eye = normalize(cameraPosition - point);
+  float diffuse = max(0.0, dot(normal, key));
+  float glint = max(0.0, dot(normal, normalize(key + eye)));
+  vec3 cell = floor(point * (surfaceLook == 5.0 ? 210.0 : 420.0));
+  float grain = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) - 0.5;
+  if (surfaceLook == 2.0) return color * (diffuse > 0.55 ? 1.08 : diffuse > 0.22 ? 0.72 : 0.43);
+  if (surfaceLook == 3.0) return color * (0.58 + 0.42 * diffuse) + 0.38 * pow(glint, 31.0);
+  if (surfaceLook == 4.0 || surfaceLook == 5.0) {
+    float rim = pow(1.0 - max(0.0, dot(normal, eye)), 2.0);
+    return color * (0.68 + 0.22 * diffuse + 0.24 * rim + 0.24 * grain);
+  }
+  if (surfaceLook == 6.0) return color * (0.86 + 0.13 * diffuse + 0.22 * grain);
+  if (surfaceLook == 7.0) return color * (0.66 + 0.36 * diffuse) + 0.58 * pow(glint, 63.0);
+  vec3 q = point * (12.0 / max(.05, clayShape.z));
+  float textureHeight = sin(q.x + sin(q.z)) * sin(q.y - q.z * 0.7);
+  vec3 clayNormal = normalize(normal + (0.15 * clayShape.y) * vec3(cos(q.x + sin(q.z)), cos(q.y - q.z * 0.7), textureHeight));
+  float clayLight = max(0.0, dot(clayNormal, key));
+  float gloss = pow(glint, mix(80.0, 6.0, clamp(clayShape.x, 0.0, 1.0))) * (1.0 - clayShape.x) * clayFinish.y;
+  float ridges = sin(length(q) * 44.0) * textureHeight * clayFinish.z * .035;
+  return color * (0.56 + 0.50 * clayLight + clayShape.w * .28 * textureHeight +
+    clayFinish.w * .055 * grain + ridges + clayFinish.x * .19 * (1.0 - clayLight)) + gloss;
+}`;
+
+export const litPars = `uniform float litShade, litAmb, litCast, litDots, litHeight; uniform vec3 litP[3]; uniform float litI[3]; uniform float litR[3]; uniform sampler2D litMap; uniform mat4 litMat; uniform vec3 litInk;
 float litBand(vec3 N, vec3 P){
   if (litShade <= 0.0) return 0.0;
   float seen = 1.0;
@@ -62,17 +105,26 @@ float litBand(vec3 N, vec3 P){
     float a = litI[i] * min(2.5, litR[i] * litR[i] / (r * r)) * max(0.0, dot(N, d / r));
     v += i == 0 ? a * seen : a;
   }
-  return v < ${BAND_DARK.toFixed(2)} ? litShade : (v < ${BAND_MID.toFixed(2)} ? litShade * 0.45 : 0.0);
+  float band = v < ${BAND_DARK.toFixed(2)} ? 1.0 : (v < ${BAND_MID.toFixed(2)} ? 0.45 : 0.0);
+  if (litDots <= 0.0) return litShade * band;
+  vec2 grid = mat2(0.8660254, -0.5, 0.5, 0.8660254) * gl_FragCoord.xy * (litDots / litHeight);
+  float d = length(fract(grid) - 0.5);
+  float aa = min(0.12, 0.60 * litDots / litHeight);
+  float radius = 0.12 + 0.30 * band;
+  float dotMask = 1.0 - smoothstep(radius - aa, radius + aa, d);
+  return band > 0.0 ? dotMask * min(1.0, litShade * 2.5) : 0.0;
 }`;
 
 // the same bands on a flat MeshBasicMaterial (Bunny's body): colours and the onion skin keep working
 export function litBasic(mat) {
+  mat.userData.surfaceLook = { value: 0 };
+  Object.assign(mat.userData, clayUniforms());
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, LIT);
+    Object.assign(s.uniforms, LIT, { surfaceLook: mat.userData.surfaceLook, clayShape: mat.userData.clayShape, clayFinish: mat.userData.clayFinish });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLitN; varying vec3 vLitP;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvLitN = normalize(mat3(modelMatrix) * normal); vLitP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLitN; varying vec3 vLitP;\n' + litPars)
-      .replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight, litInk, litBand(normalize(gl_FrontFacing ? vLitN : -vLitN), vLitP));\n#include <opaque_fragment>');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLitN; varying vec3 vLitP;\n' + litPars + lookPars)
+      .replace('#include <opaque_fragment>', 'vec3 surfaceN = normalize(gl_FrontFacing ? vLitN : -vLitN); outgoingLight = mix(previewSurface(outgoingLight, surfaceN, vLitP), litInk, litBand(surfaceN, vLitP));\n#include <opaque_fragment>');
   };
   return mat;
 }
@@ -97,6 +149,7 @@ export const lightPos = (T, L, a, z = 1) => new THREE.Vector3(T.x + L.distance *
 // every frame: the bands and the light positions from the stage
 export function updateLit(view, stage, st) {
   const L = st.lighting, cast = !!(st.shadows || st.halftone), on = cast || !!L;
+  LIT.litDots.value = st.halftone ? 60 : 0;
   LIT.litShade.value = on ? (L?.shade ?? SHADE) : 0;
   LIT.litCast.value = on && cast ? 1 : 0;
   if (!on) return;

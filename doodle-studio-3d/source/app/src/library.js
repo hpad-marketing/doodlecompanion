@@ -156,7 +156,7 @@ export function setStage(ctx, patch, shotOnly = false) {
   ctx.pushUndo();
   for (const [k, v] of Object.entries(patch)) {
     if (k === 'set' && v !== target.set) delete target.setProps;   // pieces belong to their room
-    if (v == null || v === '' || v === false && k !== 'shadows') delete target[k]; else target[k] = v;
+    if (v == null || v === '' || v === false && k !== 'shadows' && k !== 'teethEnabled') delete target[k]; else target[k] = v;
   }
   ctx.changed();
   return { stage: stageOf(scene, project), scope: shotOnly ? project.code : 'scene' };
@@ -216,7 +216,6 @@ export function libraryPanel(ctx) {
   box.append(sel('Outfit', 'outfit', [['', 'None'], ...outfits.map(r => [r.data.outfit, r.name])], st.outfit, 'Brand black outfits from the clothing studio'));
   if (accs.length) box.append(h('div', { class: 'chips', title: 'Accessories: click to wear or take off' }, ...accs.map(r =>
     h('button', { 'aria-pressed': String((st.accessories || []).includes(r.data.accessory)), onclick: () => useItem(ctx, r, { shotOnly: ui.shotOnly }).then(rebuild) }, r.name))));
-  box.append(sel('Mouths', 'mouthSet', [['', 'Doodle Studio\'s own'], ...(lib?.mouthSets || []).map(m => [m.id, m.name])], st.mouthSet, 'Speech mouth set for lip sync'));
 
   // library
   box.append(h('h3', {}, 'Library'));

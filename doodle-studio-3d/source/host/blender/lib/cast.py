@@ -54,7 +54,7 @@ def setup(shot, cam, here, log):
             dst.collections = ['Bunny']
             dst.texts = ['DOODLE_STUDIO_RIG.json']
         col = dst.collections[0]
-        col.name = f'Costar {i + 1}'
+        col.name = entry.get('name') or '{} {}'.format(str(entry.get('character') or 'Character').title(), i + 1)
         bpy.context.scene.collection.children.link(col)
         # its own camera goes: everything (ink drivers included) follows this shot's camera
         for o in [o for o in bpy.data.objects if o not in before and o.type == 'CAMERA']:
@@ -70,12 +70,12 @@ def setup(shot, cam, here, log):
         text = next(t for t in bpy.data.texts if t not in before_t)
         meta = json.loads(text.as_string())
         root = bpy.data.objects.new(f'DS_costar{i + 1}', None)
-        bpy.context.scene.collection.objects.link(root)
+        col.objects.link(root)
         root.location = (float(entry.get('x', 0.75)), float(entry.get('y', 0.0)), 0.0)
         root.rotation_euler = (0.0, 0.0, math.radians(float(entry.get('turn', 0.0))))
         rig.parent = root
         objs = _objs(new)
-        c = {'name': entry.get('character', 'bunny'), 'rig': rig, 'settings': settings, 'meta': meta, 'S': meta['S'], 'root': root,
+        c = {'collection': col, 'name': entry.get('name') or entry.get('character', 'bunny'), 'rig': rig, 'settings': settings, 'meta': meta, 'S': meta['S'], 'root': root,
              'objs': objs, 'ears': collision.ear_vertex_sets(objs['head']), 'frames': entry.get('frames') or [], 'home': root.location.copy(),
              'pose_bones': [b for b in rig.pose.bones if not b.name.startswith(('MCH-', 'DEF-'))], 'hint': None, 'pushes': [], 'hide': entry.get('hide')}
         out.append(c)
@@ -119,7 +119,7 @@ def pose_frame(c, i, f, lead_settings, collide=True, floor=True):
         b.keyframe_insert('scale', frame=f, group=b.name)
     fb = rig.pose.bones.get('face')
     if fb is not None:
-        for k in ('expression', 'gaze', 'speech_mouth', 'blink', 'mouth_teeth', 'mouth_open', 'mouth_width', 'brow_l', 'brow_r'):
+        for k in ('expression', 'gaze', 'speech_mouth', 'blink', 'mouth_teeth', 'mouth_act', 'mouth_open', 'mouth_width', 'brow_l', 'brow_r'):
             if k in fb.keys():
                 fb.keyframe_insert(f'["{k}"]', frame=f, group='face')
 

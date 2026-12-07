@@ -52,12 +52,15 @@ export class MouthTracker {
     this.history.push(input); if (this.history.length > 3) this.history.shift();
     const sorted = [...this.history].sort((a,b) => a-b);
     const median = sorted[Math.floor((sorted.length-1)/2)];
-    const duration = this.level != null && median < this.level ? 100 : 75;
+    const gapRest = settings?.calibration?.rest?.gap ?? .018;
+    const closed = finite(sample.gap) && sample.gap <= gapRest + .012;
+    const duration = this.level != null && input < this.level ? 34 : 52;
     const alpha = this.last == null ? 1 : 1 - Math.exp(-clamp(now-this.last,0,200) / duration);
-    this.level = this.level == null ? median : this.level + alpha * (median-this.level); this.last = now;
+    const target = .72 * input + .28 * median;
+    this.level = closed ? 0 : this.level == null ? target : this.level + alpha * (target-this.level); this.last = now;
     this.widthHistory.push(mouthWidth(sample,settings)); if(this.widthHistory.length>3)this.widthHistory.shift();
     const sortedWidth=[...this.widthHistory].sort((a,b)=>a-b), targetWidth=sortedWidth[Math.floor((sortedWidth.length-1)/2)];
-    this.width = this.width == null ? targetWidth : this.width + alpha * (targetWidth-this.width);
+    this.width = this.width == null ? targetWidth : this.width + alpha * (.7*this.widthHistory.at(-1)+.3*targetWidth-this.width);
     return { value: 2, level: this.level, width: this.width, available: true, label: 'continuous' };
   }
 }
@@ -88,5 +91,5 @@ function mouthWidth(sample, settings = {}) {
     const lo = Math.max(p.ee.pucker || 0,p.ee.funnel || 0), hi = Math.max(p.oo.pucker || 0,p.oo.funnel || 0);
     if (hi-lo >= .12) return 1.5 - .95 * clamp((round-lo)/(hi-lo));
   }
-  return clamp(1 + stretch*.5 - round*.5,.5,1.6);
+  return clamp(1 + stretch*.5 - round*.8,.5,1.6);
 }

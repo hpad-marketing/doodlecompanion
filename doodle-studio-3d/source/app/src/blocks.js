@@ -73,6 +73,28 @@ export function remove(owner, len, id) {
   const list = ensure(owner, len), c = byId(owner, len, id);
   list.splice(list.indexOf(c), 1);
 }
+// Close the removed span on this character's track, including its animation layers.
+export function rippleRemove(owner, len, id, tracksList = []) {
+  const list = ensure(owner, len), clip = byId(owner, len, id);
+  const start = clip.start, end = Math.min(len, clip.end), duration = end - start;
+  if (duration <= 0) throw Error('This clip lies outside the shot');
+  remove(owner, len, id);
+  for (const later of list) {
+    if (later.start < end) continue;
+    later.start -= duration;
+    later.end -= duration;
+  }
+  for (const tracks of tracksList) {
+    for (const [key, keys] of Object.entries(tracks || {})) {
+      if (key.startsWith('cam.')) continue;
+      const remaining = keys.filter(k => k.f < start || k.f >= end)
+        .map(k => k.f >= end ? { ...k, f: k.f - duration } : k);
+      if (remaining.length) tracks[key] = remaining;
+      else delete tracks[key];
+    }
+  }
+  return start;
+}
 // put a block into a gap: fills from `f` up to the next block
 export function fillGap(owner, len, f) {
   const list = ensure(owner, len), at = Math.round(f);

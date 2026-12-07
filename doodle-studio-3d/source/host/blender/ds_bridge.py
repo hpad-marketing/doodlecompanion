@@ -80,6 +80,7 @@ meta = json.loads(bpy.data.texts['DOODLE_STUDIO_RIG.json'].as_string())
 S = meta['S']
 frames = shot['frames']
 n = len(frames)
+video_range = tuple(map(int, opts[opts.index('--range') + 1:opts.index('--range') + 3])) if '--range' in opts else None
 fps = int(shot.get('fps', 30))
 sc.render.fps = fps
 sc.frame_start = 1
@@ -174,8 +175,15 @@ if FLOOR:
     # the outline shell never sinks through the floor, whatever the camera (high shots push it down)
     collision.bind_shell_floor()
 unhold_bias = collision.hold_depth_bias() if FLOOR else (lambda: None)
-arm_fixes, solved, ahint = {}, [], None
-for i, vals in enumerate(frames):
+arm_fixes, solved, ahint = {}, list(frames), None
+# Standalone character ranges need only a short spring and cloth warm-up.
+# Staged shots and scene powers can depend on the full animation.
+bake_first, bake_last = 1, n
+if video_range and not (shot.get('stage') or shot.get('items') or shot.get('powers')):
+    bake_first = max(1, video_range[0] - 2 * fps)
+    bake_last = min(n, video_range[1] + constraints.EASE)
+for i in range(bake_first - 1, bake_last):
+    vals = frames[i]
     f = i + 1
     vals = constraints.prepare(vals, arm)
     if flag('--no-collide'):
@@ -209,7 +217,7 @@ for i, vals in enumerate(frames):
         ahint = afix or None
         if afix:
             arm_fixes[f] = afix
-    solved.append(vals)
+    solved[i] = vals
     if FLOOR:
         # floor collision (no stroke under the floor), measured after the camera so the ink
         # width is this frame's
@@ -223,7 +231,7 @@ for i, vals in enumerate(frames):
         b.keyframe_insert('location', frame=f, group=b.name)
         b.keyframe_insert('scale', frame=f, group=b.name)
     fb = arm.pose.bones['face']
-    for k in ('expression', 'gaze', 'speech_mouth', 'blink', 'mouth_teeth', 'mouth_open', 'mouth_width', 'brow_l', 'brow_r'):
+    for k in ('expression', 'gaze', 'speech_mouth', 'blink', 'mouth_teeth', 'mouth_act', 'mouth_open', 'mouth_width', 'brow_l', 'brow_r'):
         fb.keyframe_insert(f'["{k}"]', frame=f, group='face')
     if 'leg_reach' in arm:
         arm.keyframe_insert('["leg_reach"]', frame=f)
@@ -246,7 +254,7 @@ unhold_bias()
 if arm_fixes:
     print(f"rules: arm brought clear of the head on {len(arm_fixes)} frames", flush=True)
     try:
-        constraints.ease_fixes(arm, apply, solved, arm_fixes, objs, log)
+        constraints.ease_fixes(arm, apply, solved, arm_fixes, objs, log, bounds=(bake_first,bake_last))
     except Exception as e:
         print('rules: arm easing skipped:', e, flush=True)
 ups = [x for x in lifts if x['cm'] > 0.05]
@@ -354,15 +362,15 @@ for fc in compat.fcurves(arm):
             kp.interpolation = 'LINEAR' if continuous else 'CONSTANT'
 
 if not flag('--no-springs') and n > 1:
-    dynamics.bake_springs(arm, 1, n, fps=fps, ear_weight=shot.get('earWeight', 50))
+    dynamics.bake_springs(arm, bake_first, bake_last, fps=fps, ear_weight=shot.get('earWeight', 50))
     for c in cast:
-        dynamics.bake_springs(c['rig'], 1, n, fps=fps, ear_weight=shot.get('earWeight', 50))
+        dynamics.bake_springs(c['rig'], bake_first, bake_last, fps=fps, ear_weight=shot.get('earWeight', 50))
 
 if FLOOR:
     # one last look at every frame as it will render: no stroke under the floor
-    fix = collision.floor_settle(arm, objs, range(1, n + 1))
+    fix = collision.floor_settle(arm, objs, range(bake_first, bake_last + 1))
     for c in cast:
-        fix = max(fix, collision.floor_settle(c['rig'], c['objs'], range(1, n + 1)))
+        fix = max(fix, collision.floor_settle(c['rig'], c['objs'], range(bake_first, bake_last + 1)))
     if fix > 0.002:
         print(f'floor: settled by up to {fix * 100:.1f} cm after the bake', flush=True)
     sc.frame_set(1)
@@ -370,8 +378,8 @@ if FLOOR:
 cloth_mods = [(ob, m) for ob in bpy.data.objects for m in ob.modifiers if m.type == 'CLOTH']
 for ob, m in cloth_mods:
     m.show_render = m.show_viewport = not flag('--no-cloth')
-    m.point_cache.frame_start = 1
-    m.point_cache.frame_end = n
+    m.point_cache.frame_start = bake_first
+    m.point_cache.frame_end = bake_last
 if not flag('--no-cloth') and cloth_mods and n > 1:
     for ob, m in cloth_mods:
         with bpy.context.temp_override(scene=sc, active_object=ob, point_cache=m.point_cache):
@@ -423,16 +431,19 @@ if flag('--check'):
     json.dump({'frames': report, 'shot': shot_report, 'violations': viol}, open(os.path.join(out_dir, 'rules.json'), 'w'), indent=1)
     print('RULES', 'PASS' if not viol else f'FAIL ({len(bad)} frames' + (', see-through pieces' if shot_report['see_through'] else '') + ')')
 
+if save or LIVE:
+    import outliner
+    outliner.organize(sc, shot, arm, cam, cast)
+
 if save:
     bpy.ops.wm.save_as_mainfile(filepath=save, copy=True)
 
 if previz:
     sc.render.engine = 'BLENDER_WORKBENCH'   # the stage may have switched engines
-rng = opts[opts.index('--range') + 1:opts.index('--range') + 3] if '--range' in opts else None
 if '--scale' in opts:
     sc.render.resolution_percentage = int(opts[opts.index('--scale') + 1])
-if rng:
-    sc.frame_start, sc.frame_end = int(rng[0]), int(rng[1])
+if video_range:
+    sc.frame_start, sc.frame_end = video_range
 if '--frames' in opts:
     for fr in [int(x) for x in opts[opts.index('--frames') + 1].split(',')]:
         sc.frame_set(fr)

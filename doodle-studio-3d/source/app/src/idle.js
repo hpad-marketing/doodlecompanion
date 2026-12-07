@@ -10,8 +10,8 @@
 //  - Blender's ear springs and collision solver still run on top, so a twitch gets
 //    real follow-through and can never cut into the head
 
-export const IDLE_DEFAULT = { blink: false, blinkEvery: 4, twitch: false, twitchEvery: 7, seed: 1, earWeight: 50 };
-export const IDLE_RANGE = { blinkEvery: [1.5, 12], twitchEvery: [2, 30], seed: [1, 9999], earWeight: [0, 100] };
+export const IDLE_DEFAULT = { blink: false, blinkEvery: 4, twitch: false, twitchEvery: 7, seed: 1, earWeight: 50, breathe: false, sway: false, glance: false, motionAmount: 40, arms: true };
+export const IDLE_RANGE = { blinkEvery: [1.5, 12], twitchEvery: [2, 30], seed: [1, 9999], earWeight: [0, 100], motionAmount: [0, 100] };
 
 // How each character twitches. Bunny and the Koala flick an ear outward; the Frog has
 // eye bumps instead of ears, so its bump pops up and settles (scale + squash tracks).
@@ -21,7 +21,9 @@ export const CHARACTERS = {
   frog: { label: 'Frog', twitch: 'bumps', scale: [7, 11], squash: [-8, -5] },
 };
 const TRACK_DEFAULT = { earLScale: 100, earRScale: 100 };
-const LIMIT = { earLFold: [-35, 35], earRFold: [-35, 35], earLForward: [-35, 35], earRForward: [-35, 35],
+export const IDLE_MOTION_IDS = ['breath', 'idleHipSway', 'headYaw', 'headNod', 'armL', 'armR', 'armLForward', 'armRForward', 'elbowL', 'elbowR'];
+const SWAY_GUARDS = ['bodyTilt','bodyRot','torsoBow','torsoTwist'];
+const LIMIT = { armL:[0,140], armR:[0,140], armLForward:[-45,100], armRForward:[-45,100], elbowL:[0,120], elbowR:[0,120], breath: [0,90], idleHipSway: [-2.4,2.4], headYaw: [-45,45], headNod: [-25,25], earLFold: [-35, 35], earRFold: [-35, 35], earLForward: [-35, 35], earRForward: [-35, 35],
   earLScale: [50, 150], earRScale: [50, 150], earLSquash: [-50, 12], earRSquash: [-50, 12] };
 
 // Faces that must not blink: their eyes are already shut, squeezed or drawn as
@@ -50,7 +52,7 @@ function hash(s) {
 export function idleOf(shot) {
   return { ...IDLE_DEFAULT, ...(shot.idle || {}) };
 }
-export const idleOn = shot => !!(shot.idle && (shot.idle.blink || shot.idle.twitch));
+export const idleOn = shot => shot.idle?.arms !== false || !!(shot.idle && (shot.idle.blink || shot.idle.twitch || shot.idle.breathe || shot.idle.sway || shot.idle.glance));
 
 // A paused viewport has its own clock. These overrides never enter the shot or
 // its keys; playback and exports continue to use the seeded timeline layer.
@@ -81,14 +83,18 @@ export class IdlePreview {
     }
     delete idle.blink;
     if (this.blinkStage >= 0) idle.blink = shape[this.blinkStage][0];
-    for (const [id, v] of Object.entries(values)) if (/^ear/.test(id)) {
+    for (const [id, v] of Object.entries(values)) if (/^ear/.test(id) || IDLE_MOTION_IDS.includes(id) || SWAY_GUARDS.includes(id)) {
       if (this.previous[id] != null && Math.abs(v - this.previous[id]) > .25) this.busy[id] = now + 350;
       this.previous[id] = v;
     }
+    if (SWAY_GUARDS.some(id => shot.tracks?.[id]?.length ||
+      shot.layers?.some(layer => layer.on !== false && layer.tracks?.[id]?.length) ||
+      this.busy[id] > now)) delete idle.idleHipSway;
     for (const [id, v] of Object.entries(idle)) {
       if (id === 'blink') {
         if ((!Number(values.blink) || trackedBlink) && !NO_BLINK.test(faceNames[Math.round(values.expression)] || '')) result.blink = Math.max(v, Number(values.blink) || 0);
       } else if (!(this.busy[id] > now)) {
+        if (IDLE_MOTION_IDS.includes(id) && (shot.tracks?.[id]?.length || shot.layers?.some(layer => layer.on !== false && layer.tracks?.[id]?.length))) continue;
         const base = TRACK_DEFAULT[id] ?? 0, [lo, hi] = LIMIT[id];
         result[id] = Math.max(lo, Math.min(hi, (values[id] ?? base) + v - base));
       }
@@ -105,7 +111,7 @@ export function idleLayer(shot, fps, valueAt, faceNames = [], character = 'bunny
   const o = idleOf(shot), n = shot.length;
   const frames = Array.from({ length: n }, () => null);
   const events = [];
-  if (!o.blink && !o.twitch) return { frames, events };
+  if (!idleOn(shot)) return { frames, events };
   const ch = CHARACTERS[character] || CHARACTERS.bunny;
   const sec = s => Math.max(1, Math.round(s * fps));
   const put = (f, id, v) => { if (f >= 0 && f < n) (frames[f] ||= {})[id] = v; };
@@ -196,6 +202,42 @@ export function idleLayer(shot, fps, valueAt, faceNames = [], character = 'bunny
         events.push({ f, kind: 'twitch', sides: sides.join('') });
       }
       f += sec(o.twitchEvery * (0.5 + 1.1 * rnd()));
+    }
+  }
+  const strength = Math.max(0, Math.min(1, o.motionAmount / 100));
+  if (strength && (o.breathe || o.sway || o.glance || o.arms)) {
+    const rnd = mulberry32(hash(`${o.seed}|${shot.uid}|body`));
+    const phase = rnd() * Math.PI * 2;
+    const rate = 3.3 + rnd() * .9;
+    const free = id => !shot.tracks?.[id]?.length &&
+      !shot.layers?.some(layer => layer.on !== false && layer.tracks?.[id]?.length);
+    const add = (id, f, delta) => {
+      const [lo, hi] = LIMIT[id];
+      put(f, id, Math.max(lo, Math.min(hi, valueAt(id, f) + delta * strength)));
+    };
+    const breaths = o.breathe && free('breath');
+    const sway = o.sway && SWAY_GUARDS.every(free);
+    const armIds = ['armL','armR','armLForward','armRForward','elbowL','elbowR'];
+    const idleArms = o.arms && armIds.filter(free);
+    const yaw = o.glance && free('headYaw'), nod = o.glance && free('headNod');
+    for (let f = 0; f < n; f++) {
+      const t = f / fps;
+      if (breaths) add('breath', f, 22 * (.5 + .5 * Math.sin(t * 2 * Math.PI / rate + phase)));
+      if (sway) add('idleHipSway', f, 2.4 * Math.sin(t * 1.15 + phase));
+      if (idleArms) for (const id of idleArms) {
+        const side = id.includes('L') ? 0 : 1;
+        const wave = .5+.5*Math.sin(t*(.92+.12*side)+phase+side*1.9);
+        add(id, f, (id.startsWith('elbow') ? 8 : id.endsWith('Forward') ? 7 : 4) * wave);
+      }
+    }
+    if (yaw || nod) for (let start = sec(.65 + rnd() * 1.1); start < n; start += sec(2.8 + rnd() * 3.4)) {
+      const span = sec(.85 + rnd() * .45), direction = rnd() < .5 ? -1 : 1;
+      if (start + span >= n) break;
+      for (let i = 0; i < span; i++) {
+        const envelope = Math.sin(Math.PI * i / span) ** 2;
+        if (yaw) add('headYaw', start+i, direction * 6 * envelope);
+        if (nod) add('headNod', start+i, 2.5 * envelope);
+      }
     }
   }
   return { frames, events };

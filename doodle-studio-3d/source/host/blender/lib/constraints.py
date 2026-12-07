@@ -231,12 +231,12 @@ ARM_BONES = ('upper_arm_fk', 'forearm_fk', 'hand_fk')
 EASE = 4   # frames to ease a correction in before it starts and out after it ends
 
 
-def ease_fixes(rig, apply, frames_vals, fixes, objs, log=None):
+def ease_fixes(rig, apply, frames_vals, fixes, objs, log=None, bounds=None):
     """A correction that starts or stops on one frame would pop the arm. Spread each one over
     EASE frames either side (smoothstep), re-keying only the arm bones (the root keeps its floor
     lift). A ramp frame that would bring the hand into the head keeps its own pose."""
     sc = bpy.context.scene
-    n = len(frames_vals)
+    first, last = bounds or (1, len(frames_vals))
     eased = 0
     for side in 'LR':
         fixed = {f: fx[side] for f, fx in fixes.items() if side in fx}
@@ -244,7 +244,7 @@ def ease_fixes(rig, apply, frames_vals, fixes, objs, log=None):
             continue
         bones = [rig.pose.bones.get(f'{b}.{side}') for b in ARM_BONES]
         bones = [b for b in bones if b is not None]
-        for f in range(1, n + 1):
+        for f in range(first, last + 1):
             if f in fixed:
                 continue
             near = [(abs(f - g), g) for g in fixed if abs(f - g) <= EASE]

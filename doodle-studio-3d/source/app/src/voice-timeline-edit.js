@@ -1,6 +1,6 @@
-// Sample-accurate, fixed-timing voice edits. No input arrays are modified.
+// Sample-accurate voice edits scoped to the active shot. No input arrays are modified.
 export async function readTimelineVoice(api,path){
-  const {data}=await api('read-audio',{path}),bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0)),view=new DataView(bytes.buffer);let rate=48000,format=0,bits=0,count=0,align=0,payload=null;
+  const bytes=new Uint8Array(await api('read-audio',{path,binary:true})),view=new DataView(bytes.buffer);let rate=48000,format=0,bits=0,count=0,align=0,payload=null;
   const tag=at=>String.fromCharCode(...bytes.subarray(at,at+4));
   if(tag(0)==='RIFF'&&tag(8)==='WAVE')for(let at=12;at+8<=bytes.length;){const size=view.getUint32(at+4,true);if(tag(at)==='fmt '&&size>=16&&at+24<=bytes.length){format=view.getUint16(at+8,true);count=view.getUint16(at+10,true);const sr=view.getUint32(at+12,true);if(sr>=8000&&sr<=192000)rate=sr;align=view.getUint16(at+20,true);bits=view.getUint16(at+22,true);if(format===65534&&size>=40&&at+48<=bytes.length)format=view.getUint16(at+32,true);}if(tag(at)==='data')payload={at:at+8,size:Math.min(size,bytes.length-at-8)};at+=8+size+(size%2);}
   // Decode PCM directly: browser decoders can renormalize integer samples.
@@ -19,7 +19,17 @@ export function timelineVoiceEdit(channels,rate,{action,from=0,to=0,at=from,scop
   if(action!=='paste'&&b<=a)throw Error('Drag across the Voice waveform to select a section first.');
   const copy=()=>{const end=Math.min(length,b);if(end<=a)throw Error('The selection contains no recorded audio.');return {rate,channels:channels.map(c=>c.slice(a,end))};};
   if(action==='copy')return {clipboard:copy()};
-  if(!['cut','delete','trim','paste'].includes(action))throw Error('Unknown voice edit.');
+  if(!['cut','delete','ripple-delete','trim','paste'].includes(action))throw Error('Unknown voice edit.');
+  if(action==='ripple-delete'){
+    const end=Math.min(length,hi),cutEnd=Math.min(length,b);
+    if(cutEnd<=a)throw Error('The selection contains no recorded audio.');
+    return {channels:channels.map(channel=>{
+      const result=channel.slice();
+      result.copyWithin(a,cutEnd,end);
+      result.fill(0,end-(cutEnd-a),end);
+      return result;
+    }),from:a/rate,to:cutEnd/rate};
+  }
   const copied=action==='cut'?copy():null;
   let offset=0,count=0;
   if(action==='paste'){if(!clipboard?.channels?.[0]?.length)throw Error('Copy some voice audio first.');if(clipboard.rate!==rate)throw Error('Resample the clipboard before pasting.');offset=Math.max(lo,Math.min(hi,Math.round(at*rate)));count=Math.min(clipboard.channels[0].length,Math.max(0,hi-offset));if(!count)throw Error('Move the playhead inside the shot before pasting.');}

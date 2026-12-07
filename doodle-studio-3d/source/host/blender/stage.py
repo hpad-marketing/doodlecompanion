@@ -18,6 +18,9 @@ import bpy
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+from plant_geometry import connect_plant_leaves
+
+
 def _library():
     """The Doodle Library add-on: the copy installed in Blender first (it matches the
     library on disk), then the copy that ships with Doodle Studio 3D."""
@@ -39,13 +42,17 @@ def _library():
 
 def needed(shot):
     st = shot.get('stage') or {}
-    return bool(shot.get('items') or any(st.get(k) for k in ('set', 'time', 'sky', 'sun', 'shadows', 'halftone', 'lighting', 'outfit', 'accessories', 'mouthSet')))
+    return bool(shot.get('items') or any(st.get(k) for k in ('set', 'time', 'sky', 'sun', 'shadows', 'halftone', 'lighting', 'outfit', 'accessories', 'mouthSet', 'teethEnabled')))
 
 
 def setup(shot, log):
     """Build the stage before the pose is keyed (outfits re-bind to the rig, sets load
     their sit spots). Returns the items to place after keying."""
     st = shot.get('stage') or {}
+    arm = next((o for o in bpy.context.scene.objects
+                if o.type == 'ARMATURE' and o.pose.bones.get('face')), None)
+    if arm:
+        arm.pose.bones['face']['ds_teeth_enabled'] = int(st.get('teethEnabled') is not False)
     if not needed(shot):
         return []
     dl = _library()
@@ -55,6 +62,8 @@ def setup(shot, log):
         if cam is not None and cam.data.type != 'PERSP':
             cam.data.type = 'PERSP'  # the set inks itself for this camera instead of adding its own
         dl.switch_set(st['set'], keep_choices=False)
+        for ob in bpy.context.scene.objects:
+            connect_plant_leaves(ob)
         for pid, on in (st.get('setProps') or {}).items():
             try:
                 dl.set_prop(pid, bool(on))
@@ -76,7 +85,7 @@ def setup(shot, log):
         if st['sun'].get('energy') is not None and sun.data:
             sun.data.energy = float(st['sun']['energy'])
     if st.get('halftone'):
-        done.append('halftone %d materials' % halftone(int(st.get('halftone_cells') or 90)))
+        done.append('halftone %d materials' % halftone(int(st.get('halftone_cells') or 60)))
     # an id that isn't in this library (a typo, or a piece only on another PC) is skipped, never fatal (B10)
     if st.get('outfit'):
         try:
@@ -86,14 +95,18 @@ def setup(shot, log):
             log(f'stage: no outfit "{st["outfit"]}" in the library, skipped (library_list category outfit)')
     for acc in st.get('accessories') or []:
         try:
+            acc = {'squareglasses': 'glasses_square', 'roundglasses': 'glasses_round'}.get(acc, acc)
             dl.insert('accessory-' + acc)
         except KeyError:
             log(f'stage: no accessory "{acc}" in the library, skipped')
-    if st.get('mouthSet'):
+    if st.get('mouthSet') not in (None, '', 'builtin'):
         # a set from mouths/mouth_sets.json by its id (mouths-bouncy, ...)
         from doodle_library import faces
-        faces.use_mouth_set({'id': 'mouthset-' + st['mouthSet'], 'data': {'set': st['mouthSet']}})
-        done.append('mouths ' + st['mouthSet'])
+        try:
+            faces.use_mouth_set({'id': 'mouthset-' + st['mouthSet'], 'data': {'set': st['mouthSet']}})
+            done.append('mouths ' + st['mouthSet'])
+        except (KeyError, ValueError, FileNotFoundError) as exc:
+            log(f'stage: mouth set unavailable: {exc}')
     log('stage: ' + (', '.join(done) or 'light only'))
     return [dict(i) for i in shot.get('items') or []]
 
@@ -118,7 +131,7 @@ def move_pieces(pieces):
     return n
 
 
-def halftone(cells=90):
+def halftone(cells=60):
     """Comic-book halftone: inside the toon materials, the cel-shadow factor is multiplied by a
     screen-space dot grid (Window coordinates), so shadows print as ink dots. Opt-in."""
     sc = bpy.context.scene
@@ -140,7 +153,11 @@ def halftone(cells=90):
         nt.links.new(tc.outputs['Window'], grid.inputs[0])
         frac = nt.nodes.new('ShaderNodeVectorMath')
         frac.operation = 'FRACTION'
-        nt.links.new(grid.outputs[0], frac.inputs[0])
+        rotate = nt.nodes.new('ShaderNodeVectorRotate')
+        rotate.rotation_type = 'Z_AXIS'
+        rotate.inputs['Angle'].default_value = -0.5235987756
+        nt.links.new(grid.outputs[0], rotate.inputs['Vector'])
+        nt.links.new(rotate.outputs[0], frac.inputs[0])
         centre = nt.nodes.new('ShaderNodeVectorMath')
         centre.operation = 'SUBTRACT'
         centre.inputs[1].default_value = (0.5, 0.5, 0.0)
@@ -154,7 +171,7 @@ def halftone(cells=90):
         nt.links.new(flat.outputs[0], dist.inputs[0])
         dot = nt.nodes.new('ShaderNodeMath')
         dot.operation = 'LESS_THAN'
-        dot.inputs[1].default_value = 0.34
+        dot.inputs[1].default_value = 0.40
         nt.links.new(dist.outputs['Value'], dot.inputs[0])
         both = nt.nodes.new('ShaderNodeMath')
         both.operation = 'MULTIPLY'
@@ -231,6 +248,8 @@ def place(items, log):
                 hold = it.get('hold')
                 side = hold if hold in ('L', 'R') else None
                 ob = dl.insert(it['id'], frame=f, hold=False, location=it.get('at'))
+                if ob is not None:
+                    connect_plant_leaves(ob, it['id'])
                 if hold and ob is not None:
                     fit_to_hand(ob, side or 'R', log)
                     from doodle_library import grips

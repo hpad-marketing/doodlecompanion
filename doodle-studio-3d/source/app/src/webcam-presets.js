@@ -1,7 +1,7 @@
 import { GESTURES as BODY } from './reels.js';
 export const BODY_NAMES = { rest: 'Rest', open: 'Open arms', point: 'Point', chest: 'Hand to chest', shrug: 'Shrug', cheer: 'Celebrate', count: 'Explain', lean: 'Lean in', stop: 'Stop', slump: 'Slump' };
 export const bodyValues = key => ({ ...BODY.rest, headYaw: 0, torsoTwist: 0, bodyTilt: 0, wristL: 0, wristR: 0, ...BODY[key] });
-export const FACE_IDS = new Set(['headForward', 'expression', 'blink', 'gaze', 'mouth', 'mouthOpen', 'mouthWidth', 'mouthTeeth', 'browL', 'browR', 'speechMode']);
+export const FACE_IDS = new Set(['headForward', 'expression', 'blink', 'gaze', 'mouth', 'mouthOpen', 'mouthWidth', 'mouthTeeth', 'mouthAct', 'browL', 'browR', 'speechMode']);
 export function valuesForMode(values, mode) {
   return Object.fromEntries(Object.entries(values).filter(([id]) => mode === 'face' ? FACE_IDS.has(id) : mode === 'body' ? !FACE_IDS.has(id) : true));
 }

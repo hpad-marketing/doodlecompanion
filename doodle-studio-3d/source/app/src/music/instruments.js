@@ -10,7 +10,7 @@ const T = () => window.Tone;
 
 export const CATS = [['keys', 'Keys'], ['mallets', 'Bells & mallets'], ['organ', 'Organ'], ['guitar', 'Guitars'], ['bass', 'Bass'], ['strings', 'Strings'], ['ensemble', 'Choir & orchestra'], ['brass', 'Brass'], ['reed', 'Sax & reeds'], ['pipe', 'Flutes'], ['synth', 'Synths'], ['pad', 'Pads'], ['fx', 'Synth FX'], ['world', 'World'], ['perc', 'Percussion'], ['sfx', 'Sound effects'], ['drums', 'Drum kits'], ['voice', 'Characters sing'], ['mine', 'Your sounds']];
 const GM_CAT = ['keys', 'mallets', 'organ', 'guitar', 'bass', 'strings', 'ensemble', 'brass', 'reed', 'pipe', 'synth', 'pad', 'fx', 'world', 'perc', 'sfx'];
-const nice = s => s.replace(/_/g, ' ').replace(/\b1\b/, '').replace(/\s+/g, ' ').trim().replace(/^./, c => c.toUpperCase());
+const nice = s => s.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 
 let gmIndex = null, gmNames = [], downloaded = {};
 export async function loadCatalog(api) {
@@ -48,6 +48,15 @@ export function catalog() {
   return out;
 }
 export const instName = id => catalog().find(c => c.id === id)?.name || (id.startsWith('smp:') ? 'Sample: ' + id.split(/[\\/]/).pop() : id);
+export function drumVoice(track, pad) {
+  const voice = track?.padVoices?.[pad];
+  return Number.isInteger(voice) && voice >= -1 && voice < PADS.length ? voice : pad;
+}
+export function drumLabel(track, pad) {
+  if (pad === -1) return 'Silent';
+  if (track.inst !== 'kit:user') return PADS[pad];
+  return track.samples?.[pad]?.split(/[\\/]/).pop() || `Pad ${pad + 1} (empty)`;
+}
 export const gmReady = n => !!gmIndex?.[n] || !!downloaded[n];
 
 // ---------------------------------------------------------------- shared sample buffers (so offline bounces reuse them)
@@ -124,9 +133,23 @@ export function makeInstrument(id, { api, track } = {}) {
   } else if (kind === 'kit') {
     inst.drum = true;
     const kit = makeKit(name, out, api, track);
-    inst.ready = kit.ready; extra.push(kit);
-    inst.on = (n, v, time) => kit.hit(n - PAD_BASE, v, time ?? Tone.immediate());
-    inst.hit = (n, v, time) => kit.hit(n - PAD_BASE, v, time);
+    extra.push(kit);
+    const replacements = new Map();
+    for (let pad = 0; pad < PADS.length; pad++) {
+      const voice = drumVoice(track, pad);
+      if (voice < 0 || voice === pad) continue;
+      // A replacement can land on the same beat as the original voice.
+      const replacement = makeKit(name, out, api, track);
+      replacements.set(pad, replacement);
+      extra.push(replacement);
+    }
+    inst.ready = Promise.all(extra.map(k => k.ready));
+    inst.hit = (n, v, time) => {
+      const pad = n - PAD_BASE, voice = drumVoice(track, pad);
+      if (voice < 0) return;
+      (replacements.get(pad) || kit).hit(voice, v, time);
+    };
+    inst.on = (n, v, time) => inst.hit(n, v, time ?? Tone.immediate());
   }
   return inst;
 }

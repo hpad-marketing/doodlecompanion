@@ -10,13 +10,13 @@ is not drawn here: the editor lays it over the joined video as PNGs.
 
 Each stroke is an ink curve one Bunny line wide (screen-true where it is placed). It draws on
 stroke after stroke over `build` frames and boils like a hand-drawn line: three wobbled shape
-keys, one every `boil` frames, cycling. Brand colours only, no fills.
+keys, one every `boil` frames, cycling. Filled shapes reveal when their stroke completes.
 """
 import math
 import random
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 import compat
 import powers
@@ -83,7 +83,9 @@ def one(i, d, cam, mats, log):
     sc = bpy.context.scene
     sc.frame_set(f0)
     wpp = powers._world_per_px(cam, at)
-    radius = powers._ink_px() * wpp / 2
+    brush = d.get('brushWidth')
+    scale = max(1, min(64, float(brush))) / 12.73 if isinstance(brush, (int, float)) else 1
+    radius = powers._ink_px() * scale * wpp / 2
     strokes = [[(at + r * (x * h) + u * (y * h)) for x, y in st] for st in _local(d)]
     local = [[(x * h, y * h) for x, y in st] for st in _local(d)]
     lens = [_length([tuple(p) for p in st]) for st in strokes]
@@ -96,15 +98,24 @@ def one(i, d, cam, mats, log):
     rnd = random.Random(str(d.get('id', i)))
     mat = mats['mustard'] if d.get('colour') == 'mustard' else mats['ink']
     done = 0.0
+    filled = bool(d.get('fill'))
     for k, pts in enumerate(strokes):
+        if filled and len(pts) < 3:
+            continue
         name = f'DS_drawing{i}_{k}'
         cu = bpy.data.curves.new(name, 'CURVE')
-        cu.dimensions = '3D'
+        cu.dimensions = '2D' if filled else '3D'
         sp = cu.splines.new('POLY')
         sp.points.add(len(pts) - 1)
+        if filled:
+            basis = Matrix((r, u, r.cross(u).normalized())).transposed().to_4x4()
+            basis.translation = at
+            pts = [Vector((x, y, 0)) for x, y in local[k]]
+            sp.use_cyclic_u = True
+            cu.fill_mode = 'BOTH'
         for j, p in enumerate(pts):
             sp.points[j].co = (p.x, p.y, p.z, 1.0)
-        cu.bevel_depth = radius
+        cu.bevel_depth = 0 if filled else radius
         cu.bevel_resolution = 2
         cu.use_fill_caps = True
         try:
@@ -112,7 +123,10 @@ def one(i, d, cam, mats, log):
         except (AttributeError, TypeError):
             pass
         ob = powers._link(bpy.data.objects.new(name, cu))
+        ob['ds_drawing_index'] = i
         ob.data.materials.append(mat)
+        if filled:
+            ob.matrix_world = basis
         # draw on: this stroke's share of the build, in order
         a = f0 + build * done / total
         b = f0 + build * (done + lens[k]) / total
@@ -127,6 +141,8 @@ def one(i, d, cam, mats, log):
                 for kp in fc.keyframe_points:
                     kp.interpolation = 'LINEAR'
         # hidden before it starts and after `until`
+        if filled and until is not None and start >= int(until) + 1:
+            start = int(until) + 1
         ob.hide_render = start > 1
         ob.keyframe_insert('hide_render', frame=1)
         if start > 1:
@@ -144,7 +160,7 @@ def one(i, d, cam, mats, log):
                 kb = ob.shape_key_add(name=f'boil{v}', from_mix=False)
                 off = _wobble(local[k], amp, wave, rnd)
                 for j, (ox, oy) in enumerate(off):
-                    q = pts[j] + r * ox + u * oy
+                    q = pts[j] + (Vector((ox, oy, 0)) if filled else r * ox + u * oy)
                     kb.data[j].co = q
                 keys.append(kb)
             for v, kb in enumerate(keys):

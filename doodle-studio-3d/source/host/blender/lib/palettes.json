@@ -7,21 +7,21 @@
    "theory": "One hue: the Doodle Studio mustard and ink",
    "character": "#E0A64B",
    "ink": "#1F1F1D",
-   "wall": "#E0A64B",
-   "floor": "#E0A64B",
-   "ceiling": "#E0A64B",
+   "wall": "#D09A46",
+   "floor": "#D09A46",
+   "ceiling": "#D09A46",
    "pieces": [
-    "#E0A64B"
+    "#D09A46"
    ],
-   "accent": "#E0A64B",
+   "accent": "#D09A46",
    "ambient": "#FFF1D6",
-   "outfit": "#1F1F1D"
+   "outfit": "#191918"
   },
   {
    "id": "sunbaked",
    "name": "Sunbaked",
    "theory": "Analogous warm: sand, apricot and terracotta, neighbours on the wheel",
-   "character": "#E39A5A",
+   "character": "#F9EADC",
    "ink": "#2A1A14",
    "wall": "#F0D3A0",
    "floor": "#C0704A",
@@ -34,13 +34,13 @@
    ],
    "accent": "#8E3B2E",
    "ambient": "#FFE8CC",
-   "outfit": "#8E3B2E"
+   "outfit": "#2A120E"
   },
   {
    "id": "teal-coral",
    "name": "Teal & coral",
    "theory": "Complementary: teal walls against warm coral and mustard",
-   "character": "#2D6766",
+   "character": "#EEF3F2",
    "ink": "#1C2B2B",
    "wall": "#3F8A87",
    "floor": "#EFE0C8",
@@ -53,13 +53,13 @@
    ],
    "accent": "#F25C45",
    "ambient": "#E4FFFB",
-   "outfit": "#F07F64"
+   "outfit": "#341B16"
   },
   {
    "id": "playroom",
    "name": "Playroom",
    "theory": "Triadic: mustard, cobalt and berry, evenly spaced",
-   "character": "#7C93C9",
+   "character": "#F4F6FA",
    "ink": "#1F1F2A",
    "wall": "#F3E6C8",
    "floor": "#3D5A98",
@@ -72,13 +72,13 @@
    ],
    "accent": "#C43C6B",
    "ambient": "#F2F0FF",
-   "outfit": "#E0A64B"
+   "outfit": "#22190B"
   },
   {
    "id": "dusk",
    "name": "Dusk",
    "theory": "Split-complementary: mustard against violet and blue-violet",
-   "character": "#B9A9E6",
+   "character": "#D5CCF0",
    "ink": "#15121F",
    "wall": "#5B4B8A",
    "floor": "#2E2A4F",
@@ -91,13 +91,13 @@
    ],
    "accent": "#F2C14E",
    "ambient": "#CFC6FF",
-   "outfit": "#D9744F"
+   "outfit": "#190D09"
   },
   {
    "id": "sage",
    "name": "Sage",
    "theory": "Monochrome: one green in light, mid and deep values",
-   "character": "#3F5A3B",
+   "character": "#DEE3DD",
    "ink": "#1E2A1C",
    "wall": "#A9BFA0",
    "floor": "#6F8A68",
@@ -110,17 +110,17 @@
    ],
    "accent": "#3F5A3B",
    "ambient": "#F0FFEA",
-   "outfit": "#CFDDC8"
+   "outfit": "#1F211E"
   },
   {
    "id": "nursery",
    "name": "Nursery",
    "theory": "Pastel tetradic: pink, mint, butter and periwinkle at high value",
-   "character": "#9BB7E6",
+   "character": "#F2F6FC",
    "ink": "#3A3340",
    "wall": "#F6D6DE",
    "floor": "#BFE3D8",
-   "ceiling": "#FBEDEF",
+   "ceiling": "#F9EBED",
    "pieces": [
     "#C9D7F2",
     "#F9E2AE",
@@ -129,13 +129,13 @@
    ],
    "accent": "#9BB7E6",
    "ambient": "#FFF6F8",
-   "outfit": "#F4B8C5"
+   "outfit": "#382A2D"
   },
   {
    "id": "midnight",
    "name": "Midnight",
    "theory": "Analogous cool with a warm accent: navy blues and one lamp of mustard",
-   "character": "#E0A64B",
+   "character": "#EDCD99",
    "ink": "#0B1220",
    "wall": "#1F3550",
    "floor": "#14233A",
@@ -148,13 +148,13 @@
    ],
    "accent": "#F2C14E",
    "ambient": "#9DB7FF",
-   "outfit": "#3A6B91"
+   "outfit": "#080F15"
   },
   {
    "id": "forest",
    "name": "Forest",
    "theory": "Analogous greens with bark",
-   "character": "#CFE1B9",
+   "character": "#D9E8C8",
    "ink": "#1F1F1D",
    "wall": "#2F5D50",
    "floor": "#1E2F23",
@@ -167,13 +167,13 @@
    ],
    "accent": "#F2C14E",
    "ambient": "#EAF5E0",
-   "outfit": "#6A994E"
+   "outfit": "#141C0F"
   },
   {
    "id": "ocean",
    "name": "Ocean",
    "theory": "Analogous blues with a coral pop",
-   "character": "#BFE7EE",
+   "character": "#D0EDF3",
    "ink": "#1F1F1D",
    "wall": "#1F6F8B",
    "floor": "#0B2F4A",
@@ -186,17 +186,17 @@
    ],
    "accent": "#FF7F6E",
    "ambient": "#E0F6FB",
-   "outfit": "#FF7F6E"
+   "outfit": "#291412"
   },
   {
    "id": "candy",
    "name": "Candy",
    "theory": "Triadic pastels turned up",
-   "character": "#FF6FA8",
+   "character": "#FFF3F8",
    "ink": "#1F1F1D",
    "wall": "#FFC2D9",
    "floor": "#7A4EAB",
-   "ceiling": "#FFF0F6",
+   "ceiling": "#F9EBF1",
    "pieces": [
     "#FF6FA8",
     "#6EC6FF",
@@ -205,13 +205,13 @@
    ],
    "accent": "#FF3E86",
    "ambient": "#FFF3F8",
-   "outfit": "#FF3E86"
+   "outfit": "#320C1A"
   },
   {
    "id": "retro",
    "name": "Retro 70s",
    "theory": "Warm complementary, orange and teal",
-   "character": "#D9622B",
+   "character": "#FAEAE2",
    "ink": "#1F1F1D",
    "wall": "#E8C39E",
    "floor": "#5B3A29",
@@ -224,13 +224,13 @@
    ],
    "accent": "#D9622B",
    "ambient": "#FFF1DC",
-   "outfit": "#8C4A2F"
+   "outfit": "#28150E"
   },
   {
    "id": "neon",
    "name": "Neon night",
    "theory": "Dark base with electric accents",
-   "character": "#FFE53B",
+   "character": "#FFEE7B",
    "ink": "#1F1F1D",
    "wall": "#1A1033",
    "floor": "#0B0620",
@@ -243,13 +243,13 @@
    ],
    "accent": "#21E6C1",
    "ambient": "#C7B8FF",
-   "outfit": "#5C7CFA"
+   "outfit": "#06070F"
   },
   {
    "id": "earth",
    "name": "Earth",
    "theory": "Muted clay, ochre and olive",
-   "character": "#B5651D",
+   "character": "#F1E3D5",
    "ink": "#1F1F1D",
    "wall": "#C9A27C",
    "floor": "#5A4634",
@@ -262,17 +262,17 @@
    ],
    "accent": "#C1440E",
    "ambient": "#FBEFE0",
-   "outfit": "#8A9A5B"
+   "outfit": "#181B10"
   },
   {
    "id": "ice",
    "name": "Ice",
    "theory": "Cool monochrome with a pink spark",
-   "character": "#5F7FA3",
+   "character": "#F3F6F8",
    "ink": "#1F1F1D",
    "wall": "#CFE3F2",
    "floor": "#8FA9C4",
-   "ceiling": "#F2F8FC",
+   "ceiling": "#EAEFF3",
    "pieces": [
     "#A9C7E0",
     "#7F9FBF",
@@ -281,13 +281,13 @@
    ],
    "accent": "#F27A9B",
    "ambient": "#F5FAFF",
-   "outfit": "#A9C7E0"
+   "outfit": "#161A1E"
   },
   {
    "id": "mono",
    "name": "Mono grey",
    "theory": "Greys only: the shapes do the work",
-   "character": "#F2F2F2",
+   "character": "#F6F6F6",
    "ink": "#1F1F1D",
    "wall": "#BDBDBD",
    "floor": "#6E6E6E",
@@ -296,11 +296,239 @@
     "#9A9A9A",
     "#D0D0D0",
     "#7A7A7A",
-    "#F2F2F2"
+    "#EEEEEE"
    ],
    "accent": "#3C3C3C",
    "ambient": "#FFFFFF",
-   "outfit": "#3C3C3C"
+   "outfit": "#191919"
+  },
+  {
+   "id": "lavender-milk",
+   "name": "Lavender Milk",
+   "theory": "Soft pastels: Lilac, blueberry and warm cream",
+   "character": "#F7F4FB",
+   "ink": "#302440",
+   "wall": "#F0E6FA",
+   "floor": "#BCA8DF",
+   "ceiling": "#F4ECEE",
+   "pieces": [
+    "#8F79BD",
+    "#D5A7C7",
+    "#F4C991",
+    "#C8B5E9"
+   ],
+   "accent": "#6267AA",
+   "ambient": "#FFF2FC",
+   "outfit": "#261E3A"
+  },
+  {
+   "id": "peach-sorbet",
+   "name": "Peach Sorbet",
+   "theory": "Warm pastels: Peach, raspberry and vanilla",
+   "character": "#FEF4F1",
+   "ink": "#482A39",
+   "wall": "#FFE2CD",
+   "floor": "#DFA88F",
+   "ceiling": "#F9EDDE",
+   "pieces": [
+    "#CB657A",
+    "#F6BD98",
+    "#F5D383",
+    "#F2A38A"
+   ],
+   "accent": "#BB5573",
+   "ambient": "#FFF0DD",
+   "outfit": "#432130"
+  },
+  {
+   "id": "matcha-cream",
+   "name": "Matcha & Cream",
+   "theory": "Soft naturals: Pistachio, olive and oat",
+   "character": "#F4F7EE",
+   "ink": "#2A382A",
+   "wall": "#EBF0D5",
+   "floor": "#B3BD85",
+   "ceiling": "#F3EFDB",
+   "pieces": [
+    "#729361",
+    "#D5AC7B",
+    "#E4DAB1",
+    "#B6C783"
+   ],
+   "accent": "#B77252",
+   "ambient": "#F8F5DC",
+   "outfit": "#243020"
+  },
+  {
+   "id": "blueberry-yogurt",
+   "name": "Blueberry Yogurt",
+   "theory": "Cool pastels: Periwinkle, cream and soft pink",
+   "character": "#F3F6FC",
+   "ink": "#252C4A",
+   "wall": "#E5E9FC",
+   "floor": "#B3C4E7",
+   "ceiling": "#F2EDF4",
+   "pieces": [
+    "#758AD0",
+    "#D5ACDC",
+    "#F5CFB8",
+    "#9DBCBF"
+   ],
+   "accent": "#C273A6",
+   "ambient": "#F2F3FF",
+   "outfit": "#202540"
+  },
+  {
+   "id": "storybook-wood",
+   "name": "Storybook Wood",
+   "theory": "Earthy: Honey, moss and faded blue",
+   "character": "#FBF5EC",
+   "ink": "#30281F",
+   "wall": "#F6E5C9",
+   "floor": "#B78B60",
+   "ceiling": "#FAEDD5",
+   "pieces": [
+    "#648D83",
+    "#C7835D",
+    "#E6C587",
+    "#9BA989"
+   ],
+   "accent": "#507D76",
+   "ambient": "#FFF1D3",
+   "outfit": "#1C2520"
+  },
+  {
+   "id": "mint-postcard",
+   "name": "Mint Postcard",
+   "theory": "Fresh pastels: Seafoam, coral and paper cream",
+   "character": "#EFF8F4",
+   "ink": "#233D37",
+   "wall": "#E0F2E7",
+   "floor": "#A5CDB8",
+   "ceiling": "#F5EED8",
+   "pieces": [
+    "#D98274",
+    "#EABD78",
+    "#8AB9C0",
+    "#C5DBAE"
+   ],
+   "accent": "#DD776D",
+   "ambient": "#F2FFEE",
+   "outfit": "#1A352F"
+  },
+  {
+   "id": "quiet-rose",
+   "name": "Quiet Rose",
+   "theory": "Muted warm: Dusty rose, tea and plum",
+   "character": "#FAF5F7",
+   "ink": "#422737",
+   "wall": "#F4E2E4",
+   "floor": "#CBA4AD",
+   "ceiling": "#FAECE5",
+   "pieces": [
+    "#BF7792",
+    "#E6B9A7",
+    "#E9CFBC",
+    "#A68AB3"
+   ],
+   "accent": "#905477",
+   "ambient": "#FFF0EF",
+   "outfit": "#362232"
+  },
+  {
+   "id": "tidepool",
+   "name": "Tidepool",
+   "theory": "Coastal: Aqua, slate blue and shell pink",
+   "character": "#EDF8F7",
+   "ink": "#203A49",
+   "wall": "#CBE9E8",
+   "floor": "#80AFBD",
+   "ceiling": "#E8F0EA",
+   "pieces": [
+    "#468C9C",
+    "#F0B9A7",
+    "#EAD29E",
+    "#73C5B6"
+   ],
+   "accent": "#DC8D83",
+   "ambient": "#E1F9FF",
+   "outfit": "#1C3140"
+  },
+  {
+   "id": "plum-lamplight",
+   "name": "Plum Lamplight",
+   "theory": "Evening: Plum shadows and amber highlights",
+   "character": "#DFCFF1",
+   "ink": "#241B37",
+   "wall": "#534267",
+   "floor": "#372C4C",
+   "ceiling": "#695576",
+   "pieces": [
+    "#EAA56B",
+    "#AD81BC",
+    "#8276B5",
+    "#DDC8B9"
+   ],
+   "accent": "#F3AE69",
+   "ambient": "#F8DCC4",
+   "outfit": "#20162C"
+  },
+  {
+   "id": "lemon-pop",
+   "name": "Lemon Pop",
+   "theory": "Bright: Lemon yellow, sky blue and a touch of pink",
+   "character": "#FDF6E0",
+   "ink": "#273151",
+   "wall": "#E4F0FB",
+   "floor": "#97BEE4",
+   "ceiling": "#F5EED6",
+   "pieces": [
+    "#6CA5DB",
+    "#EC8DAB",
+    "#F6D87A",
+    "#9ED6C7"
+   ],
+   "accent": "#E57391",
+   "ambient": "#F7FCFF",
+   "outfit": "#1C2A46"
+  },
+  {
+   "id": "apricot-denim",
+   "name": "Apricot & Denim",
+   "theory": "Soft contrast: Worn denim and warm apricot",
+   "character": "#FCF4EF",
+   "ink": "#2A3542",
+   "wall": "#EEE3D8",
+   "floor": "#7897AD",
+   "ceiling": "#F5EDE4",
+   "pieces": [
+    "#60809A",
+    "#EBB08A",
+    "#D8B98D",
+    "#A9B9BB"
+   ],
+   "accent": "#BD695B",
+   "ambient": "#FFF1DC",
+   "outfit": "#202E3A"
+  },
+  {
+   "id": "paper-indigo",
+   "name": "Paper & Indigo",
+   "theory": "Editorial: Parchment, indigo and muted brass",
+   "character": "#F4F6FA",
+   "ink": "#252D49",
+   "wall": "#F1E9D7",
+   "floor": "#B6B7C6",
+   "ceiling": "#F4EEE2",
+   "pieces": [
+    "#606C9A",
+    "#CAA472",
+    "#CCD0DE",
+    "#DDD2B5"
+   ],
+   "accent": "#B78950",
+   "ambient": "#F7F2E5",
+   "outfit": "#22263B"
   }
  ]
 }

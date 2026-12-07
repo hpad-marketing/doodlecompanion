@@ -29,9 +29,50 @@ async function serveRef(req, res, name) {
 }
 
 module.exports = function start({ root, port = 54190, api = {}, mcp = null, statics = {} }) {
+  const obsSession = require('node:crypto').randomUUID();
+  let obsFrame = null, obsVersion = 0;
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
+      if (url.pathname === '/obs-frame') {
+        const headers = { 'cache-control': 'no-store' };
+        if (req.method === 'GET') {
+          const fresh = obsFrame && Date.now() - obsFrame.time < 2000;
+          if (!fresh) { res.writeHead(204, headers); return res.end(); }
+          if (url.searchParams.get('after') === obsFrame.version) {
+            res.writeHead(304, headers); return res.end();
+          }
+          res.writeHead(200, { ...headers, 'content-type': 'image/webp', 'x-frame-version': obsFrame.version });
+          return res.end(obsFrame.bytes);
+        }
+        if (req.headers.origin !== `http://127.0.0.1:${server.address().port}` ||
+            req.headers['x-ds3d-obs'] !== '1') {
+          res.writeHead(403, headers); return res.end();
+        }
+        if (req.method === 'DELETE') {
+          obsFrame = null;
+          res.writeHead(204, headers); return res.end();
+        }
+        if (req.method !== 'POST' || req.headers['content-type'] !== 'image/webp') {
+          res.writeHead(415, headers); return res.end();
+        }
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 2 * 1024 * 1024) {
+            res.writeHead(413, { ...headers, connection: 'close' });
+            return res.end();
+          }
+          chunks.push(chunk);
+        }
+        const bytes = Buffer.concat(chunks);
+        if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP') {
+          res.writeHead(400, headers); return res.end();
+        }
+        obsFrame = { bytes, time: Date.now(), version: obsSession + '-' + (++obsVersion) };
+        res.writeHead(204, headers); return res.end();
+      }
       if (url.pathname === '/mcp' && mcp) {
         let body = '';
         for await (const chunk of req) body += chunk;
@@ -50,6 +91,10 @@ module.exports = function start({ root, port = 54190, api = {}, mcp = null, stat
         let args = {};
         try { args = body ? JSON.parse(body) : {}; } catch { res.writeHead(400, { 'content-type': 'text/plain' }); return res.end('Bad JSON for ' + name); }
         const out = await fn(args, req);
+        if (Buffer.isBuffer(out)) {
+          res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': out.length, 'cache-control': 'no-store' });
+          return res.end(out);
+        }
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify(out ?? {}));
       }

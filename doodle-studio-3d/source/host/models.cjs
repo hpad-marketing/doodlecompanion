@@ -19,7 +19,7 @@ module.exports = ({ libraryDir, cacheDir, command, log = () => {} }) => {
   function stamp(row) {
     try { return Math.round(fs.statSync(path.join(libraryDir(), row.file)).mtimeMs); } catch { return 0; }
   }
-  const nameOf = row => `${safe(row.id)}--${stamp(row)}.glb`;
+  const nameOf = row => `${safe(row.id)}--${stamp(row)}${row.id === 'scenery-plant' || row.category === 'set' ? '-plant-v2' : ''}.glb`;
 
   function pump() {
     if (running || !queue.size) return;

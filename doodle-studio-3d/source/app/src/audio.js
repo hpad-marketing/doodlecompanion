@@ -2,10 +2,12 @@
 // the timeline, drawn as a waveform under the shot, rendered into the scene video, and
 // able to drive any control (music drives a bounce, the voice drives the ears...).
 
+import { alignSpeechWords, TH, SOFT_CONSONANT } from './speech-phonetics.js';
 import { mouthsFor, VISEME } from './vocals.js';
 export { VISEME };
 
 let ctxA = null, buf = null, bufPath = null, src = null, env = null, envKey = '',loadVersion=0;
+let musicLoadVersion = 0;
 let music = null, musicPath = null, musicSrc = null, musicLevel = 0.35, musicEnv = null, lastScrub = 0;
 const ac = () => (ctxA ||= new AudioContext());
 
@@ -13,9 +15,7 @@ export async function loadAudio(api, path) {
   const version=++loadVersion;
   if (!path) { buf = null; bufPath = null; return null; }
   if (bufPath === path && buf) return buf;
-  const { data } = await api('read-audio', { path });
-  const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-  const decoded = await ac().decodeAudioData(bytes.buffer);
+  const decoded = await decodeAudioFile(api, path);
   if(version!==loadVersion)return buf;
   buf = decoded;
   bufPath = path;
@@ -49,15 +49,51 @@ function loudness(b, fps) {
 
 // the music bed: heard while you work and shown on its own timeline row
 export async function loadMusic(api, path, level = 0.35) {
+  const version = ++musicLoadVersion;
   musicLevel = level;
   if (!path) { music = null; musicPath = null; musicEnv = null; return null; }
   if (musicPath === path && music) return music;
-  const { data } = await api('read-audio', { path });
-  music = await ac().decodeAudioData(Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer);
+  const decoded = await decodeAudioFile(api, path);
+  if (version !== musicLoadVersion) return music;
+  music = decoded;
   musicPath = path; musicEnv = null;
   return music;
 }
 export const musicInfo = () => (music ? { path: musicPath, seconds: +music.duration.toFixed(2) } : null);
+const soundtrackEnvelopes = new WeakMap();
+let soundtrackBuffers = [], soundtrackSources = [], soundtrackRequest = 0;
+const decodedSoundtracks = new Map();
+export async function loadSoundtracks(api, layers) {
+  const request = ++soundtrackRequest;
+  const wanted = new Set(layers.map(layer => layer.path));
+  soundtrackBuffers = soundtrackBuffers.filter(layer => wanted.has(layer.path));
+  for (const path of decodedSoundtracks.keys()) if (!wanted.has(path)) decodedSoundtracks.delete(path);
+  const decoded = await Promise.all(layers.map(async layer => {
+    if (!decodedSoundtracks.has(layer.path)) {
+      cacheSoundtrack(layer.path, decodeAudioFile(api, layer.path));
+    }
+    try { return { ...layer, buffer: await decodedSoundtracks.get(layer.path) }; }
+    catch { return null; }
+  }));
+  if (request === soundtrackRequest) soundtrackBuffers = decoded.filter(Boolean);
+}
+function cacheSoundtrack(path, promise) {
+  decodedSoundtracks.set(path, promise);
+  promise.catch(() => {
+    if (decodedSoundtracks.get(path) === promise) decodedSoundtracks.delete(path);
+  });
+}
+export async function prepareSoundtrack(api, path) {
+  const buffer = await (decodedSoundtracks.get(path) || decodeAudioFile(api, path));
+  return { seconds: buffer.duration, keep: () => cacheSoundtrack(path, Promise.resolve(buffer)) };
+}
+async function decodeAudioFile(api, path) {
+  const bytes = await api('read-audio', { path, binary: true });
+  return ac().decodeAudioData(bytes);
+}
+export const soundtrackSeconds = id => soundtrackBuffers.find(layer => layer.id === id)?.buffer.duration;
+const soundtrackPairs = () => soundtrackBuffers.filter(layer => !layer.muted).map(layer => [layer.buffer, layer.volume ?? .35]);
+
 function source(b, level) {
   const s = ac().createBufferSource(), g = ac().createGain();
   s.buffer = b; g.gain.value = level; s.connect(g); g.connect(ac().destination);
@@ -67,6 +103,9 @@ export function play(atSeconds) {
   stop();
   if (buf && atSeconds < buf.duration) { src = source(buf, 1); src.start(0, Math.max(0, atSeconds)); }
   if (music && atSeconds < music.duration) { musicSrc = source(music, musicLevel); musicSrc.start(0, Math.max(0, atSeconds)); }
+  soundtrackSources = soundtrackPairs().filter(([b]) => atSeconds < b.duration).map(([b, level]) => {
+    const s = source(b,level); s.start(0,Math.max(0,atSeconds)); return s;
+  });
 }
 // a short slice under the playhead while it is dragged, faded so it never clicks
 export function scrub(atSeconds, length = 0.09) {
@@ -74,7 +113,7 @@ export function scrub(atSeconds, length = 0.09) {
   if (now - lastScrub < 45) return;
   lastScrub = now;
   ac().resume?.();
-  for (const [b, level] of [[buf, 1], [music, musicLevel]]) {
+  for (const [b, level] of [[buf, 1], [music, musicLevel], ...soundtrackPairs()]) {
     if (!b || atSeconds < 0 || atSeconds >= b.duration) continue;
     const c = ac(), s = c.createBufferSource(), g = c.createGain(), t = c.currentTime;
     s.buffer = b; s.connect(g); g.connect(c.destination);
@@ -132,20 +171,44 @@ export function processVoice(spans, fps) {
   }
   return out;
 }
-export function stop() { try { src?.stop(); } catch {} try { musicSrc?.stop(); } catch {} src = null; musicSrc = null; }
+export function stop() { try { src?.stop(); } catch {} try { musicSrc?.stop(); } catch {} for (const s of soundtrackSources) try { s.stop(); } catch {} soundtrackSources = []; src = null; musicSrc = null; }
 
 // waveform strip for one shot of the scene (scene frames from..from+length)
+export function soundtrackWaveform(id, fps, from, length, ppf) {
+  const buffer = soundtrackBuffers.find(layer => layer.id === id)?.buffer;
+  if (!buffer) return null;
+  const cached = soundtrackEnvelopes.get(buffer);
+  const envelope = cached?.fps === fps ? cached.envelope : loudness(buffer, fps);
+  if (cached?.fps !== fps) soundtrackEnvelopes.set(buffer, { fps, envelope });
+  return drawWaveform(envelope, from, length, ppf);
+}
 export function waveform(fps, from, length, ppf, ofMusic = false) {
   const e = ofMusic ? (music ? (musicEnv ||= loudness(music, fps)) : null) : envelope(fps);
-  if (!e) return null;
+  return e ? drawWaveform(e, from, length, ppf) : null;
+}
+function drawWaveform(e, from, length, ppf) {
   const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(length * ppf)); c.height = 40;
+  const width = Math.max(1, Math.round(length * ppf));
+  c.width = Math.min(width, 8192); c.height = 40;
+  c.style.width = width + 'px';
   c.className = 'wave';
   const g = c.getContext('2d');
   g.fillStyle = getComputedStyle(document.body).getPropertyValue('--fg') || '#1F1F1D';
-  for (let f = 0; f < length; f++) {
-    const v = e[from + f] || 0, hh = Math.max(1, v * 38);
-    g.fillRect(f * ppf, 20 - hh / 2, Math.max(1, ppf - 1), hh);
+  const scale = c.width / length;
+  const available = Math.min(length, e.length - from);
+  if (scale >= 1) {
+    for (let f = 0; f < available; f++) {
+      const height = Math.max(1, e[from + f] * 38);
+      g.fillRect(f * scale, 20 - height / 2, Math.max(1, scale - 1), height);
+    }
+  } else {
+    for (let x = 0; x < Math.ceil(available * scale); x++) {
+      const end = Math.min(available, Math.ceil((x + 1) / scale));
+      let peak = 0;
+      for (let f = Math.floor(x / scale); f < end; f++) peak = Math.max(peak, e[from + f]);
+      const height = Math.max(1, peak * 38);
+      g.fillRect(x, 20 - height / 2, 1, height);
+    }
   }
   return c;
 }
@@ -200,24 +263,44 @@ function mono(b) {
 }
 // keys the mouth over one shot (scene frames from..from+project.length); returns the keys made
 export function lipsync(project, from, setKey, opts = {}) {
-  const v = visemes(project.fps, opts);
+  let v = visemes(project.fps, opts);
+  if (v && opts.words?.length) v = alignSpeechWords(v, opts.words, project.fps);
   if (!v) throw Error('Import the voice for the scene first (File › Import audio…)');
-  const keep = (project.tracks.mouth || []).filter(k => k.f < 0 || k.f >= project.length);
-  project.tracks.mouth = keep;
+  const ids = Object.keys(speechPose(VISEME.rest));
+  for (const id of ids) project.tracks[id] = (project.tracks[id] || []).filter(k => k.f < 0 || k.f >= project.length);
   let n = 0, last = -1;
   for (let f = 0; f < project.length; f++) {
     const m = v[from + f] ?? VISEME.rest;
-    if (m !== last) { setKey(project, 'mouth', f, m, 'hold'); last = m; n++; }
+    if (m !== last) {
+      for (const [id,value] of Object.entries(speechPose(m))) setKey(project,id,f,value,'hold');
+      last = m; n++;
+    }
   }
   return n;
 }
 
+// Continuous mouth shapes preserve distinct closures, round vowels and tongue-on-teeth sounds.
+const articulation = {
+  [VISEME.rest]: [-1, 1, 0], [VISEME.MBP]: [-1, 1, 0],
+  [VISEME.AI]: [.86, 1.08, 0], [VISEME.E]: [.32, 1.35, 1],
+  [VISEME.O]: [.74, .61, 0], [VISEME.U]: [.38, .56, 0],
+  [VISEME.WQ]: [.23, .53, 0], [VISEME.FV]: [.12, 1.2, 1],
+  [VISEME.L]: [.42, .91, 0], [VISEME.etc]: [.14, 1.14, 1], [TH]: [.29, 1, 0], [SOFT_CONSONANT]: [.13, .95, 0],
+};
+export function speechPose(viseme) {
+  const [mouthOpen,mouthWidth,mouthTeeth]=articulation[viseme] || articulation[VISEME.rest];
+  const mouthAct = viseme === TH ? 8 : viseme === VISEME.L ? 6 : 9;
+  return {mouth:viseme === TH ? VISEME.L : viseme === SOFT_CONSONANT ? VISEME.etc : viseme || VISEME.rest,mouthOpen,mouthWidth,mouthTeeth,mouthAct};
+}
+export function takeVisemes({sr,channels}, fps, offset, seconds) {
+  const from=Math.round(offset*sr), to=from+Math.round(seconds*sr);
+  const [left,right]=channels.map(x=>x.subarray(from,to));
+  return mouthsFor(left,right || null,sr,fps,{vocals:false,engine:'syllables',hold:1});
+}
 // ---- babble voice helpers (babblescene.js)
 // decode any audio file to its channels without replacing the scene audio
 export async function decodeChannels(api, path) {
-  const { data } = await api('read-audio', { path });
-  const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-  const b = await ac().decodeAudioData(bytes.buffer);
+  const b = await (decodedSoundtracks.get(path) || (bufPath === path && buf) || decodeAudioFile(api, path));
   return { sr: b.sampleRate, channels: [...Array(Math.min(2, b.numberOfChannels))].map((_, c) => b.getChannelData(c)) };
 }
 export const outputRate = () => ac().sampleRate;

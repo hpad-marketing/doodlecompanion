@@ -102,3 +102,95 @@ body.music-full #dock-tools{position:fixed;inset:30px 0 0 0;z-index:40;backgroun
 .mus-addrow{padding:5px 6px;gap:4px}
 .mus-addrow button{min-height:24px;padding:0 7px;font-size:11px}
 .mus-tname button{max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.mus-score-options{padding:8px 0}
+.mus-score-options summary{cursor:pointer;font-weight:600}
+.mus-score-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:8px;margin:8px 0}
+.mus-score-grid label{display:grid;gap:3px;min-width:0}
+.mus-score-grid select{width:100%;min-width:0}
+
+/* Easy score is a three-view workspace with musical previews. */
+.mus-body.score-workspace{--score-edge:color-mix(in srgb,var(--fg) 24%,transparent);--score-card:color-mix(in srgb,var(--bg) 91%,var(--fg));gap:12px;padding:6px 4px 14px}
+.score-hero{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:16px;border:1px solid var(--score-edge);border-radius:12px;background:var(--score-card)}
+.score-hero h3{font-size:clamp(18px,4vw,26px);margin:0 0 7px;overflow-wrap:anywhere}
+.score-metadata{display:flex;gap:5px;flex-wrap:wrap}
+.score-metadata span{border:1px solid var(--score-edge);border-radius:999px;padding:2px 7px;font-size:11px}
+.score-navigation{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border:1px solid var(--score-edge);border-radius:9px}
+.score-navigation button{min-width:0;min-height:36px;padding:3px;border:0;border-radius:6px;font-size:12px}
+.score-navigation button[aria-pressed=true]{color:var(--bg);background:var(--fg);font-weight:700}
+.score-page{display:grid;gap:10px;min-width:0}
+.score-page[hidden]{display:none}
+.score-section-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.score-section-head h4,.score-section-head>div:first-child,.score-section-head>strong:first-child{flex:1;min-width:0;margin:0}
+.score-card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(132px,100%),1fr));gap:8px}
+.score-card-grid .score-template-card{display:grid;align-content:start;gap:5px;text-align:left;padding:9px;border:1px solid var(--score-edge);border-radius:9px;background:var(--score-card);color:var(--fg);white-space:normal;min-width:0}
+.score-card-grid .score-template-card[aria-pressed=true]{outline:2px solid var(--fg);outline-offset:-2px}
+.score-template-card small,.score-track-card small{display:block;font-size:11px;opacity:.8}
+.score-motif,.score-note-grid{display:block;position:relative;height:32px;overflow:hidden;border-radius:4px;background:color-mix(in srgb,var(--fg) 9%,transparent)}
+.score-motif i,.score-note-grid i{position:absolute;height:3px;border-radius:4px;background:currentColor;opacity:.78}
+.score-note-grid{height:44px;background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / var(--score-bars) - 1px),var(--score-edge) calc(100% / var(--score-bars) - 1px),var(--score-edge) calc(100% / var(--score-bars)))}
+.score-track-list.is-playing .score-note-grid::after{content:'';position:absolute;top:0;bottom:0;width:2px;left:var(--score-cursor);background:var(--fg)}
+.score-track-list{display:grid;gap:6px}
+.score-track-card,.score-action-surface,.score-secondary,.mus-score-library{border:1px solid var(--score-edge);border-radius:9px;padding:9px;min-width:0}
+.score-track-card{display:grid;gap:6px;background:var(--score-card)}
+.score-track-card.is-muted .score-note-grid{opacity:.4}
+.score-action-surface{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:var(--score-card)}
+.score-action-surface label{flex:1;min-width:min(160px,100%)}
+.score-action-surface select,.score-action-surface input{max-width:100%}
+.score-secondary summary,.mus-score-library summary{cursor:pointer;font-weight:650}
+.mus-score-library .mus-soundtrack-row{border-top:1px solid var(--score-edge);padding:7px 0}
+
+.score-navigation{grid-template-columns:repeat(auto-fit,minmax(min(88px,100%),1fr))}
+.score-deck{display:grid;gap:12px;border:1px solid var(--score-edge);border-radius:16px;padding:14px;background:linear-gradient(155deg,color-mix(in srgb,var(--bg) 91%,white),var(--score-card));box-shadow:inset 0 1px 0 #ffffff35,0 5px 12px #0002}
+.score-pad-bank,.score-preview-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(110px,100%),1fr));gap:7px}
+.score-pad-bank button{min-height:48px;border-radius:8px;white-space:normal;box-shadow:inset 0 1px 0 #ffffff38,0 2px 0 var(--score-edge)}
+.score-control-field{display:grid;gap:4px;min-width:0}
+.score-preview-controls .score-control-field{padding:7px;border-radius:8px;background:var(--bg);border:1px solid var(--score-edge);box-shadow:inset 0 2px 4px #0001}
+.score-control-label{display:flex;align-items:flex-start;justify-content:space-between;gap:3px;font-size:12px}
+.score-control-field select{width:100%;min-width:0}
+.score-help{flex:none;position:relative}
+.score-help summary{display:grid;place-items:center;list-style:none;cursor:pointer;width:17px;height:17px;border:1px solid currentColor;border-radius:50%;font-size:11px}
+.score-help summary::-webkit-details-marker{display:none}
+.score-help p{position:absolute;z-index:8;right:0;top:15px;width:min(220px,60vw);max-width:none;line-height:1.45;padding:10px;border:1px solid currentColor;border-radius:6px;background:var(--bg);color:var(--fg);box-shadow:0 3px 8px #0003}
+.score-preview-readout{padding:9px;border-radius:6px;background:var(--fg);color:var(--bg);font-weight:700;font-size:12px;letter-spacing:.025em}
+.score-keyboard{height:92px;position:relative;border:3px solid #252823;border-radius:7px;overflow:hidden;background:#252823}
+.score-keyboard .score-key{position:absolute;top:0;border-radius:0 0 4px 4px;border:1px solid #3e433d;padding:0}
+.score-keyboard .is-white{width:calc(100% / 7);height:100%;background:#d2d4c9;color:#21231e;padding-top:61px}
+.score-keyboard .is-white.in-scale{background:#fffdf3}
+.score-keyboard .is-black{z-index:1;width:8.5%;height:60%;transform:translateX(-50%);background:#252823;color:white;box-shadow:0 2px 4px #0007}
+.score-keyboard .is-black.in-scale{background:#536044}
+.score-keyboard .home-note{box-shadow:inset 0 -8px #e0a64b}
+.score-keyboard .score-key:active{filter:brightness(.8)}
+
+.score-swing-line{position:relative;height:22px;border-radius:5px;background:repeating-linear-gradient(to right,var(--score-edge) 0 1px,transparent 1px 12.5%)}
+.score-swing-line i{position:absolute;top:5px;width:7px;height:12px;border-radius:3px;background:var(--fg)}
+.score-swing-line .offbeat{background:#b27721}
+.score-monitor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:8px;padding:10px;border-radius:9px;background:#272b23;color:#f1ead8;box-shadow:inset 0 2px 7px #0006}
+.score-monitor label{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px}
+.score-monitor input{flex:1;min-width:0;accent-color:#e0a64b}
+.score-position{font:700 12px system-ui;white-space:nowrap}
+.score-spectrum{height:30px;display:flex;gap:3px;align-items:end}
+.score-spectrum i{display:block;flex:1;height:max(2px,calc(var(--level,0)*100%));border-radius:2px;background:linear-gradient(#f6dba0,#c28a39)}
+.score-chord-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(80px,100%),1fr));gap:6px}
+.score-chord-strip .score-chord{display:grid;gap:3px;text-align:left;padding:7px;min-width:0;white-space:normal;border-radius:8px;background:var(--score-card);box-shadow:inset 0 1px #ffffff28,0 2px var(--score-edge)}
+.score-chord-strip .score-chord.is-current{outline:2px solid currentColor;outline-offset:-2px;background:color-mix(in srgb,var(--bg) 70%,#e0a64b)}
+.score-chord small{font-size:10px;overflow-wrap:anywhere}
+.score-preview-grid .score-track-card.is-muted{opacity:.58}
+
+.score-sound-picker {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+}
+.score-sound-picker select { width: 100%; }
+.score-sound-picker button.primary { justify-self: start; }
+.score-drum-voices {
+  display: grid;
+  gap: 6px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  padding-top: 8px;
+}
+.score-drum-voices label { display: grid; gap: 3px; min-width: 0; }
+.score-drum-voices select { width: 100%; }

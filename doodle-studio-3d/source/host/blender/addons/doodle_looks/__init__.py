@@ -134,22 +134,22 @@ def _clay(t, base, P):
     if col:
         t.link(col, p.inputs['Base Color'])
     co = _coords(t)
-    dent = t.n('ShaderNodeTexVoronoi', Scale=5.0 / max(0.05, P['dentSize']), Randomness=1.0, _feature='SMOOTH_F1')
+    dent = t.n('ShaderNodeTexVoronoi', Scale=12.0 / max(0.05, P['dentSize']), Randomness=1.0, _feature='SMOOTH_F1')
     t.link(co, dent.inputs['Vector'])
-    dent.inputs['Smoothness'].default_value = 0.6
-    lump = t.n('ShaderNodeTexNoise', Scale=2.5, Detail=2.0)
+    dent.inputs['Smoothness'].default_value = 0.65
+    lump = t.n('ShaderNodeTexNoise', Scale=5.0, Detail=1.5)
     t.link(co, lump.inputs['Vector'])
-    scratch = t.n('ShaderNodeTexNoise', Scale=70.0, Detail=8.0, Roughness=0.65)
-    t.link(co, scratch.inputs['Vector'])
-    h1 = t.n('ShaderNodeMath', _operation='MULTIPLY_ADD')
-    h1.inputs[1].default_value = 0.6
-    t.link(lump.outputs['Fac'], h1.inputs[0])
-    t.link(dent.outputs['Distance'], h1.inputs[2])
-    h = t.n('ShaderNodeMath', _operation='MULTIPLY_ADD')
-    h.inputs[1].default_value = 0.025
-    t.link(scratch.outputs['Fac'], h.inputs[0])
-    t.link(h1.outputs['Value'], h.inputs[2])
-    t.link(_bump(t, h.outputs['Value'], 0.2 + 0.8 * P['dents'], 0.12), p.inputs['Normal'])
+    shape = t.n('ShaderNodeMath', _operation='MULTIPLY_ADD')
+    shape.inputs[1].default_value = 0.28
+    t.link(lump.outputs['Fac'], shape.inputs[0])
+    t.link(dent.outputs['Distance'], shape.inputs[2])
+    broad = _bump(t, shape.outputs['Value'], P['dents'], 0.027)
+    grain = t.n('ShaderNodeTexNoise', Scale=95.0, Detail=2.0, Roughness=0.55)
+    t.link(co, grain.inputs['Vector'])
+    fine = t.n('ShaderNodeBump', Strength=0.22, Distance=0.002)
+    t.link(grain.outputs['Fac'], fine.inputs['Height'])
+    t.link(broad, fine.inputs['Normal'])
+    t.link(fine.outputs['Normal'], p.inputs['Normal'])
     return p.outputs['BSDF']
 
 
@@ -280,7 +280,44 @@ def _plush(t, base, P):
     return p.outputs['BSDF']
 
 
-BUILD = {'clay': _clay, 'cel': _cel, 'vinyl': _vinyl, 'felt': _felt, 'paper': _paper, 'ceramic': _ceramic, 'plush': _plush}
+def _craft_clay(t, base, P):
+    import bpy
+    name = 'DS3D Craft Kit Clay Shader'
+    group = bpy.data.node_groups.get(name)
+    if group is None:
+        root = bpy.utils.user_resource('EXTENSIONS')
+        candidates = [os.path.join(root, repo.module, 'craft_kit', 'assets', 'Clay_Kit.blend')
+                      for repo in bpy.context.preferences.extensions.repos]
+        candidates.extend(os.path.join(root, repo, 'craft_kit', 'assets', 'Clay_Kit.blend')
+                          for repo in sorted(os.listdir(root)) if os.path.isdir(os.path.join(root, repo)))
+        asset = next((p for p in candidates if os.path.isfile(p)), None)
+        if asset is None:
+            raise FileNotFoundError('Install Craft Kit in this Blender version to render Craft Kit Clay.')
+        with bpy.data.libraries.load(asset) as (src, dst):
+            dst.node_groups = ['Clay Kit Clay Shader']
+        group = dst.node_groups[0]
+        group.name = name
+    node = t.n('ShaderNodeGroup', _node_tree=group)
+    for param in LOOKS['craft-clay']['params']:
+        key = param['id']
+        socket = node.inputs.get(param['socket'])
+        if socket is None or key not in P:
+            continue
+        value = P[key]
+        if param['type'] == 'color':
+            if not value:
+                continue
+            rgb = [int(value[i:i+2], 16)/255 for i in (1,3,5)]
+            value = tuple(v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4 for v in rgb) + (1,)
+        socket.default_value = value
+    if not P.get('color_a'):
+        node.inputs['Color A'].default_value = _lin(base)
+    if 'frame' not in P and node.inputs.get('Frame'):
+        node.inputs['Frame'].driver_add('default_value').driver.expression = 'frame'
+    return next(socket for socket in node.outputs if socket.type == 'SHADER')
+
+
+BUILD = {'clay': _clay, 'craft-clay': _craft_clay, 'cel': _cel, 'vinyl': _vinyl, 'felt': _felt, 'paper': _paper, 'ceramic': _ceramic, 'plush': _plush}
 
 
 def material(look, rgb, params=None):
@@ -288,8 +325,8 @@ def material(look, rgb, params=None):
     import bpy
     if look not in BUILD:
         raise KeyError(f'no look {look!r} in Doodle Looks')
-    P = defaults(look)
-    P.update({k: v for k, v in (params or {}).items() if k in P})
+    P = {} if look == 'craft-clay' else defaults(look)
+    P.update({k: v for k, v in (params or {}).items() if k in defaults(look)})
     key = hashlib.sha1(json.dumps([look, [round(c, 4) for c in rgb[:3]], P], sort_keys=True).encode()).hexdigest()[:10]
     name = f'DSM {look} {key}'
     m = bpy.data.materials.get(name)
@@ -299,7 +336,11 @@ def material(look, rgb, params=None):
     m.use_nodes = True
     t = _T(m)
     out = t.n('ShaderNodeOutputMaterial')
-    t.link(BUILD[look](t, rgb, P), out.inputs['Surface'])
+    try:
+        t.link(BUILD[look](t, rgb, P), out.inputs['Surface'])
+    except Exception:
+        bpy.data.materials.remove(m)
+        raise
     out.location = (t.x + 200, 0)
     m.diffuse_color = _lin(rgb)
     m['dsm_look'] = look

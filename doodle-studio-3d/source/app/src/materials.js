@@ -73,9 +73,9 @@ const pieceColour = (pal, key) => {
   return list[crc32(String(key)) % list.length];
 };
 export function stagePaint(m, items, api, ready) {
-  const l = m?.layers || {};
+  const l = { ...(m?.layers || {}) };
+  l.scene ||= { palette: 'brand', look: 'ink-mustard' };
   const parts = m?.parts || {};
-  if (!Object.values(l).some(Boolean) && !items.some(it => it.material || it.parts) && !Object.keys(parts).length) return null;
   if (!cache) { loadLooks(api).then(ready, () => {}); return null; }
   const pal = L => { const brand = cache.palettes.find(p => p.id === 'brand'); return typeof L.palette === 'object' && L.palette ? { ...brand, ...L.palette } : cache.palettes.find(p => p.id === (L.palette || 'brand')) || brand; };
   const S = l.set || l.scene || (Object.keys(parts).length ? { palette: 'brand' } : null), P = pal(S || {});
@@ -83,10 +83,10 @@ export function stagePaint(m, items, api, ready) {
   const item = it => { const L = it.material || l.props || l.scene; return L ? L.color || pieceColour(pal(L), it.id) : null; };
   // a model's parts take the palette in turn, from its own colour (Painter.segment in lib/materials.py)
   const turn = (p, hex) => { const list = p.pieces || [], i = list.indexOf(hex); return list.length < 2 ? null : list.map((_, n) => list[(Math.max(i, 0) + n) % list.length]); };
-  const itemParts = it => { const L = it.material || l.props || l.scene; if (!L) return null; const p = pal(L), hex = pieceColour(p, it.id); return { colours: turn(p, hex), accent: turn(p, hex) && p.accent }; };
+  const itemParts = it => { const L = it.material || l.props || l.scene; if (!L) return null; const p = pal(L), hex = pieceColour(p, it.id); return { colours: turn(p, hex), accent: turn(p, hex) && p.accent, look: L.look, params: L.params }; };
   const C = l.character || l.scene, cp = C && pal(C);
-  return { parts, set: set && { ...set, accent: turn(P, P.pieces?.[0]) && P.accent, colours: hex => turn(P, S.color ? pieceColour(P, 'x') : hex) }, item, itemParts, char: C && { body: C.bunny || cp.character, outfit: C.outfit || (cp.outfit !== cp.ink ? cp.outfit : null) },
-    sig: JSON.stringify([S?.palette, S?.color, l.props, l.scene?.palette, C?.palette, parts]) };
+  return { parts, set: set && { ...set, look: S.look, params: S.params, accent: turn(P, P.pieces?.[0]) && P.accent, colours: hex => turn(P, S.color ? pieceColour(P, 'x') : hex) }, item, itemParts, char: C && { body: C.bunny || C.color || cp.character, look: C.look, params: C.params, outfit: C.outfit || (cp.outfit !== cp.ink ? cp.outfit : null) },
+    sig: JSON.stringify([S?.palette, S?.color, S?.look, S?.params, l.props, l.scene?.palette, C?.palette, parts]) };
 }
 
 export function setLayer(ctx, target, patch, label = 'Material') {
@@ -135,7 +135,7 @@ export function materialsPanel(ctx) {
   const eff = effective(ctx, ui.target);
   root.append(h('p', { class: 'hint' }, !own && ui.target !== 'scene' && eff
     ? `${TARGETS.find(t => t[0] === ui.target)[1]} wear the ${ui.target === 'item' ? 'props\' or scene\'s' : 'Whole scene\'s'} look (${lookName(eff)}) until you pick one here.`
-    : 'Blender draws the material in renders and in Open in Blender; the 3D view shows the colours and outlines, not the texture.'));
+    : 'The canvas previews built-in finishes. Blender renders the full materials and add-on looks.'));
 
   // 2. looks, as pictures
   const lookCard = l => {
@@ -207,7 +207,8 @@ export function materialsPanel(ctx) {
   root.append(h('h3', {}, `${cur?.name || 'Ink & Mustard'} settings`),
     params.length ? h('div', { class: 'mat-ctls' }, ...params.map(ctl)) : h('p', { class: 'hint' }, 'Flat brand fills and the ink line, exactly as Doodle Studio draws them. Pick colours above to repaint the flat look.'),
     h('div', { class: 'row mat-row' },
-      h('button', { 'aria-pressed': String(inkOn(layer, cur)), title: 'The ink outline around bodies, set and props on this target, in any look: the colours stay. Face lines always stay. Textured looks start without it. The 3D view follows.', onclick: () => set({ ink: !inkOn(layer, cur), look: layer.look || 'ink-mustard', addon: layer.addon || 'doodle_looks' }, 'Outlines') }, inkOn(layer, cur) ? 'Outlines: on' : 'Outlines: off'),      h('label', { class: 'row', title: 'Paint this target\'s main colour; its other parts keep the palette' }, 'One colour', colour),
+      h('button', { 'aria-pressed': String(inkOn(layer, cur)), title: 'The ink outline around bodies, set and props on this target, in any look: the colours stay. Face lines always stay. Textured looks start without it. The 3D view follows.', onclick: () => set({ ink: !inkOn(layer, cur), look: layer.look || 'ink-mustard', addon: layer.addon || 'doodle_looks' }, 'Outlines') }, inkOn(layer, cur) ? 'Outlines: on' : 'Outlines: off'),
+      h('label', { class: 'row', title: 'Paint this target\'s main colour; its other parts keep the palette' }, 'One colour', colour),
       layer.color ? h('button', { onclick: () => { const q = { ...layer }; delete q.color; set({ ...q, color: undefined }, 'Palette colours'); } }, 'Use palette colours') : null,
       h('button', { title: 'Back to Ink & Mustard for this target', onclick: () => set(null, 'Ink & Mustard') }, 'Reset'),
       h('button', { class: 'primary', title: 'Render the frame at the playhead in Blender to see the material for real (Ctrl+Shift+R)', onclick: () => ctx.renderFrame() }, 'Preview this frame'),));

@@ -1,13 +1,13 @@
 import { EarDynamics } from './ear-dynamics.js';
 import { browPoint, browValue } from './eyebrows.js';
-import { mouthPoint, mouthMood, toothBand } from './continuous-mouth.js';
+import { mouthPoint, mouthMood, toothBand, tongueShape, tongueVisible, speechDetails, closureInk, trackedMouthInSet } from './continuous-mouth.js';
 import { anchoredFace } from './face-layout.js';
 // Live 3D viewport: Bunny in the Doodle Studio look (flat mustard and ink,
 // screen-constant outline, the face drawn on the head) with a real camera.
 // Final frames come from Blender; this is the fast, interactive preview.
 import * as THREE from 'three';
 import { BunnyRig, decodeMesh, subdivide, STAGE_BODY_UNIT } from './rig.js';
-import { LIT, litPars, litBasic, shadowPass } from './lit.js';
+import { LIT, litPars, litBasic, shadowPass, previewLook, lookPars, clayUniforms } from './lit.js';
 
 const FLOOR_PART = /_(leg|pelvis|shirt|hand|cuff)\.?[LR]?$/;   // what can reach the floor (as in Blender)
 
@@ -44,11 +44,14 @@ const headFS = `
 uniform sampler2D face; uniform vec4 box; uniform vec3 base; uniform vec3 ink;
 varying vec3 vRest; varying float vFront; varying vec3 vLitN; varying vec3 vLitP;
 ${litPars}
+${lookPars}
 void main(){
   vec2 uv = vec2((vRest.x - box.x) / (box.z - box.x), (vRest.z - box.y) / (box.w - box.y));
-  float a = 0.0;
-  if (vFront > 0.0 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) a = texture2D(face, uv).a * step(0.5, vFront);
-  gl_FragColor = vec4(mix(mix(base, ink, litBand(normalize(vLitN), vLitP)), ink, a), 1.0);
+  vec4 facePixel = vec4(0.0);
+  if (vFront >= 0.5 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) facePixel = texture2D(face, uv);
+  vec3 surfaceN = normalize(vLitN);
+  vec3 skin = mix(previewSurface(base, surfaceN, vLitP), ink, litBand(surfaceN, vLitP));
+  gl_FragColor = vec4(mix(skin, facePixel.rgb, facePixel.a), 1.0);
 #include <colorspace_fragment>
 }`;
 
@@ -147,7 +150,7 @@ export class Viewport {
           (this.data.ear_width_lock || pos[3 * i + 2] <= skullTop + 0.001) ? 1 : 0;
         g.setAttribute('faceMask', new THREE.BufferAttribute(mask, 1));
         mat = new THREE.ShaderMaterial({ vertexShader: headVS, fragmentShader: headFS,
-          uniforms: { ...LIT, face: { value: this.faceTex }, box: { value: this.faceBox }, base: { value: MUSTARD.clone() }, ink: { value: INK.clone() } } });
+          uniforms: { ...LIT, surfaceLook: { value: 0 }, ...clayUniforms(), face: { value: this.faceTex }, box: { value: this.faceBox }, base: { value: MUSTARD.clone() }, ink: { value: INK.clone() } } });
       } else {
         mat = litBasic(new THREE.MeshBasicMaterial({ vertexColors: true }));
       }
@@ -167,11 +170,17 @@ export class Viewport {
   }
 
   // a palette's colours for the body and the outfit; nothing for the brand mustard and black
-  setColours(body, outfit) {
-    const key = (body || '') + '|' + (outfit || '');
-    if (key === (this.colKey || '|')) return;
+  setColours(body, outfit, look, params) {
+    const key = (body || '') + '|' + (outfit || '') + '|' + (look || '') + '|' + JSON.stringify(params);
+    if (key === (this.colKey || '||')) return;
     this.colKey = key;
     const B = body ? new THREE.Color(body) : MUSTARD, F = outfit ? new THREE.Color(outfit) : INK;
+    this.mouthColours = body ? {
+      tongue: '#' + B.clone().lerp(INK, .16).getHexString(),
+      teeth: '#' + new THREE.Color('#ffffff').lerp(B, .22).getHexString(),
+    } : null;
+    this.drawFace();
+    const clay = clayUniforms(look, params);
     for (const o of this.objects) {
       const worn = /_(shirt|sleeve|cuff|hood|pelvis)/.test(o.m.name), col = o.g.attributes.color;
       for (let i = 0; i < o.m.count; i++) {
@@ -179,7 +188,14 @@ export class Viewport {
         col.setXYZ(i, c.r, c.g, c.b);
       }
       col.needsUpdate = true;
-      o.mesh.material.uniforms?.base?.value.copy(B);
+      const material = o.mesh.material;
+      material.uniforms?.base?.value.copy(B);
+      const surface = material.uniforms?.surfaceLook || material.userData.surfaceLook;
+      if (surface) {
+        surface.value = previewLook(look);
+        const uniforms = material.uniforms || material.userData;
+        for (const [name, uniform] of Object.entries(clay)) uniforms[name]?.value.copy(uniform.value);
+      }
     }
   }
 
@@ -194,10 +210,11 @@ export class Viewport {
     this.rig = new BunnyRig(data);
     this.meshes = data.meshes.map(decodeMesh);
     this.objects = [];
-    this._faceInk = 0; this.colKey = null;
+    this._faceInk = 0; this.colKey = null; this.mouthColours = null;
     this.faceState = { expression: 0, gaze: 0, mouth: 0, blink: 0, mouthOpen: -1, mouthWidth: 1, mouthTeeth: 0, browL: 2, browR: 2 };
     this.buildFace();
     this.buildBunny();
+    this.buildNeckAccessories();
     this.grid.position.z = data.floor_z || 0;
     this.pose(this.values || {});
   }
@@ -278,8 +295,12 @@ export class Viewport {
       o.g.attributes.position.needsUpdate = true;
       if (o.outline || !o.g.attributes.normal) fastNormals(o.g);
     }
+    if (this.neckAccessories) {
+      this.neckAccessories.matrix.copy(this.rig.A.get('chest') || new THREE.Matrix4());
+      this.neckAccessories.matrixWorldNeedsUpdate = true;
+    }
     this._poseKey = key; this._poseSerial = this.rig.serial;
-    const fs = { expression: values.expression ?? 0, gaze: values.gaze ?? 0, mouth: values.mouth ?? 0, blink: values.blink ?? 0, mouthOpen: values.mouthOpen ?? -1, mouthWidth: values.mouthWidth ?? 1, mouthTeeth: values.mouthTeeth ?? 0, browL: values.browL ?? 2, browR: values.browR ?? 2 };
+    const fs = { expression: values.expression ?? 0, gaze: values.gaze ?? 0, mouth: values.mouth ?? 0, blink: values.blink ?? 0, mouthOpen: values.mouthOpen ?? -1, mouthWidth: values.mouthWidth ?? 1, mouthTeeth: values.mouthTeeth ?? 0, mouthAct: values.mouthAct ?? 0, browL: values.browL ?? 2, browR: values.browR ?? 2 };
     for (const k in fs) fs[k] = k === 'mouthOpen' || k === 'mouthWidth' || k === 'browL' || k === 'browR' ? Math.round(fs[k]*1000)/1000 : Math.round(fs[k]);
     if (Object.keys(fs).some(k => fs[k] !== this.faceState[k])) {
       Object.assign(this.faceState,fs);
@@ -302,47 +323,167 @@ export class Viewport {
     this.faceCanvas.width = 2048;
     this.faceCanvas.height = Math.round(2048 * (z1 - z0) / (x1 - x0));
     this.faceTex = new THREE.CanvasTexture(this.faceCanvas);
+    this.faceTex.colorSpace = THREE.SRGBColorSpace;
     this.faceTex.anisotropy = 4;
     this.facePx = 0.1132;  // stroke width in Doodle Studio units (11.32 source px)
   }
 
-  drawFace() {
-    const F = this.faceLayout, c = this.faceCanvas, ctx = c.getContext('2d');
-    const [x0, z0, x1, z1] = this.faceBoxDS;
+  setFaceAppearance(mouthSet, teeth, accessories) {
+    const key = accessories.join(',');
+    if (this.mouthSet === mouthSet && this.teethEnabled === teeth && this.accessoryKey === key) return;
+    this.mouthSet = mouthSet;
+    this.teethEnabled = teeth;
+    this.accessoryKey = key;
+    this.accessories = accessories;
+    this.drawFace();
+    this.buildNeckAccessories();
+    this._poseKey = null;
+  }
+
+  buildNeckAccessories() {
+    if (this.neckAccessories) {
+      this.neckAccessories.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+      this.neckAccessories.removeFromParent();
+    }
+    const group = this.neckAccessories = new THREE.Group();
+    this.group.add(group);
+    group.matrixAutoUpdate = false;
+    const add = (points, color) => {
+      const shape = new THREE.Shape(points.map(([x,z]) => new THREE.Vector2(x,z)));
+      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+      mesh.rotation.x = Math.PI / 2;
+      mesh.position.y = -.18;
+      group.add(mesh);
+    };
+    if (this.accessories?.includes('necktie')) add([[-.022,.26],[.022,.26],[.033,.15],[0,.118],[-.033,.15]], 0x242421);
+    if (this.accessories?.includes('bowtie')) {
+      add([[-.008,.267],[-.052,.286],[-.052,.234],[-.008,.253],[.008,.253],[.052,.234],[.052,.286],[.008,.267]], 0xB98330);
+      add([[-.014,.274],[.014,.274],[.014,.246],[-.014,.246]], 0x92601F);
+    }
+  }
+
+  mouthThumbnail(mouth) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 120;
+    canvas.height = 96;
+    const [left, bottom, right, top] = this.mouthBox;
+    const x = (left + right) / 2, z = (bottom + top) / 2;
+    const halfWidth = Math.max(1, (right - left) * 1.6, (top - bottom) * 2);
+    const halfHeight = halfWidth * canvas.height / canvas.width;
+    this.drawFace(canvas, [x - halfWidth, z - halfHeight, x + halfWidth, z + halfHeight],
+      { ...this.faceState, mouth, mouthOpen: -1 }, true);
+    return canvas.toDataURL();
+  }
+
+  drawFace(c = this.faceCanvas, box = this.faceBoxDS, state = this.faceState, mouthOnly = false) {
+    const F = this.faceLayout, ctx = c.getContext('2d');
+    const [x0, z0, x1, z1] = box;
     const sx = c.width / (x1 - x0), sz = c.height / (z1 - z0);
     const X = x => (x - x0) * sx, Z = z => c.height - (z - z0) * sz;   // canvas y runs down; the texture is flipped back by the sampler
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, c.width, c.height);
+    if (mouthOnly) { ctx.fillStyle = '#E0A64B'; ctx.fillRect(0, 0, c.width, c.height); }
     ctx.fillStyle = ctx.strokeStyle = '#1F1F1D';
     ctx.lineCap = ctx.lineJoin = 'round';
-    const { expression: e, gaze, mouth: authoredMouth, blink, mouthOpen=-1, mouthWidth=1, mouthTeeth=0 } = this.faceState;
+    const { expression: e, gaze, mouth: authoredMouth, blink, mouthOpen: trackedOpen=-1, mouthWidth: trackedWidth=1, mouthTeeth, mouthAct=0 } = state;
+    const mood = (mouthAct === 1 || mouthAct === 5) ? 1 : (mouthAct === 2 || mouthAct === 3) ? -1 : mouthMood(e);
+    const {open:mouthOpen,width:mouthWidth,teeth:showTeeth} = speechDetails(authoredMouth,trackedOpen,trackedWidth,mouthTeeth,mouthAct,mood);
+    const closure = closureInk(authoredMouth, mouthOpen, mouthAct);
     const mouth = mouthOpen >= 0 ? 2 : authoredMouth;
-    const eyesFace = blink > 0 ? 32 + blink : e;
+    const eyesFace = blink > 0 ? 32 + blink : trackedOpen >= 0 && e === 4 ? 0 : e;
     const off = F.speech_offsets_px[e] || [0, 0];
     const dx = off[0] * 0.01, dz = -off[1] * 0.01;
-    for (const it of F.items) {
+    const speechFill = new Path2D();
+    const setMouth = trackedMouthInSet(authoredMouth, trackedOpen, trackedWidth, mouthAct);
+    const setItems = this.mouthSet?.items;
+    let selected = setItems?.filter(it => it.speech === setMouth) || [];
+    if (setMouth > 0 && !selected.length && setItems?.length) {
+      const fallback = setItems.find(it => it.speech === 1) || setItems[0];
+      selected = setItems.filter(it => it.speech === fallback.speech);
+    }
+    const custom = selected.length > 0;
+    for (const it of custom ? [...F.items.filter(it => it.role !== 'speech'), ...selected] : F.items) {
       const role = it.role;
+      if (mouthOnly && role !== 'mouth' && role !== 'speech') continue;
       let keep = false, sp = false;
       if (role === 'eyes') keep = it.face === eyesFace && (it.gaze === -1 || it.gaze === gaze);
       else if (role === 'brow') keep = true;
-      else if (role === 'mouth') keep = mouth === 0 && it.face === e;
-      else if (role === 'speech') { keep = mouth > 0 && it.speech === mouth; sp = true; }
+      else if (role === 'mouth') keep = !custom && mouth === 0 && it.face === e;
+      else if (role === 'speech') { keep = custom || (mouth > 0 && it.speech === mouth && closure < 1); sp = true; }
       if (!keep) continue;
       const ox = sp ? dx : 0, oz = sp ? dz : 0;
       const path = new Path2D();
-      const loop = (pts, close) => { pts.forEach((point, i) => { const p = role === 'brow' ? browPoint(point,it.side,F.anchors.eyes[it.side],browValue(this.faceState['brow'+it.side],F.faces[e])) : sp && mouthOpen >= 0 ? mouthPoint(point,this.mouthBox,mouthOpen,mouthWidth,mouthMood(e)) : point; (i ? path.lineTo : path.moveTo).call(path, X(p[0] + ox), Z(p[1] + oz)); }); if (close) path.closePath(); };
-      if (it.kind === 'fill') { loop(it.outer, true); for (const h of it.holes || []) loop(h, true); ctx.fill(path, 'evenodd'); }
-      else { loop(it.pts, it.closed); ctx.lineWidth = (it.width || 11.32) * 0.01 * sx * this.faceInkScale(); ctx.stroke(path); }
+      const loop = (pts, close) => { pts.forEach((point, i) => { const p = role === 'brow' ? browPoint(point,it.side,F.anchors.eyes[it.side],browValue(state['brow'+it.side],F.faces[e])) : sp && !custom && mouth === 2 && mouthOpen >= 0 ? mouthPoint(point,this.mouthBox,mouthOpen,mouthWidth,mood,mouthAct === 2) : point; (i ? path.lineTo : path.moveTo).call(path, X(p[0] + ox), Z(p[1] + oz)); }); if (close) path.closePath(); };
+      if (it.kind === 'fill') { loop(it.outer, true); for (const h of it.holes || []) loop(h, true); ctx.fill(path, 'evenodd'); if (sp) speechFill.addPath(path); }
+      else { loop(it.pts, it.closed); ctx.lineWidth = (custom && sp ? 11.32 : it.width || 11.32) * 0.01 * sx * this.faceInkScale(); ctx.stroke(path); }
     }
-    if (mouthOpen > .08 && mouthTeeth >= .5) {
-      const teeth = new Path2D();
-      toothBand(this.mouthBox).forEach((point,i) => {
-        const p = mouthPoint(point,this.mouthBox,mouthOpen,mouthWidth,mouthMood(e));
-        (i ? teeth.lineTo : teeth.moveTo).call(teeth,X(p[0]+dx),Z(p[1]+dz));
+    if (!custom && closure > 0) {
+      const [left,bottom,right,top] = this.mouthBox;
+      const center = (left+right)/2, middle = (bottom+top)/2;
+      const reach = (right-left)*.33*Math.max(.8,mouthWidth);
+      const curve = (top-bottom)*(.085*mood);
+      ctx.save();
+      ctx.globalAlpha *= closure;
+      ctx.lineWidth = 0.078 * sx * this.faceInkScale();
+      ctx.beginPath();
+      ctx.moveTo(X(center-reach+dx),Z(middle+dz));
+      ctx.quadraticCurveTo(X(center+dx),Z(middle-curve+dz),X(center+reach+dx),Z(middle+dz));
+      ctx.stroke();
+      if (mouthAct === 2) {
+        const lift = (top-bottom)*.11;
+        ctx.lineWidth *= .56;
+        ctx.beginPath();
+        ctx.moveTo(X(center-reach*.58+dx),Z(middle+dz));
+        ctx.quadraticCurveTo(X(center+dx),Z(middle+lift+dz),X(center+reach*.58+dx),Z(middle+dz));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (!custom && tongueVisible(mouthOpen, mouthAct)) {
+      const tongue = new Path2D();
+      tongueShape(this.mouthBox,mouthAct).forEach((point, i) => {
+        const [x,z] = mouthPoint(point, this.mouthBox, mouthOpen, mouthWidth, mood);
+        const height=this.mouthBox[3]-this.mouthBox[1], center=(this.mouthBox[3]+this.mouthBox[1])/2;
+        const push=mouthAct===8 ? .11*height : mouthAct===4 ? .39*height*Math.max(0,Math.min(1,((center-point[1])/height-.12)/.23)) : 0;
+        (i ? tongue.lineTo : tongue.moveTo).call(tongue, X(x + dx), Z(z + dz - push));
       });
-      teeth.closePath(); ctx.fillStyle = '#fff5df'; ctx.fill(teeth);
+      tongue.closePath();
+      ctx.save();
+      if (mouthAct !== 4 && mouthAct !== 8) ctx.clip(speechFill, 'evenodd');
+      ctx.fillStyle = this.mouthColours?.tongue ?? '#E8AD39';
+      ctx.fill(tongue);
+      if (mouthAct === 4) { ctx.lineWidth=Math.max(1.5,sx*.024);ctx.stroke(tongue); }
+      ctx.restore();
     }
-    this.faceTex.needsUpdate = true;
+    if (!custom && this.teethEnabled !== false && mouthOpen > .08 && showTeeth) {
+      const teeth = new Path2D();
+      for (const lower of mouthAct===5 ? [false,true] : [false]) {
+        toothBand(this.mouthBox,lower).forEach((point,i) => {
+          const p = mouthPoint(point,this.mouthBox,mouthOpen,mouthWidth,mood);
+          (i ? teeth.lineTo : teeth.moveTo).call(teeth,X(p[0]+dx),Z(p[1]+dz));
+        });
+        teeth.closePath();
+      }
+      ctx.save();ctx.clip(speechFill,'evenodd');ctx.fillStyle=this.mouthColours?.teeth ?? '#FFF0B8';ctx.fill(teeth);ctx.restore();
+    }
+    const glasses = this.accessories?.includes('glasses_square') || this.accessories?.includes('squareglasses') || this.accessories?.includes('glasses_round');
+    if (!mouthOnly && glasses && F.anchors?.eyes) {
+      const eyes = [F.anchors.eyes.L, F.anchors.eyes.R].sort((a,b) => a.at[0]-b.at[0]);
+      const sizes = eyes.map(({ box }) => [Math.max(.23,(box[2]-box[0])*.64),Math.max(.22,(box[3]-box[1])*.64)]);
+      ctx.lineWidth = .085 * sx;
+      ctx.beginPath();
+      eyes.forEach(({at:[x,z]},i) => {
+        const [rx,rz] = sizes[i];
+        if (this.accessories.includes('glasses_round')) {
+          ctx.moveTo(X(x+rx),Z(z));
+          ctx.ellipse(X(x),Z(z),rx*sx,rz*sz,0,0,2*Math.PI);
+        } else ctx.roundRect(X(x-rx),Z(z+rz),2*rx*sx,2*rz*sz,.09*sx);
+      });
+      ctx.moveTo(X(eyes[0].at[0]+sizes[0][0]),Z(eyes[0].at[1]));
+      ctx.lineTo(X(eyes[1].at[0]-sizes[1][0]),Z(eyes[1].at[1]));
+      ctx.stroke();
+    }
+    if (!mouthOnly) this.faceTex.needsUpdate = true;
   }
 
   // face strokes keep the outline's screen width, as Blender draws them
@@ -508,6 +649,46 @@ export class Viewport {
     return true;
   }
 
+  obsSize() {
+    const height = Math.min(960, Math.round(1280 / this.aspect));
+    return [Math.round(height * this.aspect), height];
+  }
+
+  renderObsFrame() {
+    if (!this.obsRenderer) {
+      this.obsRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+      this.obsRenderer.outputColorSpace = this.renderer.outputColorSpace;
+      this.obsRenderer.setClearColor(0, 0);
+    }
+    const renderer = this.obsRenderer;
+    const [width, height] = this.obsSize();
+    if (renderer.domElement.width !== width || renderer.domElement.height !== height) {
+      renderer.setSize(width, height, false);
+    }
+    const background = this.scene.background;
+    const hidden = this.scene.children.filter(object => object.visible && object !== this.group && !object.isLight);
+    const res = this.outlineUniforms.res.value;
+    const { x, y } = res;
+    const ink = this.outlineUniforms.inkPx;
+    const inkPx = ink.value;
+    try {
+      this.scene.background = null;
+      for (const object of hidden) object.visible = false;
+      res.set(width, height);
+      ink.value = Math.max(MIN_INK_PX, INK_PX_1920 * height / 1920 * this.inkScale);
+      const litHeight = LIT.litHeight.value;
+      LIT.litHeight.value = height;
+      try { renderer.render(this.scene, this.camera); }
+      finally { LIT.litHeight.value = litHeight; }
+      return renderer.domElement;
+    } finally {
+      this.scene.background = background;
+      for (const object of hidden) object.visible = true;
+      res.set(x, y);
+      ink.value = inkPx;
+    }
+  }
+
   render() {
     const [w, h] = this.size || [this.canvas.width, this.canvas.height];
     const pr = this.renderer.getPixelRatio();
@@ -520,6 +701,7 @@ export class Viewport {
     if (!this._faceInk || Math.abs(want / this._faceInk - 1) > 0.08) { this._faceInk = want; this.drawFace(); }
     for (const a of this.actors || []) if (!a._faceInk || Math.abs(want / a._faceInk - 1) > 0.08) { a._faceInk = want; a.drawFace(); }
     shadowPass(this);
+    LIT.litHeight.value = this.renderer.domElement.height;
     this.renderer.render(this.scene, this.camera);
   }
 }

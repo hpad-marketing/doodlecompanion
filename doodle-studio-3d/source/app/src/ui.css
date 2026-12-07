@@ -89,7 +89,7 @@ body[data-theme=dark] #menubar{border-bottom:1px solid #E0A64B}
 .shot-chip small{font-weight:600;opacity:.75;margin-left:2px}
 .clock{font:800 12px system-ui;min-width:96px;text-align:right}
 #tracks{position:relative;overflow:auto;min-height:0;user-select:none;-webkit-user-select:none}
-#tracks .ruler,#tracks .trow{display:grid;grid-template-columns:170px minmax(0,1fr)}
+#tracks .ruler,#tracks .trow{display:grid;grid-template-columns:var(--track-name-width,240px) minmax(0,1fr)}
 #tracks .ruler{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--fg);height:22px}
 #tracks .ruler .lane,#tracks .trow .lane{position:relative}
 #tracks .ruler .lane{cursor:ew-resize}
@@ -97,7 +97,7 @@ body[data-theme=dark] #menubar{border-bottom:1px solid #E0A64B}
 #tracks .trow{height:22px;border-bottom:1px solid color-mix(in srgb,var(--fg) 25%,transparent)}
 #tracks .tname{font-size:11px;font-weight:700;padding:3px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--fg);cursor:pointer}
 #tracks .tname.group{font-weight:900;text-transform:uppercase;font-size:10px;letter-spacing:.04em}
-#tracks .key{position:absolute;top:5px;width:10px;height:10px;margin-left:-5px;transform:rotate(45deg);background:var(--fg);border:1px solid var(--bg);cursor:pointer}
+#tracks .key{position:absolute;top:5px;box-sizing:border-box;width:10px;height:10px;transform:translateX(-50%) rotate(45deg);background:var(--fg);border:1px solid var(--bg);cursor:pointer}
 #tracks .idle-mark{position:absolute;width:6px;height:6px;margin-left:-3px;border-radius:50%;background:var(--fg);opacity:.7;cursor:pointer}
 #tracks .idle-mark.blink{top:3px}
 #tracks .idle-mark.twitch{top:12px;border-radius:1px}
@@ -239,3 +239,10 @@ dialog::backdrop{background:rgba(31,31,29,.45)}
 .part-row b{min-width:110px}
 .part{display:flex;align-items:center;gap:4px;font-size:12px}
 .part input[type=color]{width:30px;height:26px;padding:0}
+
+#frame canvas#stick-layer{cursor:crosshair}
+.draw-brush-control{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.draw-brush-control input{width:76px}
+.draw-brush-control output{min-width:3em}
+
+#tracks .ruler .lane,#tracks .block-row .lane{touch-action:none;user-select:none}
