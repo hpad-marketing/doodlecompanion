@@ -184,6 +184,7 @@ export class BunnyRig {
       deg = Math.max(c.min, Math.min(c.max, deg));
       if (deg) M.multiply(new Matrix4().makeRotationAxis(AXIS[c.axis], deg * c.sign * RAD));
     }
+    if (owner === 'FOREARM.L' || owner === 'FOREARM.R') M.premultiply(new Matrix4().makeRotationX(-Math.max(0,Math.min(120,Number(values['elbow'+owner.at(-1)+'Forward'])||0))*RAD));
     return M;
   }
 
@@ -237,6 +238,10 @@ export class BunnyRig {
       return this.about(b.headV, B0.clone().multiply(new Matrix4().makeScale(sx, sy, sz)).multiply(B0.clone().invert()));
     };
     const post = new Map();   // bone -> extra local after its rotation (scale about the head)
+    for (const side of ['L','R']) {
+      const b=this.bones.get('hand_fk.'+side), q=Math.max(1,Math.min(2,Number(values['hand'+side+'Scale'])||1));
+      if(b && q!==1)post.set('hand_fk.'+side,scaleAbout(b,q,q,q));
+    }
     for (const side of ['L', 'R']) {
       const b = this.bones.get(`ear.${side}`);
       if (!b) continue;
@@ -286,6 +291,7 @@ export class BunnyRig {
         M = parent.clone();
         if (name === 'root') M.multiply(local.get('root'));
         else {
+          if (name === 'head') M.multiply(new Matrix4().makeTranslation(0,-Math.max(-5,Math.min(8,Number(values.headForward)||0))/100,0));
           if (name === 'torso') M.multiply(new Matrix4().makeTranslation(torsoT.x, torsoT.y, torsoT.z));
           const R = local.get(name);
           if (R) M.multiply(this.about(b.hinge ? this.hingePivot(b, R) : b.headV, R));

@@ -3,6 +3,7 @@
 // batch, the health check with one-click fixes, pack project and cache cleanup.
 import * as THREE from 'three';
 import { safeCaptionY } from './post.js';
+import { snapshot, shotOf, sameShot } from './undo.js';
 
 export const modal = (ctx, title, body) => {
   const { h } = ctx;
@@ -27,20 +28,33 @@ export function historyDialog(ctx) {
 }
 
 // ---------------------------------------------------------------- Claude's change log + token meter
-// Every MCP call that changes the scene is logged with the scene before and after it. Undoing
-// one change puts back only what that change touched, and only where nothing changed it since.
+// Every MCP call that changes the scene is logged with what it changed: the paths it touched and
+// their values before and after, never whole copies of the scene (a 10 MB scene used to cost two
+// full copies per call, kept forever). Undoing one change puts back only what that change touched,
+// and only where nothing changed it since. The log keeps the newest LOG_MAX calls and LOG_BYTES.
+const LOG_MAX = 400, LOG_BYTES = 48 * 1024 * 1024;
 const changes = [];
-let pending = null;
+let dropped = 0, pending = null, lastSnap = null;
 const strip = s => { const { meter, ...rest } = s; return rest; };
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
 const isUidArr = a => Array.isArray(a) && a.length > 0 && a.every(x => isObj(x) && x.uid);
+function deepEq(a, b) {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return Number.isNaN(a) && Number.isNaN(b);
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (!deepEq(a[i], b[i])) return false; return true; }
+  const ka = Object.keys(a).filter(k => a[k] !== undefined), kb = Object.keys(b).filter(k => b[k] !== undefined);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) if (!deepEq(a[k], b[k])) return false;
+  return true;
+}
 function diffPaths(a, b, path = [], out = []) {
-  if (JSON.stringify(a) === JSON.stringify(b)) return out;
+  if (deepEq(a, b)) return out;
   if (isObj(a) && isObj(b)) { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) diffPaths(a[k], b[k], [...path, k], out); return out; }
   if ((isUidArr(a) || isUidArr(b)) && (Array.isArray(a) || a == null) && (Array.isArray(b) || b == null)) {
     const m = x => new Map((x || []).map(e => [e.uid, e])), A = m(a), B = m(b);
     for (const u of new Set([...A.keys(), ...B.keys()])) diffPaths(A.get(u), B.get(u), [...path, '#' + u], out);
-    if (JSON.stringify((a || []).map(e => e.uid)) !== JSON.stringify((b || []).map(e => e.uid))) out.push([...path, '@order']);
+    if ((a || []).map(e => e.uid).join('\n') !== (b || []).map(e => e.uid).join('\n')) out.push([...path, '@order']);
     return out;
   }
   out.push(path);
@@ -67,11 +81,35 @@ function setAt(root, path, v) {
   if (v === undefined) delete parent[k]; else parent[k] = v;
   return true;
 }
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// the paths one call changed, looking only inside shots whose text changed
+function changedPaths(before, after) {
+  const out = diffPaths(JSON.parse(before.top), JSON.parse(after.top));
+  const B = new Map(before.shots.map(s => [s.uid, s])), A = new Map(after.shots.map(s => [s.uid, s]));
+  for (const u of new Set([...B.keys(), ...A.keys()])) {
+    const b = B.get(u), a = A.get(u);
+    if (sameShot(b, a)) continue;
+    if (b != null && a != null) diffPaths(shotOf(b), shotOf(a), ['shots', '#' + u], out);
+    else out.push(['shots', '#' + u]);
+  }
+  if (before.shots.map(s => s.uid).join('\n') !== after.shots.map(s => s.uid).join('\n')) out.push(['shots', '@order']);
+  return out;
+}
+// a value inside a snapshot, parsing only the part it lives in (one shot, or the scene's top)
+const parsed = new WeakMap();
+function part(snap, key, src) { let m = parsed.get(snap); if (!m) parsed.set(snap, (m = new Map())); if (!m.has(key)) m.set(key, typeof src === 'string' ? JSON.parse(src) : shotOf(src)); return m.get(key); }
+function snapAt(snap, path) {
+  if (path[0] !== 'shots') return getAt(part(snap, '', snap.top), path);
+  if (path[1] === '@order') return snap.shots.map(s => s.uid);
+  const sh = snap.shots.find(s => '#' + s.uid === path[1]);
+  return sh ? getAt(part(snap, sh.uid, sh), path.slice(2)) : undefined;
+}
+const enc = v => (v === undefined ? null : JSON.stringify(v));
+const dec = s => (s == null ? undefined : JSON.parse(s));
+const logBytes = () => changes.reduce((n, c) => n + (c ? c.bytes : 0), 0);
 
 export const claude = {
   begin(ctx, tool, inChars = 0) {
-    pending = { tool, at: Date.now(), before: JSON.stringify(strip(ctx.scene())), inChars };
+    pending = { tool, at: Date.now(), before: (lastSnap = snapshot(strip(ctx.scene()), lastSnap)), inChars };
     ctx.setLabel('Claude: ' + tool.replace(/_/g, ' '));
   },
   end(ctx, outChars = 0, failed = false) {
@@ -81,21 +119,28 @@ export const claude = {
     ctx.setLabel(null);
     sc.meter ||= { calls: 0, inChars: 0, outChars: 0, since: new Date().toISOString() };
     sc.meter.calls++; sc.meter.inChars += p.inChars; sc.meter.outChars += outChars;
-    const after = JSON.stringify(strip(sc));
-    if (!failed && after !== p.before) changes.push({ tool: p.tool, at: p.at, before: p.before, after, undone: false, paths: diffPaths(JSON.parse(p.before), JSON.parse(after)).length });
+    const after = (lastSnap = snapshot(strip(sc), p.before));
+    if (failed || (after.top === p.before.top && after.shots.length === p.before.shots.length && after.shots.every((s, i) => sameShot(s, p.before.shots[i])))) return;
+    const paths = changedPaths(p.before, after);
+    if (!paths.length) return;
+    const was = paths.map(q => enc(snapAt(p.before, q))), now = paths.map(q => enc(snapAt(after, q)));
+    const bytes = [...was, ...now].reduce((n, s) => n + (s ? s.length : 0), 0);
+    changes.push({ tool: p.tool, at: p.at, paths, was, now, bytes, undone: false });
+    // keep the log small: forget the oldest calls (their index numbers stay the same)
+    while (changes.length - dropped > 1 && (changes.length - dropped > LOG_MAX || logBytes() > LOG_BYTES)) changes[dropped++] = null;
   },
-  list: () => changes.map((c, i) => ({ index: i, tool: c.tool, at: new Date(c.at).toISOString(), changed: c.paths, undone: c.undone })),
+  list: () => changes.map((c, i) => c && ({ index: i, tool: c.tool, at: new Date(c.at).toISOString(), changed: c.paths.length, undone: c.undone })).filter(Boolean),
   revert(ctx, i) {
     const c = changes[i];
-    if (!c) throw Error('No change ' + i);
+    if (!c) throw Error(i < dropped ? `Change ${i} is too old: the log keeps the newest ${LOG_MAX} changes. Use undo_to from history instead.` : 'No change ' + i);
     if (c.undone) throw Error('That change is already undone');
-    const before = JSON.parse(c.before), after = JSON.parse(c.after), now = JSON.parse(JSON.stringify(ctx.scene()));
-    const paths = diffPaths(before, after).sort((a, b) => (a.at(-1) === '@order') - (b.at(-1) === '@order'));
+    const now = JSON.parse(JSON.stringify(ctx.scene()));
+    const order = c.paths.map((p, k) => k).sort((a, b) => (c.paths[a].at(-1) === '@order') - (c.paths[b].at(-1) === '@order'));
     let put = 0, kept = 0;
-    for (const p of paths) {
-      if (!same(getAt(now, p), getAt(after, p))) { kept++; continue; }   // changed again since: leave it
-      const v = getAt(before, p);
-      if (setAt(now, p, v === undefined ? undefined : JSON.parse(JSON.stringify(v)))) put++;
+    for (const k of order) {
+      const p = c.paths[k];
+      if (!deepEq(getAt(now, p), dec(c.now[k]))) { kept++; continue; }   // changed again since: leave it
+      if (setAt(now, p, dec(c.was[k]))) put++;
     }
     now.active = Math.max(0, Math.min(now.shots.length - 1, now.active | 0));
     ctx.pushUndo('Undo Claude: ' + c.tool.replace(/_/g, ' '));
@@ -316,7 +361,7 @@ export async function runBatch(ctx, jobs, { preview = false, sleep = false } = {
       const pf = preflight(ctx, sc, sc === ctx.scene() ? { envelope: ctx.envelope(), project2d: projector(ctx) } : {});
       if (!pf.ok) { skipped.push({ name: sc.name, failed: pf.checks.filter(c => !c.ok).map(c => c.id) }); continue; }
     }
-    await ctx.api('render-scene', { name: sc.name, fps: sc.fps, width: sc.width, height: sc.height, audio: sc.audio?.path || null, preview, shots: sc.shots.map(s => ({ code: s.code, audio: s.audio?.path || null, shot: ctx.bridgeFor(sc, s) })) });
+    await ctx.api('render-scene', { name: sc.name, fps: sc.fps, width: sc.width, height: sc.height, audio: sc.audio?.path || null, preview, shots: sc.shots.flatMap(s => (ctx.partsFor ? ctx.partsFor(sc, s, { code: s.code, audio: s.audio?.path || null, shot: ctx.bridgeFor(sc, s) }) : [{ code: s.code, audio: s.audio?.path || null, shot: ctx.bridgeFor(sc, s) }])) });
     queued.push(sc.name);
   }
   if (queued.length && sleep) await ctx.api('sleep-when-done', { on: true });

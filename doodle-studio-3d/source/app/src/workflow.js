@@ -1,7 +1,7 @@
 // Speed and planning: hotkey editor + cheat sheet, saved layouts, viewport pop-out,
 // favourites / recents bar, snapping, an fps meter that names the heavy item, shot status,
 // reel templates, draw-over review notes, beat markers and splitting the voice by sentence.
-import { valueAt, setKey, nextCode, newShotData } from './project.js';
+import { valueAt, setKey, nextCode, newShotData, layerValue } from './project.js';
 
 const store = (key, def) => ({
   get() { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? def(); } catch { return def(); } },
@@ -149,7 +149,7 @@ export function quickbar(ctx) {
 // ---------------------------------------------------------------- snapping
 export const snap = { on: false };
 export function snapValue(id, v, lenses) {
-  if (!snap.on) return v;
+  if (!snap.on || id === 'mouthOpen' || id === 'mouthWidth' || id === 'browL' || id === 'browR') return v;
   if (id === 'cam.lens') return lenses.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
   if (/^cam\.(dist|tx|ty|tz|focus)$/.test(id)) return Math.round(v / 0.05) * 0.05;
   if (id === 'cam.fstop') return Math.round(v * 2) / 2;
@@ -264,12 +264,61 @@ export function detectBeats(env, from, length, fps) {
 }
 
 // ---------------------------------------------------------------- split a shot, and split the voice into sentences
+// one animation layer cut at frame f -> [first half, second half]; a half with nothing in it is null.
+// Keys are moved, not copied; the value at the cut is held by a key on each side, so both halves
+// play exactly as before. A take range ({ start, end }) is cut the same way.
+export function splitLayer(L, f, length) {
+  const shift = x => { const o = { ...x, tracks: Object.fromEntries(Object.entries(x.tracks || {}).map(([id, ks]) => [id, ks.map(k => ({ ...k, f: k.f - f }))])) }; if (o.take) o.take = { ...o.take, start: Math.max(0, o.take.start - f), end: Math.max(0, (o.take.end ?? length) - f) }; return o; };
+  // a take that ends before the cut (or starts after it) belongs to one half whole
+  if (L.take && typeof L.take.start === 'number') {
+    if ((L.take.end ?? length) <= f) return [L, null];
+    if (L.take.start >= f) return [null, shift(L)];
+  }
+  const A = { ...L, tracks: {} }, B = { ...L, tracks: {} };
+  for (const [id, ks] of Object.entries(L.tracks || {})) {
+    if (!ks?.length) continue;
+    const left = ks.filter(k => k.f < f), right = ks.filter(k => k.f >= f).map(k => ({ ...k, f: k.f - f }));
+    const prev = left[left.length - 1], hold = prev?.ease === 'hold';
+    if (left.length && ks.some(k => k.f >= f) && !left.some(k => k.f === f - 1)) left.push({ f: f - 1, v: hold ? prev.v : layerValue(L, id, f - 1), ease: prev.ease || 'ease' });
+    if (right.length || left.length) { if (!right.some(k => k.f === 0) && prev) right.unshift({ f: 0, v: hold ? prev.v : layerValue(L, id, f), ease: prev.ease || 'ease' }); }
+    if (left.length) A.tracks[id] = left;
+    if (right.length) B.tracks[id] = right;
+  }
+  if (L.take && typeof L.take.start === 'number') {
+    const s0 = L.take.start, e0 = L.take.end ?? length;
+    A.take = { ...L.take, start: Math.min(s0, f), end: Math.min(e0, f) };
+    B.take = { ...L.take, start: Math.max(0, s0 - f), end: Math.max(0, e0 - f) };
+  }
+  for (const k of ['words', 'cues']) if (Array.isArray(L[k])) {
+    const t = w => w.f ?? w.f0 ?? w.start;
+    A[k] = L[k].filter(w => !(t(w) >= f));
+    B[k] = L[k].filter(w => t(w) >= f).map(w => { const o = { ...w }; for (const q of ['f', 'f0', 'f1', 'start', 'end']) if (typeof o[q] === 'number') o[q] -= f; return o; });
+  }
+  return [Object.keys(A.tracks).length || A.take ? A : null, Object.keys(B.tracks).length || B.take ? B : null];
+}
 export function splitShotAt(scene, i, f) {
   const s = scene.shots[i];
   if (f <= 0 || f >= s.length) throw Error(`Split inside the shot: frame 1 to ${s.length - 1}`);
   const b = newShotData(nextCode(scene, i), s.length - f);
   b.label = s.label ? s.label + ' (2)' : '';
-  for (const [k, v] of Object.entries(s)) if (!['uid', 'code', 'label', 'length', 'tracks', 'markers', 'items'].includes(k)) b[k] = JSON.parse(JSON.stringify(v));
+  for (const [k, v] of Object.entries(s)) if (!['uid', 'code', 'label', 'length', 'tracks', 'markers', 'items', 'layers', 'location', 'locations'].includes(k)) b[k] = JSON.parse(JSON.stringify(v));
+  // animation layers (webcam takes, lip sync, Claude passes) are cut at the same frame as the base
+  // keys: each half keeps only its own keys, so the second half no longer replays the first
+  if (s.layers?.length) {
+    const halves = s.layers.map(L => splitLayer(L, f, s.length));
+    s.layers = halves.map(x => x[0]).filter(Boolean);
+    b.layers = halves.map(x => x[1]).filter(Boolean);
+    if (!s.layers.length) delete s.layers;
+    if (!b.layers.length) delete b.layers;
+  }
+  // location cuts (the Location row): each half keeps its own, and the second half opens on the
+  // location that was showing at the cut
+  if (s.locations?.length) {
+    const at = [...s.locations].reverse().find(c => c.f <= f) || s.locations[0];
+    b.locations = [{ ...at, f: 0 }, ...s.locations.filter(c => c.f > f).map(c => ({ ...c, f: c.f - f }))];
+    s.locations = s.locations.filter(c => c.f < f);
+    if (!s.locations.length) delete s.locations;
+  }
   // the key segment that crosses the cut is baked frame by frame (linear), so the motion
   // plays exactly as before on both sides; Animate › Simplify keys thins it out later
   for (const [id, ks] of Object.entries(s.tracks)) {

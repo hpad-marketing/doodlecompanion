@@ -150,6 +150,14 @@ def rig_values(ctx):
         b = pb.get(ds_map.BONE_MAP[ds_bone])
         if b is not None:
             out.update(bone_values(b, ctrls))
+            if ds_bone in ('FOREARM.L','FOREARM.R'):
+                M=b.bone.matrix_local.to_3x3() @ _local_q(b).to_matrix() @ b.bone.matrix_local.to_3x3().inverted()
+                e=M.to_euler('ZYX');side=ds_bone[-1]
+                out['elbow'+side+'Forward']=max(0.0,min(120.0,-math.degrees(e.x)))
+                out['elbow'+side]=max(ctrls[0]['min'],min(ctrls[0]['max'],math.degrees(e.y)*ctrls[0]['sign']))
+    for side in ('L','R'):out['hand'+side+'Scale']=pb['hand_fk.'+side].scale.x
+    head = pb['head']
+    out['headForward'] = -(head.bone.matrix_local.to_3x3() @ head.location).y*100
     root = pb['root']
     B0 = root.bone.matrix_local.to_3x3()
     off = B0 @ root.location
@@ -174,9 +182,9 @@ def rig_values(ctx):
         out['bodyRot'] = math.degrees(math.atan2(Mb[0][2], Mb[0][0]))
     f = pb.get('face')
     if f is not None:
-        for k, tid in (('expression', 'expression'), ('gaze', 'gaze'), ('speech_mouth', 'mouth'), ('blink', 'blink')):
+        for k, tid in (('expression', 'expression'), ('gaze', 'gaze'), ('speech_mouth', 'mouth'), ('blink', 'blink'), ('mouth_open', 'mouthOpen'), ('mouth_width', 'mouthWidth'), ('mouth_teeth', 'mouthTeeth'), ('brow_l', 'browL'), ('brow_r', 'browR')):
             if k in f:
-                out[tid] = int(f[k])
+                out[tid] = float(f[k]) if tid in ('mouthOpen','mouthWidth','browL','browR') else int(f[k])
     return out
 
 
@@ -327,7 +335,7 @@ def rebake(shot):
     sc.render.resolution_y = int(shot.get('height', sc.render.resolution_y))
     bones = ctx['pose_bones']
     rig, camv, setv = {}, {}, {}
-    face_keys = ('expression', 'gaze', 'speech_mouth', 'blink')
+    face_keys = ('expression', 'gaze', 'speech_mouth', 'blink', 'mouth_teeth', 'mouth_open', 'mouth_width', 'brow_l', 'brow_r')
     fb = arm.pose.bones.get('face')
     for i, vals in enumerate(frames):
         ctx['apply'](vals)
@@ -365,7 +373,7 @@ def rebake(shot):
     for fc in fcurves(arm):
         if fc.data_path.startswith('pose.bones["face"]'):
             for kp in fc.keyframe_points:
-                kp.interpolation = 'CONSTANT'
+                kp.interpolation = 'LINEAR' if any(p in fc.data_path for p in ('mouth_open','mouth_width','brow_l','brow_r')) else 'CONSTANT'
     place_items(shot)
     place_pieces(shot)
     place_sun(shot)
@@ -384,7 +392,12 @@ def ink_now(ctx):
     head = root.bone.head_local + root.bone.matrix_local.to_3x3() @ root.location
     P = arm.matrix_basis @ head + Vector((0, 0, ctx['pivot_z']))
     depth = max(0.05, (P - cam.matrix_basis.translation).dot(fwd))
-    zoom = ctx['base_ortho'] / (depth * 36.0 / max(1.0, cam.data.lens))
+    if cam.data.type == 'ORTHO':
+        zoom = ctx['base_ortho'] / max(1e-6, cam.data.ortho_scale)
+    else:
+        zoom = ctx['base_ortho'] / (depth * 36.0 / max(1.0, cam.data.lens))
+    if int(ctx.get('ink_follow') or 0) == 2:   # thin out when far, never thicker up close
+        return ctx['ink_base'] * max(ctx.get('thin_min', 0.5), min(1.0, zoom))
     return ctx['ink_base'] * max(0.4, min(3.5, zoom))
 
 
@@ -424,7 +437,7 @@ def snapshot():
             continue
         key = _r(_local_q(b)) + _r(b.location) + _r(b.scale)
         if name == 'face':
-            key += tuple(int(b[k]) for k in ('expression', 'gaze', 'speech_mouth', 'blink') if k in b)
+            key += tuple(float(b[k]) for k in ('expression', 'gaze', 'speech_mouth', 'blink', 'mouth_teeth', 'mouth_open', 'mouth_width', 'brow_l', 'brow_r') if k in b)
         bones[name] = key
     s['bones'] = bones
     s['arm'] = _r(v for row in arm.matrix_basis for v in row)

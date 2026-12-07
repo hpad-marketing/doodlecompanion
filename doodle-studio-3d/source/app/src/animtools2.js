@@ -269,7 +269,7 @@ export function movingHold(ctx, f0, f1, amount = 0.06) {
 }
 
 // ---------------------------------------------------------------- partial pose library
-export const POSE_PARTS = { face: ['expression', 'gaze', 'mouth', 'blink'], hands: ['wristL', 'wristR', 'elbowL', 'elbowR'], ears: [/^ear/], upper: [/^(arm|elbow|wrist|head|rot$|torso|bodyTilt)/], whole: [/.*/] };
+export const POSE_PARTS = { face: ['expression', 'gaze', 'mouth', 'blink', 'mouthOpen', 'mouthWidth', 'browL', 'browR'], hands: ['wristL', 'wristR', 'elbowL', 'elbowR'], ears: [/^ear/], upper: [/^(arm|elbow|wrist|head|rot$|torso|bodyTilt)/], whole: [/.*/] };
 const store = { get() { try { return JSON.parse(localStorage.getItem('ds3d.poses') || '[]'); } catch { return []; } }, set(v) { try { localStorage.setItem('ds3d.poses', JSON.stringify(v)); } catch {} return v; } };
 export const partIds = (part, ids) => { const m = POSE_PARTS[part]; if (!m) throw Error('part must be ' + Object.keys(POSE_PARTS).join(', ')); return ids.filter(id => m.some(x => (x instanceof RegExp ? x.test(id) : x === id))); };
 export function savePose(ctx, name, part = 'whole') {

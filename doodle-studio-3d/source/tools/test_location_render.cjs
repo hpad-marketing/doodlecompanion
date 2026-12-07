@@ -1,0 +1,24 @@
+// Location row renders: one shot cut into parts (each carries the whole shot, Blender renders only
+// its range), joined into one video of the full length. Uses bpy standing in for Blender.
+// Run: DS3D_BPY=<python with bpy> node tools/test_location_render.cjs
+const path = require('path'), fs = require('fs'), { execFileSync } = require('child_process');
+const appDir = path.join(__dirname, '..', 'host');
+const root = path.join(__dirname, '..', 'devout', 'DeepInDoodles');
+let done;
+const r = require('../host/render.cjs')({ appDir, settings: { set: () => {}, get: () => ({ rendersRoot: root, blender: path.join(__dirname, 'fakeblender.sh') }) },
+  notify: j => { console.log('NOTIFY', j.id, j.state, j.detail || '', j.video, JSON.stringify((j.shots || []).map(s => [s.code, !!s.reused]))); done(j); } });
+const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; } else console.log('ok  ', m); };
+const cam = i => ({ yaw: i * 2, pitch: 5, dist: 3, lens: 35, roll: 0, tx: 0, ty: 0, tz: 0.52 });
+const full = { fps: 30, width: 540, height: 960, frames: Array.from({ length: 12 }, (_, i) => ({ armL: i * 6, cam: cam(i) })) };
+const shots = [{ code: 'sh010', shot: full, range: [1, 5] }, { code: 'sh010-2', shot: { ...full, stage: { time: 'night' } }, range: [6, 12] }];
+(async () => {
+  const j = await new Promise(res => { done = res; console.log(r.renderScene({ name: 'Location Test', fps: 30, width: 540, height: 960, preview: true, shots })); });
+  ok(j.state === 'done' && j.video && fs.existsSync(j.video), 'the parts render and join: ' + j.video);
+  const outs = (j.shots || []).map(s => s.out);
+  const count = f => { try { return +execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', f]).toString().trim(); } catch { return null; } };
+  const n = outs.map(count);
+  if (n.every(x => x != null)) {
+    ok(n[0] === 5 && n[1] === 7, 'each part renders only its frames: ' + n.join(' + '));
+    ok(count(j.video) === 12, 'the joined video is the whole shot: ' + count(j.video) + ' frames');
+  } else console.log('      (no ffprobe: frame counts not checked)');
+})();

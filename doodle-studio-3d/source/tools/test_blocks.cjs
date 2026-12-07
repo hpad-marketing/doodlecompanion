@@ -49,6 +49,7 @@ const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path
     const ev = (fn, ...a) => pg.evaluate(fn, ...a);
     ok(await pg.locator('#tracks .block').count() === 1, 'the character has one block on the timeline');
     await ev(() => { ds3d.setValues({ armR: 40 }, 80, true); });
+    await pg.locator('#tracks .block').first().scrollIntoViewIfNeeded();
     const b0 = await pg.locator('#tracks .block').first().boundingBox();
     // trim the right end with the mouse
     await pg.mouse.move(b0.x + b0.width - 4, b0.y + 8); await pg.mouse.down(); await pg.mouse.move(b0.x + b0.width * 0.5, b0.y + 8, { steps: 5 }); await pg.mouse.up();

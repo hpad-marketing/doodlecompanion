@@ -210,8 +210,12 @@ Each entry covers: **what it does · how (UI / MCP) · where it fits · also try
 - How: Library tab › Mouths; `set_stage {stage: {mouthSet}}`.
 - Also try: switch mouth sets per character so voices feel different.
 
-**Idle life.** Auto blink and auto ear twitch with natural, seeded timing. Keyed blinks always win.
-- How: Face tab toggles; `set_idle {blink, twitch, blinkEvery, twitchEvery, seed, allShots}`.
+**Ear weight & follow-through.** Face → Idle life has a 0–100 slider. 50 is natural; try 75–90 for heavier ears that lag behind head movements and settle with a soft swing. 0 disables the extra spring motion while keeping authored ear poses and twitches. It works during webcam preview and timeline playback, travels to Blender exports, and saves with the shot. Use on every shot copies it across the scene. Frog’s eye bumps stay firm.
+
+**Idle life.** Auto blink and auto ear twitch with natural, seeded timing. Both also animate while the camera preview is paused, including with webcam tracking and hand shortcuts. Enable them in Face → Idle life. The preview clock does not move the playhead or write keys; playback and exports use the timeline timing. Your own blink and closed-eye expressions take priority, and ear twitches add to the current resting ear pose.
+
+**Hand clearance.** Opening Performance enables automatic hand and forearm limits around the head and ears for live tracking, pose shortcuts and library motions. The limit remains active when reviewing the take. Near contact, Bunny adjusts the arm angles; at extreme neck angles the head may ease back if the elbow socket cannot clear the jaw. Blender also runs its mesh collision solver for renders.
+- How: Face tab toggles; `set_idle {blink, twitch, blinkEvery, twitchEvery, seed, earWeight, allShots}`.
 
 **Eye darts.** Quick glances, with eye size constant.
 - How: Post › Eye darts; `story2 action=eye_darts {every, seed}`.
@@ -330,6 +334,13 @@ Typical flow: block in stepped, spline it, then breakdowns and overlap, then fix
 - Also try: `shotOnly:true` for a dream or flashback shot in a different set inside the same scene. Night plus storm makes instant horror without touching the animation.
 - Watch out: the render check doesn't yet catch props that touch, crowd or tangent him, or that get cropped to slivers. Look at the stills.
 
+**Location row (cut between places inside one shot).** One shot, one voice, one timeline, up to 4 places.
+- What: the Location row sits under the Voice row in every workspace. Each block is one place. The 3D view follows the playhead, and a render splits the shot into one part per place, then joins them back with the voice in sync.
+- How: press + on the row (or right-click a block) and pick a set from the pictures. Drag a block's left edge to move its cut. Right-click a block to change or remove it.
+- MCP: `location {action: "cuts", cuts: [{seconds, set}, …]}` keys all cuts of a shot in one undo step. Also `set {set, frame | seconds}`, `remove {frame}`, `clear`, `list`, `sets`. `seconds` is scene time, so transcript times work as they are.
+- Limit: 4 different sets per scene (the scene stage, shot stages and cuts counted together). A fifth is refused. Reuse one of the four instead.
+- Watch out: pieces moved or hidden in one set don't carry to another set. Each cut keeps its set's own defaults.
+
 **Scenery, scatter and crowds.**
 - 390 scenery pieces: `library_use {id}`.
 - Scatter grass, pebbles, flowers or leaves, never near the feet: `powers action=scatter`.
@@ -381,6 +392,7 @@ Watch out: 85 of 90 props are clean in hand. The cake, lantern, light bulb, skat
 
 - **Shot looks:** flashback and VHS (`post action=look`), plus the mood strip (`story2 action=mood`: calm, happy, tense, sad, scary, dreamy).
 - **Genre moments:** horror, action, romance, comedy, sad, mystery, triumph, in ink and mustard only. `story2 action=genre`.
+- **Cinematic grain** adds fine animated monochrome film grain to the scene preview and video exports. Open **Render → Post → Cinematic grain…**, set intensity (try 25%), and click Apply. Off removes it; Ctrl+Z restores the previous setting. Saved with the scene. Available to the assistant as `powers action=grain amount=0.25` (0 turns it off). Still-image exports do not include post effects.
 - **Paper finish** for paper grain (`powers action=paper`). **Cel or halftone shadows** are opt-in (`set_stage {shadows, halftone}`).
 
 ### 3.12 Sound
@@ -693,3 +705,91 @@ The **Music** tab is a small studio for the scene's soundtrack. Plug in the Artu
 **Into the video.** Space plays the animation and the song follows it. The timeline shows a **Song** row with the loops and bar lines. **Bounce to the music bed** writes a WAV into the scene's work\music folder and makes it the music bed, which dips under the voice and goes into the render. If you change the song later, the next render bounces it again by itself. **Export WAV**, **stems** (one WAV per track) and **MIDI** are under Bounce & files. **Import MIDI** brings in any .mid file as tracks with the closest sounds.
 
 **For assistants:** the `music` MCP tool does all of this (`status`, `sounds`, `add_track`, `add_notes`, `progression`, `drums`, `set`, `bounce`, `beat_moves`, `sing`, `map`…). Times are in beats from the start of a loop. Notes are written as C4, F#3 or MIDI numbers; on drum tracks use pad 0–15 or a pad name (Kick, Snare, Clap, Closed hat…).
+
+
+## Saving and reusing poses
+
+The **Pose** tab has a **＋ Save current pose…** button at the very top. Pose Bunny, click it, enter a name, choose what to save, and click **Save pose**. The **Face** tab has **＋ Save expression…**, already set to save the face. Saved poses appear as cards under **Saved poses**. The dialog captures the pose visible when it opens, so a running webcam cannot change the saved result while you type. A duplicate name requires the explicit Replace existing pose checkbox.
+
+Saved poses live in this app's local library. Gesture assignments keep independent snapshots in the scene file: save the scene too to keep your webcam setup with it.
+
+## Performance: your seated Bunny workflow
+
+Open **Animate → Performance…** or **Performance…** at the top of Pose or Face. This is one movable panel: drag its header, use the arrow keys on its header grip, or collapse it. Its position is remembered on this device. It normally stays above the main timeline.
+
+The panel highlights one next step: **1. Camera → 2. Check Bunny → 3. Record**. The A–G preview buttons show which gesture triggers each action; click one to try it without the camera.
+
+1. Click **Start camera**. Your saved **My Bunny performance** setup loads automatically, including your face alignment, right-eye compensation and hand shortcuts.
+2. Look at the screen comfortably. **Set my resting pose** updates your face baseline. **Normalize resting tilt** subtracts your habitual head angle, then follows deliberate sideways tilts, turns and nods. Your left eye drives both eyelids. This alignment stays the same when you add arms or torso tracking.
+3. Optionally check **Track my arms and elbows**. Each arm starts tracking as soon as its shoulder, elbow and wrist are visible. Set my resting pose can update a custom starting pose; ordinary elbow bending does not need a separate calibration. Bunny starts with arms down. Small lifts are ignored; full raises lift them. Elbow bending follows the measured bend directly, independently of the shoulder lift threshold and lift amount. A bent starting pose is not subtracted away. If a joint leaves the picture, its controls ease down after a short delay. The preview names missing joints and shows each detected elbow angle. A message explains when a library motion or held pose owns the arms; Return to live resumes camera control. Face and shortcuts continue working if your arms are not visible or not yet calibrated.
+4. Use one hand for **A–G shortcuts**: open palm → intro wave; fist → explain; point up → title; thumbs up → agree; thumbs down → skeptical shrug; peace → outro; I-love-you sign → thanks. Hold the gesture steadily, then release or change it before repeating. These work with arm tracking on or off. **Hand shortcuts A–G · customize** lets you assign a library motion or a saved pose/expression. **Return to live** clears a held pose or motion and returns to camera control.
+5. **Play** reviews only the timeline: camera tracking and gestures pause automatically while the video stays on. **Pause** resumes live control, so you can keep acting without restarting the camera. **Record take** still captures live input. On the **main timeline**, use **Record take**, **Record from**, and the In/Out controls. Preview writes no keys; one Undo removes a take. Choose **Timeline section** to loop recorded animation, or **Triggered motion** to trim/loop a clip preview. In/Out are inclusive. **Use full shot** leaves your marks saved and plays the whole shot. Timeline loops continue when you close the Performance panel.
+6. Click **Save my setup**. The confirmation appears beside the button. The template keeps your calibrated baseline, tracking response, eye compensation and shortcut assignments. No camera images are stored. Save the scene as well to keep its animation and setup together.
+
+**Tracking adjustments** contains camera choice, shortcut response speed, head alignment, arm movement, smoothing, full-raise threshold, arm swapping and optional torso following. Lower the full-raise threshold for more sensitive arms. Calibrate again if your seat or webcam moved. **Motion settings** chooses whether live face/arms override a library clip and whether clips stay in place. Face following stays live over motions by default. Gestures assigned to poses hold the pose/expression until another action or Return to live; live head alignment and blinking continue.
+
+**Face anchors and persistent brows.** Bunny’s eye centers and mouth stay in their resting locations when expressions change. Mouth shapes fit a bounded area below the eyes. Eyebrows remain visible through every expression and blink, and camera tracking continuously raises or furrows them. They stay attached above their eyes rather than drifting toward the ears. With right-eye compensation, your left brow drives both brows; using both eyes allows independent brow movement. These controls record and export with your performance. Your saved mouth calibration is kept. In **Tracking adjustments → Calibrate my eyebrows**, capture relaxed, raised and gently furrowed brows. This learns your personal neutral and range, honours the selected-eye compensation, and is saved by **Save my setup** alongside your mouth profile. Poor captures are rejected without replacing an existing calibration.
+
+**Continuous mouth tracking.** Mouth height and width deform continuously in live preview, recorded takes and Blender exports. Camera inference is eased between preview frames; mouth opening is no longer a choice between speech drawings. In **Tracking adjustments → Calibrate my mouth**, follow four prompts: gently closed lips; **Ah** as in father; **Ee** as in see (spread lips); **Oo** as in food (rounded lips). Hold each shape briefly and click its Capture button. Sound is optional. The app learns your relaxed/open range and spread/rounded response from jaw, inner-lip and lip-shape measurements. Your previous two-pose calibration still works until you replace it. **Save my setup** keeps the learned profile; no pictures or audio are stored. This is continuous cartoon-mouth retargeting, not speech recognition or an exact reconstruction of your lips. Authored speech-mouth drawings and library clips remain available.
+
+Stop camera, Close, Escape, scene changes and character changes release the webcam. All camera inference uses bundled local models without uploads. A single camera can lose arms hidden by a desk or your body; this is upper-body performance with existing rig controls, not finger articulation or full-body capture.
+
+## Extreme perspective
+
+Open **Camera → Lens & angle → Foreshortening & FOV**. FOV spans approximately 5.15°–167.32° on the long side of the frame (2–400 mm lens). **Keep framing** moves the camera with the lens so Bunny stays roughly the same size at the aim plane. Extreme stretch / Strong depth exaggerate nearby limbs; Flat / Extreme flat compress depth. Turn Keep framing off to zoom from a fixed position. Distance spans 0.03–120 metres. These controls use the normal camera tracks and export to Blender.
+
+## Export GIF
+
+Render a video first, then choose **File → Export GIF…** or **Render → Export GIF…**. The latest rendered video is used if available; otherwise choose one. Set In/Out seconds, width and frame rate. The marked timeline section is filled in by default. Export creates a silent GIF that loops forever and needs FFmpeg. For a multi-shot video, adjust the times to that video's timeline.
+
+
+**Comfortable one-eye tracking.** In Performance → Tracking adjustments, choose Use my left eye to ignore the right eye completely. Open-eye allowance starts at 65%: your left eye may stay partly closed while Bunny’s eyes open fully. Increase it for more leeway. For a personal setting, keep the right eye closed and the left eye comfortably open for a second, click Use this as my open eye, then Save my setup. Closing the selected eye still blinks. This saves alongside your mouth and eyebrow calibration.
+
+
+**Smile and sad mouths.** Continuous webcam mouths keep their opening and Ee/Oo width while smiles lift the corners and sadness turns them downward. In Performance → Tracking adjustments, Smile mouth and Sad mouth each offer With teeth or Without teeth. The default is a smile with teeth and a sad mouth without teeth. Save my setup stores both choices with your existing calibration. Teeth selections are held as keys during a take and are included in Blender renders. Authored mouth drawings still work as before.
+
+
+**Lowering arms.** Live arm tracking releases a lost wrist or elbow after a brief 140 ms grace period, then returns that joint quickly to the saved rest pose. Lowering has a faster response than raising, including with high smoothing. Wrist estimates near the camera boundary or with weak visibility are ignored; a clearly downward straight forearm near the crop edge overrides unreliable depth estimates. Confident forward elbow folds remain available.
+
+
+**Sad and frown tracking.** Downward mouth corners trigger Sad; bringing the brows down and together triggers Frown. Personal eyebrow calibration is used when available, and the ignored eye stays excluded. Expression sensitivity in Performance → Tracking adjustments starts at 150% for subtler reactions. Frown mouth has its own with-teeth/without-teeth choice and follows the same continuous opening. Existing Angry expression mappings are retained as the default Frown mapping.
+
+Uncertain folded elbows now need a matching visible hand. A body-model guess near the shoulder cannot hold the forearm up by itself; when the hand leaves view, that joint returns quickly to rest. Hand landmarks validate tracking even with shortcuts disabled.
+
+
+Arms resting down now ignore isolated raise estimates: a new lift needs 120 ms of stable tracking, and weak elbow guesses need a matching hand. Tiny rest movements are suppressed. Lowering and lost-joint release still use the faster response.
+
+
+**Hands down stays at rest.** An incomplete tracked arm is released as a whole: shoulder, forward angle, elbow and wrist return to rest together. A visible elbow with a lost or rejected wrist cannot lift the upper arm. Each arm resumes independently when its complete shoulder/elbow/wrist chain is reliable again. The short occlusion grace and fast lowering remain.
+
+
+**FOV push for head and hands.** Camera → Lens & angle → Foreshortening & FOV has an FOV push slider. Higher values widen the lens and move the camera closer while keeping resting framing, making approaching head/hands look larger through real perspective. Try 60%. Webcam face tracking now includes forward/back head position; Set my resting pose centres it, and Save my setup retains the depth baseline. Existing templates learn their first depth baseline on camera start. Depth is included in recorded takes and Blender exports. Hand depth comes from the tracked 3D arm joints. Keep shoulders, elbows and hands visible while moving; an unconfirmed arm parks at rest.
+
+Resting arms also stay parked during head-clearance correction: the head eases back when needed instead of nudging the arm.
+
+
+**Record directly in the main timeline.** The timeline has one Record button and a permanent Voice waveform lane. Choose Microphone, Camera + microphone, or Camera only · keep voice in Record inputs. Position the playhead or choose Marked In → Out, then Record. Input settings opens the microphone selector, meter, gain and quality settings; it is not a second recorder. A three-second countdown is enabled by default and can be turned off. During capture the waveform grows live in the main Voice lane with the shared playhead. Stop recording saves a new WAV and enters review. Use this take applies the audio and animation together; Compare original auditions the committed version; Discard take keeps it. Camera-only capture never changes the existing audio file. A pending review is retained when saving and reopening the scene. Playback pauses camera control without disconnecting it. Original WAVs are retained. Voice uses 48 kHz mono, 24-bit WAV, with automatic gain, echo cancellation and noise suppression off; the source format is reported honestly in Input settings.
+
+**Performance FOV and hand depth.** FOV push is available directly inside Performance. Hands now have forward elbow bending and a palm-distance size response, so approaching the webcam has a clearer depth effect. These channels record into takes and Blender exports. The blue camera skeleton now uses confirmed complete arms, smooths their points, and hides uncertain or out-of-frame limbs instead of drawing guessed positions.
+
+
+**Camera and microphone together.** Camera performance and microphone capture share the same Record/Stop transport and selected range. Camera only · keep voice lets you redo the acting against the existing voice. Camera + microphone records both; the new voice replaces only the recorded interval when you apply the take. Performance keeps camera configuration, calibration and gesture mapping, while recording stays in the timeline.
+
+**Basic voice editing.** Audio → Microphone & editing includes Edit current scene voice. After recording or loading voice, use the waveform and trim start/end, gain, fade in/out, peak normalization, 80 Hz rumble removal, gentle compression and optional noise gate. Apply edits to a copy saves a separate WAV; preview it, then Use recording in scene. Keep timeline alignment preserves a trimmed clip's placement. Restore original take returns to the unedited recording.
+
+The recorder requests 48 kHz and 24-bit input, but reports the actual source format from the microphone driver. A 24-bit WAV preserves the processing output; it does not increase the resolution of a source exposed at 16-bit by the browser or driver.
+
+
+**Waveform scrubbing and direct trimming.** In Audio → Microphone & editing → Voice editor, click or drag the waveform to move the voice playhead and hear short scrub previews. Drag the I and O handles to trim directly. Play selection auditions the original take inside your trim range; Loop selection repeats it. Set In/Out at playhead marks the current cursor position. With the waveform focused, Space plays/pauses, I/O mark in/out, arrows move 10 ms (Shift: 100 ms), and Home/End jump to the take edges. The numeric playhead supports precise placement. Use scene playhead brings the timeline position into the voice editor; Move scene playhead here sends the voice cursor back to the timeline, accounting for take offset. Apply edits to a copy saves the trim and processing. The separate audio preview plays the saved or edited version.
+
+
+**Move and resize panels.** Tools and Timeline title bars have Float, Maximize and Detach controls. Float keeps the panel in DS3D; drag its title to position it freely and drag its right edge, bottom edge or corner to resize it. Dock back returns it to the main layout. Maximize fills the workspace and Restore returns to the previous size. Drag a docked title into open content to float it; drop on another panel title to swap positions. Detach opens a separate native window for another monitor. Dock everything back in View restores the docked arrangement. Canvas stays attached to its GPU context; Pop out mirrors it into another window.
+
+Docked Canvas/Tools width and Timeline height have visible drag dividers; saved sizes now take effect. Performance also has free width/height resizing and Maximize/Restore. Its default position avoids the timeline, but you may resize it over that area. Position and size are saved on this device. On windows 900px wide or narrower, Canvas / Tools / Timeline tabs give the selected panel the full workspace instead of squeezing all three into strips. Timeline tools & range reveals advanced controls; the waveform retains usable height when the controls wrap.
+
+
+**Edit voice directly on the timeline.** Drag across the main Voice waveform to select a section; the selection and its duration appear on the toolbar. Click to place the playhead, Shift-click to extend a selection, or Alt-drag to scrub. Cut, Copy, Paste, Delete, Trim, Select all and Clear are on the timeline Voice toolbar. Ctrl+C/X/V and Delete work when the waveform is focused; Ctrl+A selects the current shot's voice. Text fields keep their normal typing shortcuts, and animation keys keep their own copy/paste shortcuts when selected. Escape clears the audio selection.
+
+Timing stays locked: Cut copies the section and replaces it with silence, Delete silences it, Paste overwrites from the playhead and is limited to the active shot, and Trim keeps the selected section while silencing other voice within that shot. Other shots and animation do not shift. PCM WAV edits preserve the source sample rate and mono/stereo channels and save a separate 24-bit WAV; original files are never overwritten. Ctrl+Z / Ctrl+Shift+Z undo/redo edits. Edits to a pending recording remain pending until Use this take. The audio clipboard is local to this app session.
+
+**Zoom the whole timeline.** Ctrl+wheel zooms around the pointer. Ctrl+Alt+wheel zooms faster; scroll down to fit the entire shot. Fit works for long shots without a minimum pixels-per-frame limit. The zoom slider, Fit control and minus/plus shortcuts remain available. These controls change timeline magnification, not panel size; resize panel borders or Float/Maximize for more panel space.
