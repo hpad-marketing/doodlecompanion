@@ -1,19 +1,19 @@
 // Doodle Studio 3D: the window, the local editor server and background Blender renders.
-// Separate from the 2D Doodle Studio: its own port (54190), its own profile, and it never
+// Separate from both installed Doodle Studio apps: its own port and profile, and it never
 // touches the 2D app's MCP config, ports or Assistant switch.
 const { app, BrowserWindow, dialog, ipcMain, Notification, shell, session, net, screen } = require('electron');
 // more room for the editor page's JavaScript heap (a long webcam take is several MB of keys per shot);
 // V8 caps the page near 4 GB whatever is asked, so this is the most it can have
 try { app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096'); } catch {}
 const fs = require('node:fs'), path = require('node:path');
-const PORT = 54190;
+const PORT = 54283;
 const appDir = __dirname;
 const docs = app.getPath('documents');
-const dataDir = path.join(app.getPath('appData'), 'DoodleStudio3D');
+const dataDir = path.join(app.getPath('appData'), 'DoodleStudio3DDrawUpdate');
 fs.mkdirSync(dataDir, { recursive: true });
-app.setName('Doodle Studio 3D');
+app.setName('Doodle Studio 3D - Draw Update');
 app.setPath('userData', path.join(dataDir, 'session'));
-app.setAppUserModelId('DoodleStudio3D');
+app.setAppUserModelId('DoodleStudio3DDrawUpdate');
 
 const settingsFile = path.join(dataDir, 'settings.json');
 const settings = {
@@ -25,7 +25,7 @@ const settings = {
   set(patch) { fs.writeFileSync(settingsFile, JSON.stringify({ ...settings.get(), ...patch }, null, 2)); },
 };
 
-let main = null, allowClose = false, updates = null;
+let main = null, allowClose = false;
 const icon = path.join(appDir, 'ui', 'icon.png');
 
 function atomicWrite(file, text) {
@@ -225,6 +225,15 @@ const api = {
     fs.appendFileSync(f, bytes); return { path: f };
   },
   // scene audio: any voice or music file the user picks
+  async 'audacity-link-file'() {
+    const result = await dialog.showOpenDialog(main, {
+      title: 'Link the WAV exported from Audacity', filters: [{ name: 'WAV audio', extensions: ['wav'] }], properties: ['openFile']
+    });
+    return { path: result.canceled ? null : result.filePaths[0] || null };
+  },
+  async 'audacity-link-refresh'({ source, revision }) {
+    return require('./audacity-bridge.cjs')(source, revision, path.join(dataDir, 'audacity-audio'));
+  },
   async 'pick-audio'() {
     const r = await dialog.showOpenDialog(main, { title: 'Import audio for this scene', defaultPath: path.join(settings.get().rendersRoot, 'Audio'), filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'flac'] }], properties: ['openFile'] });
     return { path: r.canceled ? null : r.filePaths[0] || null };
@@ -271,10 +280,11 @@ const api = {
     if (!notes) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} throw Error('Could not download it. Check the internet connection and try again.'); }
     return { name, notes };
   },
-  async 'read-audio'({ path: p }) {
+  async 'read-audio'({ path: p, binary = false }) {
     if (!/[.](wav|mp3|m4a|aac|ogg|flac)$/i.test(String(p))) throw Error('Not an audio file');
     if (fs.statSync(p).size > 300e6) throw Error('Audio file over 300 MB');
-    return { data: fs.readFileSync(p).toString('base64') };
+    const bytes = await fs.promises.readFile(p);
+    return binary ? bytes : { data: bytes.toString('base64') };
   },
   async 'render-status'() { return renders.status(); },
   async 'export-gif'(request = {}) {
@@ -396,7 +406,7 @@ process.on('unhandledRejection', crashLog('unhandled rejection'));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (main) { if (main.isMinimized()) main.restore(); main.focus(); } });
-  ipcMain.handle('ds3d:check-updates', () => updates ? updates.check(true) : 'unavailable');
+  ipcMain.handle('ds3d:check-updates', () => 'unavailable');
   ipcMain.on('ds3d:close-window', () => { allowClose = true; main?.close(); });
   app.whenReady().then(async () => {
     // calls waiting on the editor page; if the page dies they are answered at once instead of hanging
@@ -430,7 +440,7 @@ else {
     let saved = {};
     try { saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'window.json'), 'utf8')); } catch {}
     const valid = saved.bounds && screen.getAllDisplays().some(d => saved.bounds.x < d.workArea.x + d.workArea.width && saved.bounds.x + saved.bounds.width > d.workArea.x);
-    main = new BrowserWindow({ ...(valid ? saved.bounds : { width: 1500, height: 940 }), minWidth: 900, minHeight: 600, title: 'Doodle Studio 3D', icon,
+    main = new BrowserWindow({ ...(valid ? saved.bounds : { width: 1500, height: 940 }), minWidth: 900, minHeight: 600, title: 'Doodle Studio 3D - Draw Update', icon,
       backgroundColor: '#E0A64B', show: false, autoHideMenuBar: true,
       webPreferences: { preload: path.join(appDir, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
     main.removeMenu();
@@ -438,13 +448,13 @@ else {
     // only the viewport pop-out may open, and it goes to the second screen: the Kamvas pen display stays the primary
     main.webContents.setWindowOpenHandler(({ frameName, features }) => {
       // detached Tools and Timeline docks (ux2d.js): their own windows, where they were last left
-      if (/^ds3d-panel-(tools|timeline)$/.test(frameName)) {
+      if (/^ds3d-panel-(canvas|tools|timeline|performance)$/.test(frameName)) {
         const f = Object.fromEntries(String(features || '').split(',').map(x => x.split('=').map(s => s.trim())).filter(x => x[0]).map(([k, v]) => [k, Number(v)]));
         const primary = screen.getPrimaryDisplay(), other = screen.getAllDisplays().filter(d => d.id !== primary.id)[0], wa = (other || primary).workArea;
         const w = Math.min(f.width || 1400, wa.width), hh = Math.min(f.height || 600, wa.height);
         const on = Number.isFinite(f.left) && screen.getAllDisplays().some(d => f.left >= d.workArea.x - 20 && f.left < d.workArea.x + d.workArea.width && f.top >= d.workArea.y - 20 && f.top < d.workArea.y + d.workArea.height);
         return { action: 'allow', overrideBrowserWindowOptions: { x: on ? f.left : wa.x + Math.round((wa.width - w) / 2), y: on ? f.top : wa.y + Math.round((wa.height - hh) / 2), width: w, height: hh,
-          title: 'Doodle Studio 3D', icon, backgroundColor: '#E0A64B', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } } };
+          title: frameName === 'ds3d-panel-performance' ? 'Doodle Studio 3D - Performance' : 'Doodle Studio 3D - Draw Update', icon, backgroundColor: '#E0A64B', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } } };
       }
       if (frameName !== 'ds3d-viewport') return { action: 'deny' };
       const primary = screen.getPrimaryDisplay(), other = screen.getAllDisplays().filter(d => d.id !== primary.id).sort((a, b) => b.workArea.width * b.workArea.height - a.workArea.width * a.workArea.height)[0];
@@ -465,7 +475,16 @@ else {
       reloads.push(now);
       setTimeout(() => { if (!main.isDestroyed()) main.loadURL(`http://127.0.0.1:${PORT}/`).catch(crashLog('reload')); }, 1000);
     });
-    main.webContents.on('did-create-window', w => { w.removeMenu(); w.webContents.on('will-navigate', e => e.preventDefault()); });
+    main.webContents.on('did-create-window', (w, details) => {
+      w.removeMenu();
+      w.webContents.on('will-navigate', e => e.preventDefault());
+      if (details.frameName !== 'ds3d-panel-performance') return;
+      w.on('moved', () => {
+        if (w.isDestroyed() || !main || main.isDestroyed()) return;
+        const point = screen.getCursorScreenPoint();
+        main.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('ds3d-performance-window-moved',{detail:${JSON.stringify(point)}}))`).catch(() => {});
+      });
+    });
     main.on('close', e => {
       // a clean close leaves nothing to recover; a crash leaves recovery.json for the next start
       if (allowClose) { try { fs.unlinkSync(path.join(dataDir, 'recovery.json')); } catch {} return; }
@@ -477,13 +496,6 @@ else {
     await main.loadURL(`http://127.0.0.1:${PORT}/`);
     if (saved.maximized !== false) main.maximize();
     main.show();
-    try { updates = require('./updater.cjs')({ app, dialog, net, window: () => main, logDir: dataDir }); } catch {}
-    // update safety check: the MCP must answer initialize and list its tools
-    updates?.verify(async () => {
-      const r = await net.fetch(`http://127.0.0.1:${PORT}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, { jsonrpc: '2.0', id: 2, method: 'tools/list' }]) });
-      const j = await r.json();
-      return Array.isArray(j) && j[0]?.result?.serverInfo && (j[1]?.result?.tools || []).length > 10;
-    }).catch(() => {});
     nightlyBackup(); setInterval(nightlyBackup, 60 * 60000);
   }).catch(e => { dialog.showErrorBox('Doodle Studio 3D could not open', String(e && e.stack || e)); app.exit(1); });
   app.on('window-all-closed', () => app.quit());

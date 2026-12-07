@@ -65,30 +65,61 @@ export function hotkeyDialog(ctx) {
 
 // ---------------------------------------------------------------- layouts (panel width, timeline height, tab, view toggles)
 export const layouts = store('ds3d.layouts', () => ({}));
+const lastLayout = store('ds3d.layout.last', () => null);
 export function layoutNow(ctx) { return { ...ctx.viewState(), panelW: parseInt(getComputedStyle(document.body).getPropertyValue('--panel-width')) || 380, timelineH: parseInt(getComputedStyle(document.body).getPropertyValue('--timeline-height')) || 230 }; }
 export function applyLayout(ctx, L) {
   if (L.panelW) document.body.style.setProperty('--panel-width', Math.max(300, Math.min(700, L.panelW)) + 'px');
   if (L.timelineH) document.body.style.setProperty('--timeline-height', Math.max(150, Math.min(600, L.timelineH)) + 'px');
   ctx.setViewState(L);
-  store('ds3d.layout.last', () => null).set(L);
+  lastLayout.set(L);
 }
-export function saveLayout(ctx, name) {
-  name ??= prompt('Name this layout (e.g. "Posing", "Timing", "Review")', '');
-  if (!name) return null;
-  const all = layouts.get();
-  all[name] = layoutNow(ctx);
-  layouts.set(all);
+export async function saveLayout(ctx, name) {
+  name = String(name ?? '').trim();
+  if (!name) throw Error('Enter a layout name');
+  const current = layoutNow(ctx);
+  const saved = { ...layouts.get(), [name]: current };
+  await ctx.api('settings', { namedLayouts: saved, lastNamedLayout: current });
+  layouts.set(saved);
+  lastLayout.set(current);
   ctx.refreshMenu?.();
   ctx.toast(`Layout "${name}" saved`);
-  return all[name];
+  return current;
 }
-export function useLayout(ctx, name) {
-  const L = layouts.get()[name];
-  if (!L) throw Error('No layout ' + name + '. Saved: ' + Object.keys(layouts.get()).join(', '));
+export function saveLayoutDialog(ctx) {
+  const { h } = ctx;
+  const name = h('input', { type: 'text', 'aria-label': 'Layout name', required: true, maxlength: 80, placeholder: 'e.g. Timing' });
+  const status = h('p', { role: 'status' });
+  const submit = h('button', { type: 'submit', class: 'primary' }, 'Save layout');
+  const cancel = h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel');
+  const form = h('form', {}, h('label', {}, 'Layout name', name), status, h('div', { class: 'row' }, submit, cancel));
+  const dialog = h('dialog', { 'aria-label': 'Save layout' }, h('h2', {}, 'Save layout'), form);
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    submit.disabled = true;
+    try { await saveLayout(ctx, name.value); dialog.close(); }
+    catch (error) { status.textContent = error.message; submit.disabled = false; }
+  });
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  name.focus();
+}
+export async function useLayout(ctx, name) {
+  const all = layouts.get();
+  if (!Object.hasOwn(all, name)) throw Error('No layout ' + name + '. Saved: ' + Object.keys(all).join(', '));
+  const L = all[name];
   applyLayout(ctx, L);
+  await ctx.api('settings', { lastNamedLayout: L });
   return L;
 }
-export function restoreLastLayout(ctx) { const L = store('ds3d.layout.last', () => null).get(); if (L) applyLayout(ctx, L); }
+export async function restoreLastLayout(ctx) {
+  let durable = {};
+  try { durable = await ctx.api('settings') || {}; } catch {}
+  if (durable.namedLayouts) layouts.set({ ...layouts.get(), ...durable.namedLayouts });
+  const L = durable.lastNamedLayout || lastLayout.get();
+  if (L) applyLayout(ctx, L);
+  else ctx.refreshMenu?.();
+}
 // drag handles: the panel's left edge and the timeline's top edge
 export function bindResizers(ctx) {
   const handle = (cls, onMove) => {

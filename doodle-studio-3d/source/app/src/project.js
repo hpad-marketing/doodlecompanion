@@ -2,6 +2,7 @@
 // Track ids are Doodle Studio's own (armL, headYaw, ...) plus cam.* for the 3D camera,
 // so a shot exports straight to the Blender bridge.
 
+import { trackedMouthInSet } from './continuous-mouth.js';
 import { hiddenSpans } from './blocks.js';
 import { idleLayer, idleOn, idleOf } from './idle.js';
 import { costarsForBridge } from './cast.js';
@@ -10,7 +11,7 @@ import { forBridge as drawingsForBridge } from './drawings.js';
 // how lines respond to the camera: 'thin' (default) thins them as it pulls back, 'same' keeps one size,
 // 'grow' also thickens them close up. Older shots stored inkLock (false = grow).
 export const inkModeOf = p => p.inkMode || (p.inkLock === false ? 'grow' : 'thin');
-export const DISCRETE = new Set(['expression', 'gaze', 'mouth', 'blink', 'mouthTeeth']);
+export const DISCRETE = new Set(['expression', 'gaze', 'mouth', 'blink', 'mouthTeeth', 'mouthAct']);
 export const CAM_DEFAULT = { yaw: 0, pitch: 4, dist: 3.0, lens: 50, roll: 0, tx: 0, ty: 0, tz: 0.52, focus: 0, fstop: 2.8 };   // focus 0 = everything sharp
 export const EASES = { ease: 'Ease in and out', linear: 'Linear', in: 'Ease in (slow start)', out: 'Ease out (slow in)', snap: 'Snap', overshoot: 'Overshoot', bounce: 'Bounce', hold: 'Hold' };
 
@@ -39,7 +40,7 @@ export function newScene(name = 'Untitled scene') {
 }
 
 export function newShotData(code, length = 120) {
-  return { uid: Math.random().toString(36).slice(2, 10), code, label: '', length, tracks: {}, audio: null, markers: [] };
+  return { uid: Math.random().toString(36).slice(2, 10), code, label: '', length, tracks: {}, idle: { breathe: true, sway: true, glance: true }, audio: null, markers: [] };
 }
 
 // older single-shot files open as a one-shot scene
@@ -50,7 +51,7 @@ export function migrate(p) {
   }
   const scene = newScene(p?.name || 'Untitled scene');
   for (const k of ['fps', 'width', 'height']) if (p?.[k]) scene[k] = p[k];
-  scene.shots[0] = { ...newShotData('sh010', p?.length || 120), tracks: p?.tracks || {}, audio: p?.audio || null, markers: p?.markers || [] };
+  scene.shots[0] = { ...newShotData('sh010', p?.length || 120), tracks: p?.tracks || {}, idle: p?.idle, audio: p?.audio || null, markers: p?.markers || [] };
   return scene;
 }
 
@@ -87,9 +88,14 @@ export function defaults(id) {
 // base keys plus every animation layer that is on (layers add an offset, times their weight)
 export function valueAt(project, id, f, depth = 0) {
   let v = trackValue(project, id, f);
-  if (project.layers && !DISCRETE.has(id)) for (const L of project.layers) if (L.on !== false && L.tracks?.[id]?.length) v += (L.weight ?? 1) * trackValue(L, id, f);
+  if (project.layers && !DISCRETE.has(id)) for (const L of project.layers) if (!L.take && L.on !== false && L.tracks?.[id]?.length) v += (L.weight ?? 1) * trackValue(L, id, f);
   // linked controls: another control drives this one (a loop is refused when linking; depth guards old files)
   if (project.links && depth < 6 && !DISCRETE.has(id)) for (const L of project.links) if (L.to === id && L.on !== false) v += (L.factor ?? 1) * (valueAt(project, L.from, f, depth + 1) - defaults(L.from)) + (L.offset || 0);
+  for (const L of project.layers || []) {
+    if (!L.take || L.on === false || f < L.take.start || f >= L.take.end || !L.tracks?.[id]?.length) continue;
+    const sample = trackValue(L, id, f), weight = L.weight ?? 1;
+    v = DISCRETE.has(id) ? (weight >= .5 ? sample : v) : v + (sample - v) * weight;
+  }
   return v;
 }
 export const layerValue = (L, id, f) => (L.tracks?.[id]?.length ? trackValue(L, id, f) : 0);
@@ -135,11 +141,11 @@ export function hasKey(project, id, f) {
 
 // Idle life (auto blink / ear twitch) for a shot, worked out once per change of the
 // keys it reads or of its settings. The same layer feeds the viewport and Blender.
-const IDLE_READS = ['blink', 'expression', 'turn', 'headYaw', 'earLFold', 'earRFold', 'earLForward', 'earRForward', 'earLScale', 'earRScale', 'earLSquash', 'earRSquash'];
+const IDLE_READS = ['armL','armR','armLForward','armRForward','elbowL','elbowR','breath','bodyTilt','bodyRot','torsoBow','torsoTwist','headNod','blink', 'expression', 'turn', 'headYaw', 'earLFold', 'earRFold', 'earLForward', 'earRForward', 'earLScale', 'earRScale', 'earLSquash', 'earRSquash'];
 const idleCache = new WeakMap();
 export function idleFor(project, faceNames = [], character = 'bunny') {
   if (!idleOn(project)) return null;
-  const sig = JSON.stringify([project.idle, project.uid, project.length, project.fps, character, faceNames.length, IDLE_READS.map(id => project.tracks[id] || 0)]);
+  const sig = JSON.stringify([project.idle, project.uid, project.length, project.fps, character, faceNames.length, IDLE_READS.map(id => project.tracks[id] || 0), (project.layers || []).map(layer => [layer.on, layer.weight, layer.take, IDLE_READS.map(id => layer.tracks?.[id] || 0)])]);
   const hit = idleCache.get(project);
   if (hit && hit.sig === sig) return hit.layer;
   const layer = idleLayer(project, project.fps, (id, f) => valueAt(project, id, f), faceNames, character);
@@ -149,7 +155,7 @@ export function idleFor(project, faceNames = [], character = 'bunny') {
 
 // The stage a shot renders on: the scene's set, light, outfit and so on, with this
 // shot's own overrides on top. Library items placed in the shot ride along.
-export const STAGE_KEYS = ['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet'];
+export const STAGE_KEYS = ['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet', 'teethEnabled'];
 export function stageOf(scene, shot, f = null) {
   const st = { ...(scene.stage || {}), ...(shot.stage || {}) };
   // the Location row: from a cut on, the shot stands in that cut's set (and its own piece choices)
@@ -242,6 +248,9 @@ export function toBridgeShot(project, allIds, faceNames, character, stage = {}, 
     for (const k of Object.keys(CAM_DEFAULT)) cam[k] = valueAt(project, 'cam.' + k, f);
     if (project.horizonLock) cam.roll = 0;   // the horizon stays level whatever the keys say
     for (const k of Object.keys(v)) if (k.startsWith('cam.')) delete v[k];
+    if (stage.mouthSet && stage.mouthSet !== 'builtin') {
+      v.mouth = trackedMouthInSet(v.mouth, v.mouthOpen, v.mouthWidth, v.mouthAct);
+    }
     v.cam = cam;
     frames.push(v);
   }
@@ -256,6 +265,14 @@ export function toBridgeShot(project, allIds, faceNames, character, stage = {}, 
   // scene drawings stand in the 3D world (drawings.py); screen drawings are laid on top as PNGs
   const dr = drawingsForBridge(project);
   if (dr) out.drawings = dr;
+  const drawingIds = new Set(dr?.map(d => d.id));
+  out.outliner = {
+    shot: project.label || project.code || 'Shot',
+    character: project.timelineName || project.timelineNames?.['group:bunny'],
+    names: project.timelineNames || {},
+    layers: (project.layers || []).map(({ name, on, weight, tracks, take }) => ({ name, on, weight, tracks, ...(take ? { take } : {}) })),
+    screenDrawings: (project.drawings || []).filter(d => !drawingIds.has(d.id)),
+  };
   const gaps = hiddenSpans(project, project.length);
   if (gaps) out.hide = gaps;   // gaps between the lead's timeline blocks
   if (project.costars?.length) out.costars = costarsForBridge(project, allIds);   // co-stars (cast.py)   // Blender powers (powers.py)

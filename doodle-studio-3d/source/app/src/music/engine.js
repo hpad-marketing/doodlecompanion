@@ -34,7 +34,7 @@ export async function start() {
 export const latencyMs = () => { const c = T()?.getContext?.().rawContext; return c ? Math.round(((c.baseLatency || 0) + (c.outputLatency || 0)) * 1000) : null; };
 
 // ---------------------------------------------------------------- the track chains
-const sigOf = t => JSON.stringify([t.inst, t.fx.map(f => [f.type, f.on]), t.inst === 'kit:user' ? t.samples : 0]);
+const sigOf = t => JSON.stringify([t.inst, t.fx.map(f => [f.type, f.on]), t.inst === 'kit:user' ? t.samples : 0, t.padVoices]);
 function buildMaster(song) {
   const Tone = T();
   const sig = JSON.stringify(song.master.fx.map(f => [f.type, f.on]));
@@ -303,9 +303,9 @@ export function followStart(sceneSeconds, sceneLength) {
 export function followStop() { if (E.follow) stop(); }
 
 // ---------------------------------------------------------------- bounce: the song (or one track) to audio, faster than real time
-export async function bounce({ seconds, only = null, sampleRate = 48000, onProgress } = {}) {
+export async function bounce({ seconds, only = null, sampleRate = 48000, onProgress, song = E.song } = {}) {
   await start();
-  const Tone = T(), s = E.song;
+  const Tone = T(), s = song, beatSeconds = 60 / s.bpm;
   if (!S.hasNotes(s)) throw Error('There are no notes to bounce yet');
   const len = seconds ?? Math.max(1, S.songSeconds(s) + s.offset + 2);
   const untilBeat = S.secToBeat(s, len);
@@ -322,7 +322,7 @@ export async function bounce({ seconds, only = null, sampleRate = 48000, onProgr
     for (const c of Object.values(chains)) for (const n of c.fx) if (n.ready) await n.ready;
     for (const e of S.eventsIn({ ...s, tracks: s.tracks.map(t => (only ? { ...t, mute: t.id !== only, solo: false } : t)) }, 0, untilBeat, { loop: false, until: untilBeat })) {
       const c = chains[e.track.id]; if (!c) continue;
-      c.inst.hit?.(e.n, e.v, s.offset + e.at * spb(), Math.max(0.03, e.d * spb()));
+      c.inst.hit?.(e.n, e.v, s.offset + e.at * beatSeconds, Math.max(0.03, e.d * beatSeconds));
     }
   }, len, 2, sampleRate);
   onProgress?.(1);

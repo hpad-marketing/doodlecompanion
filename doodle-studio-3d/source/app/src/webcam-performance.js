@@ -13,7 +13,7 @@ export function performancePanel(ctx, options) {
   const liveArms = h('input', { type: 'checkbox', checked: !!scene.webcamMotionOptions?.arms, 'aria-label': 'Keep live arms over motions' });
   const inPlace = h('input', { type: 'checkbox', checked: scene.webcamMotionOptions?.inPlace !== false, 'aria-label': 'Keep motions in place' });
   const motionStatus = h('p', { class: 'wc-note', hidden: true, 'data-wc': 'motion-status' }, 'No motion playing. Hand shortcuts are configured in the Performance panel.');
-  const scope = h('select', { 'aria-label': 'Loop target' }, h('option', { value: 'shot' }, 'Timeline section'), h('option', { value: 'motion' }, 'Triggered motion'));
+  const scope = h('select', { 'aria-label': 'Loop target' }, h('option', { value: 'motion' }, 'Triggered motion'));
   const input = h('input', { type: 'number', min: 0, value: 0, 'aria-label': 'Loop In frame' });
   const output = h('input', { type: 'number', min: 0, value: ctx.length() - 1, 'aria-label': 'Loop Out frame' });
   const looping = h('input', { type: 'checkbox', 'aria-label': 'Loop triggered motion' });
@@ -115,7 +115,7 @@ export function performancePanel(ctx, options) {
     ctx.pushUndo('Save camera template'); if (calibration.faceCenter) { scene.webcamFaceSettings = { ...scene.webcamFaceSettings, center: structuredClone(calibration.faceCenter) }; template.setup.webcamFaceSettings = structuredClone(scene.webcamFaceSettings); try { localStorage.setItem('ds3d.webcam.faceCenter.' + ctx.character(), JSON.stringify(calibration.faceCenter)); } catch {} } scene.webcamCameraTemplate = template; ctx.changed(); refreshTemplates(); templateList.value = String(list.findIndex(t => t.name === name)); templateStatus.textContent = `Saved “${name}” on this device.`; say(`Saved “${name}”. Your camera alignment and shortcuts are ready for next time.`);
   }
   const timelineEl = h('div', { class: 'webcam-timeline-range' },
-    h('div', { class: 'tl-row' }, h('b', {}, 'Loop range'), scope,
+    h('div', { class: 'tl-row' }, h('b', {}, 'Motion loop range'),
       h('div', { class: 'wc-loop-inputs' }, h('label', {}, 'In frame', input), h('label', {}, 'Out frame', output)),
       h('div', { class: 'wc-transport' },
         h('button', { onclick: () => saveRange(scope.value === 'motion' ? previewFrame : ctx.frame(), Math.max(Number(output.value), scope.value === 'motion' ? previewFrame : ctx.frame())) }, 'Mark In'),
@@ -125,7 +125,7 @@ export function performancePanel(ctx, options) {
             if (!lastClip) return say('Preview a motion first.');
             looping.checked = true; motion = { clip: lastClip, atTime: performance.now(), atFrame: ctx.frame(), recorded: false }; cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
           } else { stopLoops(); stopLoop = ctx.playLoop(ctx.loopRange()); }
-        } }, 'Loop section'), h('button', { onclick: () => { stopLoops(); ctx.stopTimeline?.(); stopMotion(); } }, 'Stop loop'), h('button', { onclick: () => ctx.clearLoopRange?.() }, 'Use full shot')),
+        } }, 'Loop section'), h('button', { onclick: () => { stopLoops(); ctx.stopTimeline?.(); stopMotion(); } }, 'Stop loop')),
       h('label', { class: 'wc-check' }, looping, ' Repeat motion'), loopStatus), motionStatus
   );
   const el = h('div', { class: 'wc-performance' },

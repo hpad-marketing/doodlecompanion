@@ -14,6 +14,9 @@ import sys
 
 import bpy
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from plant_geometry import connect_plant_leaves
+
 argv = sys.argv[sys.argv.index('--') + 1:]
 LIB, OUT, IDS = argv[0], argv[1], argv[2:]
 os.makedirs(OUT, exist_ok=True)
@@ -69,6 +72,7 @@ def load(row):
                     sc.collection.objects.link(c)
                     obs.append(c)
     for o in obs:
+        connect_plant_leaves(o, row['id'])
         o.hide_viewport = o.hide_render = False
         o.hide_set(False)
         o.select_set(o.type in ('MESH', 'CURVE', 'FONT', 'EMPTY'))

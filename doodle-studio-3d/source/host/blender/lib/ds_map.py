@@ -114,6 +114,10 @@ def apply_pose(arm, controls, values, S, settings=None, face_bone='face'):
     pb = arm.pose.bones
     for ds_bone, ctrl in BONE_MAP.items():
         M = ds_world_rotation(controls, values, ds_bone)
+        if ds_bone == 'TORSO':
+            hip_sway = max(-2.4, min(2.4, float(values.get('idleHipSway', 0) or 0)))
+            if hip_sway:
+                M = Matrix.Rotation(math.radians(hip_sway), 3, 'Y') @ M
         if ds_bone in ('FOREARM.L','FOREARM.R'):
             forward = max(0.0,min(120.0,float(values.get('elbow'+ds_bone[-1]+'Forward',0))))
             M = Matrix.Rotation(-math.radians(forward),3,'X') @ M
@@ -192,8 +196,34 @@ def apply_pose(arm, controls, values, S, settings=None, face_bone='face'):
             f['brow_'+side] = face_layout.brow_value(float(values.get('brow'+side.upper(), 2)), f['expression'], arm)
         f['mouth_open'] = max(-1.0, min(1.0, float(values.get('mouthOpen', -1))))
         f['mouth_teeth'] = int(float(values.get('mouthTeeth', 0)) >= .5)
+        f['mouth_act'] = max(0, min(7, int(round(float(values.get('mouthAct', 0))))))
         f['mouth_width'] = max(.45, min(1.65, float(values.get('mouthWidth', 1))))
-        if f['mouth_open'] >= 0:
+        if f['mouth_open'] < 0 and f['speech_mouth'] in (1, 7):
+            f['mouth_open'] = 0.0
+        if f['mouth_open'] < 0:
+            legacy = {2:(.78,1.12),3:(.38,1.28),4:(.68,.67),5:(.38,.57),6:(.22,.58),
+                      8:(.12,1.18),9:(.47,.9),10:(.16,1.14)}
+            detail = legacy.get(f['speech_mouth'])
+            if detail:
+                f['mouth_open'], f['mouth_width'] = detail
+        if f['mouth_act'] == 5:
+            f['mouth_open'] = max(.34, f['mouth_open'])
+            f['mouth_width'] = max(1.2, f['mouth_width'])
+            f['mouth_teeth'] = 1
+        if f['mouth_act'] == 4:
+            f['mouth_open'] = max(.32, f['mouth_open'])
+        sad = f['mouth_act'] in (2,3) or (f['mouth_act'] == 0 and f['expression'] in (4,5,6,7,10,13,16,18))
+        if f['mouth_act'] == 2:
+            f['mouth_teeth'] = 0
+        elif f['mouth_open'] >= .1 and not sad:
+            f['mouth_teeth'] = 1
+        if f.get('ds_teeth_enabled', 1) == 0:
+            f['mouth_teeth'] = 0
+        if f['mouth_open'] >= 0 and not f.get('mouth_set', 0):
+            if f['expression'] == 4:
+                f['expression'] = 0
+                if f['mouth_act'] == 0:
+                    f['mouth_act'] = 3
             import continuous_mouth
             continuous_mouth.ensure(arm)
             f['speech_mouth'] = 2

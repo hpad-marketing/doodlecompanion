@@ -318,7 +318,7 @@ export function pasteKeys(ctx, at = ctx.frame()) {
 export function addLayer(p, name) { (p.layers ||= []).push({ layer: true, name: name || `Layer ${p.layers.length + 1}`, on: true, weight: 1, tracks: {} }); return p.layers.length - 1; }
 // the value to store in the edited track so the final pose equals v
 export function keyValue(p, target, id, f, v) {
-  if (DISCRETE.has(id)) return v;
+  if (target.take || DISCRETE.has(id)) return v;
   const total = valueAt(p, id, f);
   if (target === p) return v - (total - valueAt({ tracks: p.tracks, stepped: p.stepped }, id, f));
   const w = target.on === false ? 0 : (target.weight ?? 1);

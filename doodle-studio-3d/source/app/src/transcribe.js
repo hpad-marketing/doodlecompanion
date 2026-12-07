@@ -13,10 +13,13 @@ export function to16k(channels, sr) {
   }
   return out;
 }
-export function transcribe(samples, { language = 'auto', onStatus = () => {} } = {}) {
+export function transcribe(samples, { language = 'auto', onStatus = () => {}, signal } = {}) {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./transcribe-worker.js', import.meta.url), { type: 'module' });
-    const end = () => w.terminate();
+    const abort = () => { end(); reject(signal.reason); };
+    const end = () => { w.terminate(); signal?.removeEventListener('abort', abort); };
+    if (signal?.aborted) { abort(); return; }
+    signal?.addEventListener('abort', abort, { once: true });
     w.onmessage = ({ data: d }) => {
       if (d.kind === 'status') onStatus(d.text + '…');
       else if (d.kind === 'progress') onStatus(`Downloading the speech model once: ${Math.round(d.done / 1048576)} of ${Math.round(d.total / 1048576)} MB`);
