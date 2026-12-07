@@ -60,7 +60,7 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   if (!box) { console.log('FAIL the Voice row never showed:', await p.evaluate(() => { const l = document.querySelector('#tracks .voice-recording-lane'); if (!l) return 'no lane'; const r = l.getBoundingClientRect(); return JSON.stringify([r.x, r.y, r.width, r.height, getComputedStyle(l).display, document.querySelector('#tracks')?.getBoundingClientRect().height]); })); throw Error('no Voice row'); }
   const ppf = (await lane.evaluate(el => el.querySelector('canvas.wave').width)) / len0;
   await p.mouse.move(box.x + 36 * ppf + 0.5, box.y + 20); await p.mouse.down(); await p.mouse.move(box.x + 50 * ppf, box.y + 20, { steps: 4 }); await p.mouse.move(box.x + 60 * ppf + 0.5, box.y + 20, { steps: 4 }); await p.mouse.up();
-  ok(await p.locator('#voice-time-selection:not([hidden])').count() === 1, 'dragging across the voice shows a selection');
+  ok(await p.locator('.main-voice-row [data-audio-selection]:not([hidden])').count() === 1, 'dragging across the voice shows a selection');
   await p.locator('button[aria-label="Ripple delete voice"]').first().click();
   await p.waitForFunction(n => ds3d.state().shots.find(s => s.active).length === n - 24, len0, { timeout: 15000 }).catch(() => {});
   const st1 = await p.evaluate(() => ds3d.state());
@@ -77,9 +77,9 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   await p.waitForTimeout(600);
   const st2 = await p.evaluate(() => ds3d.state());
   ok(st2.shots.find(s => s.active).length === len0 && st2.keyed.armL?.some(k => k[0] === 80), 'Ctrl+Z brings the cut back');
-  // Delete on the voice tools: silence, nothing moves
+  // Delete key on the voice selection: silence, nothing moves
   await p.mouse.move(box.x + 10 * ppf + 0.5, box.y + 20); await p.mouse.down(); await p.mouse.move(box.x + 20 * ppf + 0.5, box.y + 20, { steps: 4 }); await p.mouse.up();
-  await p.locator('button[aria-label="Delete voice"]').first().click();
+  await p.keyboard.press('Delete');
   await p.waitForTimeout(1500);
   const st3 = await p.evaluate(() => ds3d.state());
   ok(st3.shots.find(s => s.active).length === len0 && st3.keyed.armL?.some(k => k[0] === 80), 'Delete (the voice tools) leaves silence and moves nothing');

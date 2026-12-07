@@ -216,6 +216,9 @@ export class BunnyRig {
     A.clear();
     const local = new Map();
     for (const [owner, bone] of Object.entries(OWNER_BONE)) local.set(bone, this.dsRotation(owner, values));
+    // Idle sway pivots at the torso's hip anchor. The legs are siblings of the torso.
+    const hipSway = Math.max(-2.4, Math.min(2.4, Number(values.idleHipSway) || 0));
+    if (hipSway) local.get('torso').premultiply(new Matrix4().makeRotationY(hipSway * RAD));
     // whole-character turn, placement and scale (root)
     const rootB = this.bones.get('root');
     const turn = Number(values.turn ?? 0), s = (Number(values.s ?? 1) || 1) * (this.data.species_scale || 1);   // Frog 0.75

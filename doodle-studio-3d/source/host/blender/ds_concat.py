@@ -49,9 +49,14 @@ sc.view_settings.gamma = 1
 se = sc.sequence_editor_create()
 strips = compat.strips(se)
 
-start = 1
+bounds = post.get('range') or {}
+first_frame = 1 + int(bounds.get('in', 0))
+audio_origin = int(bounds.get('audioOrigin', 0))
+start = first_frame
 movies = []
 for i, f in enumerate(shots):
+    if not os.path.isfile(f):
+        raise RuntimeError('Missing rendered shot: ' + f)
     mv = strips.new_movie(f'shot{i}', f, 2, start, fit_method='FIT')
     movies.append(mv)
     # a shot's own sound, if it has one, sits right under its picture
@@ -64,11 +69,17 @@ for i, f in enumerate(shots):
     start += mv.frame_final_duration
     print(f'shot {i + 1}/{len(shots)} {os.path.basename(f)} {mv.frame_final_duration} frames', flush=True)
 
+if bounds and start - 1 != int(bounds['out']) + 1:
+    raise RuntimeError('Rendered shot length does not match the selected range')
+
 voice = None
 if audio and os.path.exists(audio):
-    voice = music = strips.new_sound('scene_audio', audio, 3, 1)
-    if music.frame_final_end > start:
-        music.frame_final_end = start
+    voice = strips.new_sound('scene_audio', audio, 3, 1 - audio_origin)
+    if voice.frame_final_end <= first_frame:
+        strips.remove(voice)
+        voice = None
+    elif voice.frame_final_end > start:
+        voice.frame_final_end = start
 
 # ---------------------------------------------------------------- storytime post (--post)
 taken = {}
@@ -167,13 +178,20 @@ if paths:
         for p in paths[1:count]:
             st.elements.append(os.path.basename(p))
         st.frame_final_duration = count
-if post.get('music', {}).get('path') and os.path.exists(post['music']['path']):
-    bed = strips.new_sound('music_bed', post['music']['path'], lane(30, 1, start), 1)
+music_layers = post.get('soundtracks') or ([post['music']] if post.get('music') else [])
+for soundtrack in music_layers:
+    path = soundtrack.get('path')
+    if not path or not os.path.exists(path):
+        continue
+    bed = strips.new_sound(soundtrack.get('name') or 'Music bed', path, lane(30, 1, start), 1 - audio_origin)
+    if bed.frame_final_end <= first_frame:
+        strips.remove(bed)
+        continue
     if bed.frame_final_end > start:
         bed.frame_final_end = start
-    for f, v in post['music'].get('keys') or [[0, 0.35]]:
+    for f, v in soundtrack.get('keys') or [[0, 0.35]]:
         bed.volume = float(v)
-        bed.keyframe_insert('volume', frame=1 + int(f))
+        bed.keyframe_insert('volume', frame=1 + int(f) - audio_origin)
 bleep = post.get('bleep')
 for a, b in post.get('bleeps', []):
     a, b = 1 + int(a), 1 + int(b)
@@ -187,7 +205,7 @@ for a, b in post.get('bleeps', []):
         t.frame_final_end = b
         t.volume = 0.5
 
-sc.frame_start, sc.frame_end = 1, start - 1
+sc.frame_start, sc.frame_end = first_frame, start - 1
 r = sc.render
 compat.video_output(r)
 r.ffmpeg.format = 'MPEG4'

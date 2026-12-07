@@ -7,10 +7,12 @@ import * as I from './instruments.js';
 import * as MI from './midi.js';
 import * as MF from './midifile.js';
 import * as AN from './anim.js';
+import { openPreviewAudio, loopPreview, previewPitch } from './score-preview.js';
+import { SCORE_DEFAULTS, SCORE_SOUNDS, SCORE_TEMPLATES, scoreFromTemplate, generateScore } from './score-templates.js';
 
 let ctx = null, h = null, view = 'studio', sel = { track: null, sec: null }, noteSel = new Set(), drawLen = 1, snap = 0.25, catSel = 'keys', typing = false, full = false, rafOn = false;
 const st = { top: 84, rows: 26, lastBounce: null, msg: '' };
-export const VIEWS = [['studio', 'Studio'], ['mixer', 'Mixer & effects'], ['sounds', 'Sounds'], ['controller', 'MiniLab & mapping'], ['animate', 'Music → animation'], ['export', 'Bounce & files']];
+export const VIEWS = [['easy', 'Easy score'], ['studio', 'Studio'], ['mixer', 'Mixer & effects'], ['sounds', 'Sounds'], ['controller', 'MiniLab & mapping'], ['animate', 'Music → animation'], ['export', 'Bounce & files']];
 const song = () => ctx.scene().song;
 const colour = () => { const cs = getComputedStyle(document.body); return { bg: cs.getPropertyValue('--bg').trim() || '#E0A64B', fg: cs.getPropertyValue('--fg').trim() || '#1F1F1D' }; };
 
@@ -26,7 +28,7 @@ export function init(c) {
     if (what === 'play' || what === 'record') { if (ctx.visible()) refreshTransport(); if (what === 'record' && !x) { touched(); ctx.changed(); if (ctx.visible()) render(); } }
   });
   MI.onMidi((what, x) => {
-    if (what === 'status' && ctx.visible()) refreshTransport();
+    if (what === 'status' && ctx.visible()) { if (view === 'easy') render(); else refreshTransport(); }
     if (what === 'activity') { activity(x); if (!E.engine.started) E.start().catch(() => {}); }
     if (what === 'learned') { ctx.toast(`Mapped ${srcName(x.src)} → ${MI.targetName(x.target, names())}`, 3500); if (ctx.visible()) render(); }
     if (what === 'unmapped' && view === 'controller') { const el = document.getElementById('mus-unmapped'); if (el) el.textContent = `Last unassigned control: ${srcName(x.src)}. Pick what it should do below, then press Learn and move it.`; }
@@ -134,14 +136,24 @@ function stepTrack(d) { const s = ensureSong(), i = s.tracks.findIndex(t => t.id
 function launch(i) { const s = ensureSong(); if (i < 0 || i >= s.sections.length) return; s.cur = i; sel.sec = s.sections[i].id; quiet(); if (!E.engine.playing) E.play({ loop: true }); ctx.toast('Loop: ' + s.sections[i].name); if (ctx.visible()) render(); }
 
 // ---------------------------------------------------------------- the panel
+let disposeScorePreview = null;
+export function stopScorePreview() { disposeScorePreview?.(); disposeScorePreview = null; }
+
 export function panel(sub) {
+  stopScorePreview();
   view = sub || view;
-  ensureSong();
+  const current = ensureSong();
+  if (view === 'easy' && !current.sel) current.sel = current.tracks.find(track => track.kind !== 'drum')?.id;
+  if (view === 'easy' && !st.easySeen) {
+    st.easySeen = true;
+    E.engine.helpers.scaleLock = E.engine.helpers.easyScaleLock ?? true;
+  }
+  E.sync(current);
   const root = h('div', { class: 'mus', id: 'mus-root' });
-  root.append(transportBar());
+  if (view !== 'easy') root.append(transportBar());
   const body = h('div', { class: 'mus-body' });
   root.append(body);
-  ({ studio: studioView, mixer: mixerView, sounds: soundsView, controller: controllerView, animate: animateView, export: exportView })[view]?.(body);
+  ({ easy: easyScoreView, studio: studioView, mixer: mixerView, sounds: soundsView, controller: controllerView, animate: animateView, export: exportView })[view]?.(body);
   if (!rafOn) { rafOn = true; requestAnimationFrame(loop); }
   return root;
 }
@@ -181,13 +193,24 @@ function transportBar() {
     btn(full ? 'Exit big studio' : 'Big studio', 'Fill the window with the Music workspace (Esc to leave)', () => setFull(!full), full));
 }
 function posText() { const p = E.position(); return p.counting ? 'Count-in…' : `Bar ${p.bar} · beat ${p.beatInBar}${E.engine.recording ? ' · REC' : ''}`; }
-function refreshTransport() { const old = document.querySelector('.mus-transport'); if (old) old.replaceWith(transportBar()); }
+function refreshTransport() {
+  const old = document.querySelector('.mus-transport');
+  if (old) old.replaceWith(transportBar());
+  const scorePlay = document.getElementById('score-play');
+  if (scorePlay) scorePlay.textContent = E.engine.playing ? 'Stop' : 'Play score';
+}
 export function setFull(on) { full = on; document.body.classList.toggle('music-full', on); refreshTransport(); ctx.resized?.(); }
 function loop() {
   if (!ctx.visible()) { rafOn = false; return; }
   const p = document.getElementById('mus-pos'); if (p) p.textContent = posText();
   const r = document.getElementById('mus-rec'); if (r) r.classList.toggle('blink', E.engine.recording && E.position().counting);
   for (const el of document.querySelectorAll('[data-meter]')) { const db = E.meterOf(el.dataset.meter); el.style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'; }
+  const scoreTracks = document.querySelector('.score-track-list:not(.score-preview-grid)');
+  if (scoreTracks && !scoreTracks.closest('[hidden]')) {
+    const beat = E.position().pos, span = Number(scoreTracks.dataset.beats);
+    scoreTracks.classList.toggle('is-playing', E.engine.playing && !E.engine.follow);
+    scoreTracks.style.setProperty('--score-cursor', Math.max(0,Math.min(100,beat/span*100)) + '%');
+  }
   const ph = document.getElementById('mus-playhead');
   if (ph) { const pos = E.position(), s = song(), sec = s.sections.find(x => x.id === sel.sec); const on = E.engine.playing && sec && (E.engine.loop ? sec === S.curSection(s) : true); ph.style.display = on ? 'block' : 'none'; if (on) { const beats = S.sectionBeats(s, sec), b = E.engine.loop ? pos.pos : pos.beat - (S.layout(s).find(x => x.sec === sec)?.start ?? 0); ph.style.left = `calc(${ph.dataset.left}px + (100% - ${ph.dataset.left}px) * ${Math.max(0, Math.min(1, b / beats))})`; } }
   requestAnimationFrame(loop);
@@ -389,9 +412,10 @@ function stepGrid(t, sec) {
   function draw() {
     const notes = S.clipOf(t, sec, true).notes;
     grid.replaceChildren();
-    S.PADS.forEach((name, pi) => {
+    S.PADS.forEach((_, pi) => {
+      const name = I.drumLabel(t,I.drumVoice(t,pi));
       const n = S.PAD_BASE + pi;
-      grid.append(h('button', { class: 'mus-padname', title: 'Click to hear it', onclick: () => E.pad(pi, 0.9, t) }, t.inst === 'kit:user' ? (t.samples?.[pi] ? String(t.samples[pi]).split(/[\\/]/).pop().slice(0, 12) : `Pad ${pi + 1} (empty)`) : name));
+      grid.append(h('button', { class: 'mus-padname', title: 'Click to hear it', onclick: () => E.pad(pi, 0.9, t) }, name));
       for (let k = 0; k < steps; k++) {
         const at = k / 4, hit = notes.find(m => m.n === n && Math.abs(m.t - at) < 0.125);
         grid.append(h('button', { class: 'mus-step' + (hit ? ' on' : '') + (hit && hit.v > 0.95 ? ' accent' : '') + (k % 4 === 0 ? ' beat' : '') + (k % (s.sig * 4) === 0 ? ' bar' : ''), title: `${name}, step ${k + 1}. Shift-click for an accent.`,
@@ -408,7 +432,7 @@ function stepGrid(t, sec) {
 function keyboardWidget() {
   const t = E.selTrack(), lo = 48 + E.engine.helpers.octave * 12, keys = h('div', { class: 'mus-keys', id: 'mus-keys' });
   if (t?.kind === 'drum') {
-    S.PADS.forEach((p, i) => keys.append(h('button', { class: 'mus-pad', 'data-n': S.PAD_BASE + i, onpointerdown: () => E.pad(i, 0.9), onpointerup: () => E.padUp(i) }, p)));
+    S.PADS.forEach((_, i) => keys.append(h('button', { class: 'mus-pad', 'data-n': S.PAD_BASE + i, onpointerdown: () => E.pad(i, 0.9), onpointerup: () => E.padUp(i) }, I.drumLabel(t,I.drumVoice(t,i)))));
     return h('div', { class: 'mus-kbd' }, h('h3', {}, 'Pads (the MiniLab pads play these)'), keys);
   }
   for (let n = lo; n < lo + 25; n++) {
@@ -496,11 +520,14 @@ function soundsView(body) {
       c.ready ? btn(t ? 'Use' : 'New track', t ? `Use on ${t.name}` : 'Add a track with this sound', () => useSound(c)) : null,
       c.ready && t ? btn('+ Track', 'Add a new track with this sound', () => useSound(c, true)) : null)))));
 }
-async function preview(id) {
+async function preview(id, track, pad) {
   await E.start();
-  const tmp = I.makeInstrument(id, { api: ctx.api }); tmp.out.toDestination(); await tmp.ready; await window.Tone.loaded();
+  const tmp = I.makeInstrument(id, { api: ctx.api, track });
+  tmp.out.toDestination();
+  try { await tmp.ready; await window.Tone.loaded(); } catch (error) { tmp.dispose(); throw error; }
   const now = window.Tone.immediate();
-  if (tmp.drum) [0, 3, 1, 3, 0, 0, 1, 2].forEach((p, i) => tmp.hit(S.PAD_BASE + p, 0.85, now + i * 0.2));
+  if (pad != null) tmp.hit(S.PAD_BASE + pad, 0.8, now);
+  else if (tmp.drum) [0, 3, 1, 3, 0, 0, 1, 2].forEach((p, i) => tmp.hit(S.PAD_BASE + p, 0.85, now + i * 0.2));
   else [60, 64, 67, 72].forEach((n, i) => tmp.hit(n, 0.8, now + i * 0.22, 0.4));
   setTimeout(() => tmp.dispose(), 4000);
 }
@@ -629,6 +656,653 @@ function animateView(body) {
       btn('Pads switch faces', 'Set the pads to faces', () => { m.padMode = 'faces'; MI.saveMap(); ctx.toast('Pads now switch faces; pick the 16 faces in MiniLab & mapping'); render(); }, m.padMode === 'faces')));
 }
 
+// The quick workflow uses the same song and MIDI input as Studio.
+let addingScore = false;
+function scoreSoundPicker({ track, drum, onApply, valid }) {
+  const choices = I.catalog().filter(sound => !!sound.drum === drum);
+  const search = h('input', { type:'search', placeholder:'Find an instrument', 'aria-label':'Search instruments' });
+  const select = h('select', { size:6, 'aria-label':'Instrument sounds' });
+  const status = h('small', { role:'status' });
+  const apply = h('button', { class:'primary' }, track ? 'Change sound' : 'Add track');
+  const hear = h('button', {}, 'Hear sound');
+  const panel = h('div', { class:'score-sound-picker' },
+    h('div',{class:'mus-row'},search,h('button',{onclick:()=>panel.remove()},'Cancel')),
+    select,status,h('div',{class:'mus-row'},hear,apply));
+  function update() {
+    const query = search.value.trim().toLowerCase();
+    const matches = choices.filter(sound => {
+      const family = I.CATS.find(([id]) => id === sound.cat)?.[1];
+      return `${sound.name} ${family}`.toLowerCase().includes(query);
+    });
+    const previous = select.value || track?.inst;
+    select.replaceChildren(...I.CATS.flatMap(([id,label]) => {
+      const group = matches.filter(sound => sound.cat === id);
+      return group.length ? [h('optgroup',{label},...group.map(sound =>
+        h('option',{value:sound.id},sound.name + (sound.ready ? '' : ' · download'))))] : [];
+    }));
+    select.value = matches.some(sound => sound.id === previous) ? previous : matches[0]?.id || '';
+    apply.disabled = hear.disabled = !select.value;
+    status.textContent = matches.length ? `${matches.length} sounds. Downloads need internet once.` : 'No matching sounds.';
+  }
+  search.addEventListener('input',update);
+  async function use(audition) {
+    const sound = choices.find(choice => choice.id === select.value);
+    if (!sound || !valid()) return;
+    panel.querySelectorAll('button,input,select').forEach(control => { control.disabled = true; });
+    try {
+      if (!sound.ready && !I.gmReady(sound.id.slice(3))) {
+        status.textContent = `Downloading ${sound.name}…`;
+        await ctx.api('music-get-sound',{ name:sound.id.slice(3) });
+        await I.loadCatalog(ctx.api);
+        sound.ready = true;
+      }
+      if (panel.isConnected && valid()) {
+        if (audition) { await preview(sound.id); update(); }
+        else onApply(sound);
+      }
+    } catch (error) {
+      status.textContent = `Could not load ${sound.name}. ${error.message}`;
+    } finally {
+      panel.querySelectorAll('button,input,select').forEach(control => { control.disabled = false; });
+    }
+  }
+  apply.onclick = () => use(false);
+  hear.onclick = () => use(true);
+  update();
+  return panel;
+}
+function scoreDrumSounds(track) {
+  const details = h('details',{class:'score-secondary'},h('summary',{},'Replace drum sounds'));
+  const grid = h('div',{class:'score-drum-voices'});
+  for (const [pad,name] of S.PADS.entries()) {
+    const select = h('select',{'aria-label':`Sound for ${name}`},
+      h('option',{value:pad},`Original · ${I.drumLabel(track,pad)}`),
+      h('option',{value:-1},'Silent'),
+      ...S.PADS.flatMap((_,voice)=>voice === pad ? [] :
+        [h('option',{value:voice},I.drumLabel(track,voice))]));
+    select.value = I.drumVoice(track,pad);
+    select.onchange = () => edit('Replace drum sound',()=>{
+      track.padVoices = {...track.padVoices};
+      if (+select.value === pad) delete track.padVoices[pad];
+      else track.padVoices[pad] = +select.value;
+    });
+    const hear = h('button',{title:`Hear ${name}`,onclick:()=>preview(track.inst,track,pad).catch(error=>ctx.toast(error.message))},'Hear');
+    grid.append(h('div',{},h('label',{},name,select),hear));
+  }
+  details.append(grid);
+  return details;
+}
+function easyScoreView(body) {
+  const s = song(), sc = ctx.scene(), layers = sc.soundtracks || [];
+  const recording = E.engine.recording;
+  const keys = s.tracks.find(t => t.id === s.sel && t.kind !== 'drum') || s.tracks.find(t => t.kind !== 'drum');
+  const drums = s.tracks.find(t => t.kind === 'drum');
+  const midiNames = MI.midi.inputs.map(input => input.name).filter(Boolean);
+  const run = fn => async () => { try { await fn(); } catch (e) { ctx.toast(e.message, 6000); } };
+  const selectKeys = () => {
+    if (keys) s.sel = keys.id;
+    else {
+      const t = S.newTrack('Keys', SCORE_SOUNDS[0][1][0][1]); s.tracks.push(t); s.sel = t.id;
+    }
+    E.sync(s);
+  };
+  const sets = sc.scoreSets || [];
+  function rememberDraft() {
+    const entry = sc.scoreSets?.find(set => set.id === s.draftId);
+    if (entry) entry.draft = structuredClone(s);
+  }
+  function switchDraft(next) {
+    E.stop();
+    rememberDraft();
+    sc.song = next;
+    E.sync(next);
+    ctx.changed(); render();
+  }
+  const templatePicker = h('select', { 'aria-label': 'Score template' },
+    h('option', { value: '' }, 'Choose a score template'),
+    ...SCORE_TEMPLATES.map((template,i) => h('option', { value: i }, template.name)));
+  const templateHint = h('p', { class: 'hint', role: 'status' });
+  const confirmTemplate = h('div', { class: 'mus-row', hidden: true });
+  function loadTemplate() {
+    const template = SCORE_TEMPLATES[Number(templatePicker.value)];
+    if (templatePicker.value === '' || !template || E.engine.recording || ctx.scene() !== sc) return;
+    ctx.pushUndo('Load score template');
+    switchDraft(scoreFromTemplate(template));
+  }
+  const useTemplate = h('button', { disabled: true, onclick: () => {
+    if (!sets.some(set => set.id === s.draftId) && S.hasNotes(s) && (s.rev || s.title) && !added) confirmTemplate.hidden = false;
+    else loadTemplate();
+  } }, 'Load template');
+  templatePicker.addEventListener('change', () => {
+    useTemplate.disabled = templatePicker.value === '' || recording || addingScore;
+    templateHint.textContent = templatePicker.value === '' ? '' : SCORE_TEMPLATES[Number(templatePicker.value)].about;
+    confirmTemplate.hidden = true;
+  });
+  confirmTemplate.append('Replace the current draft? ', h('button', { onclick: loadTemplate }, 'Replace draft'),
+    h('button', { onclick: () => { confirmTemplate.hidden = true; } }, 'Cancel'));
+  const featured = h('select', { 'aria-label': 'Featured instrument',
+    title: 'Choose the instrument that plays the main tune.' },
+    h('option', { value: '' }, 'Use template instrument'),
+    ...SCORE_SOUNDS.map(([group, choices]) => h('optgroup', { label: group },
+      ...choices.map(([label,id]) => h('option', { value: id }, label)))));
+  const matchHarmony = h('input', { type: 'checkbox', checked: st.matchScoreHarmony !== false,
+    onchange: e => { st.matchScoreHarmony = e.target.checked; } });
+  featured.value = st.scoreFeatured || '';
+  featured.addEventListener('change', () => { st.scoreFeatured = featured.value; });
+  let refreshPreview = () => {};
+  featured.addEventListener('change', () => refreshPreview());
+  const question = (label,tip) => h('details',{class:'score-help'},
+    h('summary',{'aria-label':'Help for '+label,title:tip},'?'),h('p',{},tip));
+  const options = st.scoreOptions ||= { ...SCORE_DEFAULTS };
+  const controls = [];
+  const harmonyControls = [], controlFields = new Map();
+  function option(label, key, choices, tip, locked = false) {
+    const select = sel2(label, options[key], choices, value => {
+      options[key] = typeof SCORE_DEFAULTS[key] === 'number' ? Number(value) : value;
+      refreshPreview();
+    }, tip);
+    controls.push([key,select]);
+    if (locked) harmonyControls.push(select);
+    const field = h('div',{class:'score-control-field'},
+      h('div',{class:'score-control-label'},h('span',{},label),question(label,tip)),select);
+    controlFields.set(key,field);
+    return field;
+  }
+  const more = h('details', { class: 'mus-score-options' }, h('summary', {}, 'Fine-tune the score'),
+    h('div', { class: 'mus-score-grid' },
+      option('Home note','key',S.NOTE_NAMES.map((n,i)=>[i,n]),'The note that feels like home when the tune comes to rest. Start with C.',true),
+      option('Scale','scale',Object.entries(S.SCALE_NAMES),'A group of notes the app chooses from. Try Major for a brighter sound or Minor for a more serious sound.',true),
+      option('Tempo','tempo',[[0,'Template speed'],...[60,72,84,96,108,120,132,144].map(n=>[n,n+' BPM'])],'How fast you would tap your foot. At 60 BPM you tap once a second. Try 72 for a calm scene.',true),
+      option('Loop length','bars',[[2,'2 bars'],[4,'4 bars'],[8,'8 bars']],'How long the music plays before it repeats. A bar here is four counts. Start with 4 bars.',true),
+      option('Note density','density',[['sparse','Sparse'],['standard','Balanced'],['busy','Busy']],'How often the tune plays a note. Try Sparse under dialogue to leave gaps. Try Busy for a scene with more movement.'),
+      option('Swing','swing',[[0,'Straight'],[.25,'Light swing'],[.5,'Strong swing']],'Gives the rhythm a bounce. Switch from Straight to Light swing in the preview and listen for a bouncier step.',true),
+      option('Playing strength','intensity',[['gentle','Gentle'],['soft','Soft'],['bold','Bold']],'Like pressing piano keys softly or firmly. Try Gentle behind a voice or Bold for a stronger sound.'),
+      option('Chord colour','voicing',[['triad','Simple'],['seventh','Seventh'],['add9','Added ninth']],'A chord is several notes played together. Start with Simple. Try Seventh for a jazzier sound.',true),
+      option('Bass part','bass',[['auto','Automatic'],['off','No extra bass'],['gm:electric_bass_finger','Finger bass'],['syn:bass','Synth bass']],'Bass is the deep sound underneath the tune. Leave Automatic on to let the app decide. Choose No extra bass if the music sounds too heavy. If your main instrument is a bass, the app skips the extra bass.'),
+      option('Beat','beat',[['template','Template beat'],['off','No beat'],...Object.entries(S.DRUM_STYLES).map(([id,[name]])=>[id,name])],'Drum hits you can tap along to. Choose No beat for just the instruments. Matching a previous set leaves out a second drum pattern.',true)),
+    h('button', { onclick: () => {
+      Object.assign(options,SCORE_DEFAULTS);
+      for (const [key,select] of controls) select.value = String(options[key]);
+      refreshPreview();
+    } }, 'Reset options'));
+  more.open = !!st.scoreOptionsOpen;
+  more.addEventListener('toggle', () => { st.scoreOptionsOpen = more.open; });
+  const arrangement = h('details', { class:'mus-score-options' }, h('summary', {}, 'Shape the arrangement'),
+    h('div', {class:'mus-score-grid'},
+      option('Lead register','octave',[[-1,'Lower'],[0,'Normal'],[1,'Higher']],'Changes how high or deep the main tune sounds. Try Higher to lift it above the other instruments.'),
+      option('Note length','articulation',[[.55,'Short'],[1,'Natural'],[1.45,'Long']],'Short sounds like quick taps. Long lets the notes ring or hold for longer.'),
+      option('Melody direction','contour',[['varied','Varied'],['rise','Rising'],['fall','Falling']],'Rising makes the tune climb to higher notes. Falling makes it come down. Varied mixes both.'),
+      option('Space for dialogue','space',[['normal','Regular'],['alternate','Rest every other bar']],'Gives the main tune a break every other group of four counts. The other sounds keep playing.'),
+      option('Backing rhythm','backingStyle',[['held','Held'],['pulse','Pulses'],['offbeat','Offbeat taps']],'Changes how the second instrument plays. Held gives you long sounds, Pulses gives you regular taps, and Offbeat taps land between your foot taps.'),
+      option('Companion sound','companion',[['auto','Automatic'],['air','Airy'],['sparkle','Bright'],['grounded','Low']],'Choose how the second instrument sounds behind the tune. Try Airy for a soft wash, Bright for sparkle or Low for a deeper sound.'),
+      option('Chord order','progression',[['template','Template order'],['reverse','Reverse order'],['pedal','One steady chord']],'Chords are groups of notes that play together behind the tune. Try One steady chord for a more even background.',true),
+      option('Phrase ending','ending',[['loop','Template ending'],['resolve','Return to home note']],'Try Return to home note if you want the end to feel settled. Use Template ending when you like how it repeats.',true),
+      option('Stereo width','stereo',[[0,'Centered'],[.25,'Gentle spread'],[.5,'Wide']],'On headphones, Wide places the sounds farther apart between your left and right ears. Start with Centered.'),
+      option('Timing variation','humanize',[[0,'On the grid'],[.06,'Subtle'],[.14,'Loose']],'Adds tiny changes to when notes start, like someone playing by hand. Try Subtle for a looser feel.')));
+  arrangement.open = !!st.scoreArrangementOpen;
+  arrangement.addEventListener('toggle', () => { st.scoreArrangementOpen = arrangement.open; });
+  const previewAfter = h('input', { type: 'checkbox', checked: st.scoreAutoPreview === true,
+    onchange: e => { st.scoreAutoPreview = e.target.checked; } });
+  const matchStatus = h('p', { class: 'hint', role: 'status' });
+  const matchingBase = s.scoreHarmony ? s : sets.at(-1)?.draft;
+  function updateMatchStatus() {
+    const locked = matchHarmony.checked && !!matchingBase?.scoreHarmony;
+    for (const control of harmonyControls) control.disabled = locked;
+    matchStatus.textContent = locked ? 'Matching ' + (matchingBase.title || 'the previous set') + ' so both sets play at the same speed and repeat together.'
+      : 'This set can use its own speed and notes.';
+  }
+  matchHarmony.addEventListener('change',()=>{updateMatchStatus();refreshPreview();});
+  updateMatchStatus();
+  const chooseTemplate = index => {
+    templatePicker.value = String(index);
+    templatePicker.dispatchEvent(new Event('change'));
+  };
+  const cardGrid = h('div', { class:'score-card-grid', role:'group', 'aria-label':'Score templates' });
+  const cards = SCORE_TEMPLATES.map((template,index) => {
+    const strip = h('span', { class:'score-motif', 'aria-hidden':'true' },
+      ...template.motif.map(([beat,pitch,duration]) => h('i', { style:
+        `left:${beat*25}%;width:${Math.max(4,duration*22)}%;bottom:${Math.max(8,(pitch-7)*4)}%` })));
+    return h('button', { class:'score-template-card', 'aria-pressed':'false',
+      onclick: () => chooseTemplate(index), title:template.about },
+      strip, h('strong', {}, template.name), h('small', {}, template.bpm + ' BPM'));
+  });
+  cardGrid.append(...cards);
+  templatePicker.addEventListener('change', () => {
+    st.scoreTemplate = templatePicker.value;
+    cards.forEach((card,index) => card.setAttribute('aria-pressed',String(String(index)===templatePicker.value)));
+    refreshPreview();
+  });
+  chooseTemplate(Number(st.scoreTemplate || 0));
+  const surprise = h('button', { title:'Choose a different template at random.', onclick: () => {
+    const choices = SCORE_TEMPLATES.map((_,index)=>index).filter(index=>String(index)!==templatePicker.value);
+    chooseTemplate(choices[Math.floor(Math.random()*choices.length)]);
+  } }, 'Surprise me');
+  function generateSets(quantity, auditioned = null) {
+    if (addingScore || E.engine.recording) return;
+    if (templatePicker.value === '') { templatePicker.focus(); ctx.toast('Choose a score template first.'); return; }
+    const template = SCORE_TEMPLATES[Number(templatePicker.value)];
+    let recent = matchingBase;
+    let next, matched = false;
+    ctx.pushUndo(quantity > 1 ? 'Generate two score sets' : 'Generate score set');
+    if (!sets.some(set => set.id === s.draftId) && S.hasNotes(s) && (s.rev || s.title)) {
+      s.draftId ||= crypto.randomUUID();
+      (sc.scoreSets ||= []).push({ id:s.draftId, name:s.title || 'Previous draft', draft:structuredClone(s) });
+    }
+    for (let i=0; i<quantity; i++) {
+      const basis = matchHarmony.checked ? recent?.scoreHarmony : null;
+      const count = (sc.scoreSetCount || 0) + 1;
+      next = auditioned && i===0 ? structuredClone(auditioned) : buildCandidate(template,count,basis,recent?.tracks?.[1]?.inst);
+      next.draftId = crypto.randomUUID();
+      next.title = (auditioned?.title || template.name) + ' ' + count;
+      sc.scoreSetCount = count;
+      (sc.scoreSets ||= []).push({id:next.draftId,name:next.title,draft:structuredClone(next)});
+      recent = next;
+      matched ||= !!basis;
+    }
+    stopListening();
+    st.easyScorePage = 'play';
+    switchDraft(next);
+    if (previewAfter.checked) E.play({loop:true,from:0}).catch(error=>ctx.toast(error.message));
+    ctx.toast(quantity>1 ? 'Generated two editable sets.' : matched ? 'Generated a set on the shared chords.' : 'Generated an editable score set.');
+  }
+  const generate = h('button', { disabled:recording || addingScore, class:'primary',
+    title:'Create a new editable set with a varied melody and complementary instrument.',
+    onclick:()=>generateSets(1) }, 'Generate new set');
+  const generatePair = h('button', { disabled:recording || addingScore,
+    title:'Create two variations. Both remain editable in Your editable sets.',
+    onclick:()=>generateSets(2) }, 'Generate two');
+  const setRows = sets.map(set => {
+    const active = set.id === s.draftId;
+    const onTimeline = layers.some(layer=>layer.draftId===set.id);
+    return h('div', { class:'mus-row mus-soundtrack-row', 'data-score-id':set.id },
+      h('small', { class:'hint' }, active ? 'Editing now' : onTimeline ? 'On timeline' : 'Draft'),
+      h('input', { type:'text', value:set.name, maxlength:80, 'aria-label':'Name of ' + set.name,
+        title:'Rename this editable set. The rendered soundtrack has its own timeline name.',
+        onchange: e => {
+          const value = e.target.value.trim();
+          if (!value || value === set.name) { e.target.value = set.name; return; }
+          ctx.pushUndo('Rename score set');
+          set.name = set.draft.title = value;
+          if (active) s.title = value;
+          ctx.changed(); refreshSets();
+        } }),
+      h('button', { disabled: recording || addingScore, title:'Copy the notes so you can experiment on a separate set.',
+        onclick: () => {
+          ctx.pushUndo('Duplicate score set');
+          const copy = structuredClone(active ? s : set.draft);
+          copy.draftId = crypto.randomUUID();
+          copy.title = set.name + ' copy';
+          sc.scoreSets.push({ id:copy.draftId, name:copy.title, draft:structuredClone(copy) });
+          switchDraft(copy);
+        } }, 'Duplicate'),
+      h('button', { disabled: recording || addingScore || active, title: 'Open this set and its editable notes.',
+        onclick: () => { st.easyScorePage = 'play'; ctx.pushUndo('Open score set'); switchDraft(structuredClone(set.draft)); } }, active ? 'Editing' : 'Edit set'),
+      h('button', { disabled: recording || addingScore, title: 'Remove the editable set. Soundtrack audio already on the timeline stays.',
+        onclick: () => {
+          ctx.pushUndo('Remove score set');
+          sc.scoreSets = sets.filter(entry => entry !== set);
+          if (active) {
+            const latest = sc.scoreSets.at(-1);
+            switchDraft(latest ? structuredClone(latest.draft) : S.newSong());
+          } else { ctx.changed(); render(); }
+        } }, 'Remove set'));
+  });
+  const setCount = h('output', {class:'hint','aria-live':'polite'});
+  const searchSets = h('input', {type:'search',value:st.scoreSearch || '',placeholder:'Find a set','aria-label':'Find a score set'});
+  const filterSets = sel2('Show score sets',st.scoreFilter || 'all',
+    [['all','All sets'],['draft','Draft only'],['timeline','On timeline']],value=>{st.scoreFilter=value; refreshSets();});
+  const sortSets = sel2('Sort score sets',st.scoreSort || 'newest',
+    [['newest','Newest first'],['oldest','Oldest first'],['name','By name']],value=>{st.scoreSort=value; refreshSets();});
+  const listedSets = h('div', {});
+  function refreshSets() {
+    const query = searchSets.value.trim().toLowerCase();
+    const filtered = sets.filter(set=>{
+      const onTimeline = layers.some(layer=>layer.draftId===set.id);
+      return set.name.toLowerCase().includes(query) && (filterSets.value==='all' || (filterSets.value==='timeline')===onTimeline);
+    });
+    if (sortSets.value==='newest') filtered.reverse();
+    if (sortSets.value==='name') filtered.sort((a,b)=>a.name.localeCompare(b.name));
+    listedSets.replaceChildren(...filtered.map(set=>setRows[sets.indexOf(set)]));
+    setCount.textContent = filtered.length + ' of ' + sets.length + ' sets';
+  }
+  searchSets.addEventListener('input',()=>{st.scoreSearch=searchSets.value;refreshSets();});
+  refreshSets();
+  const library = h('details', { class:'mus-score-library',open:st.scoreLibraryOpen !== false },
+    h('summary', {}, 'Your editable sets'),h('div',{class:'mus-row'},searchSets,filterSets,sortSets,setCount),listedSets);
+  library.addEventListener('toggle',()=>{st.scoreLibraryOpen=library.open;});
+  const name = h('input', { type: 'text', maxlength: 80, 'aria-label': 'Soundtrack name', placeholder: 'Soundtrack name', value: s.title || '' });
+  const added = layers.some(layer => s.draftId && layer.draftId === s.draftId && layer.revision === (s.rev || 0));
+  const addButton = h('button', {
+    class: 'primary', disabled: recording || addingScore || added || !S.hasNotes(s),
+    onclick: run(async () => {
+      if (addingScore) return;
+      addingScore = true; addButton.disabled = true; addButton.textContent = 'Preparing audio…';
+      try {
+        const id = crypto.randomUUID(), duration = sceneLen(), owner = sc;
+        s.draftId ||= crypto.randomUUID();
+        const revision = s.rev || 0;
+        const label = name.value.trim() || `Soundtrack ${layers.length + 1}`;
+        const result = await E.bounce({ seconds: duration });
+        if (ctx.scene() !== owner || song() !== s) return;
+        const file = await writeWav(`soundtrack-${id}.wav`, result);
+        if (ctx.scene() !== owner || song() !== s) return;
+        ctx.addSoundtrack({ id, name: label, path: file.path, volume: .35, duck: .35, seconds: result.seconds,
+          draftId: s.draftId, revision });
+        ctx.toast(`Added “${label}” to the timeline`);
+      } finally { addingScore = false; if (ctx.visible()) render(); }
+    }),
+  }, added ? 'Added to timeline' : 'Add as soundtrack layer');
+  const toggle = (label, checked, on) => h('label', { class: 'mus-easy-check' },
+    h('input', { type: 'checkbox', checked, onchange: e => on(e.target.checked) }), label);
+  body.classList.add('score-workspace');
+  const section = S.curSection(s);
+  const trackNames = new Map(SCORE_SOUNDS.flatMap(([, choices])=>choices.map(([label,id])=>[id,label])));
+  const audition = h('button', { id:'score-play', class:'primary', onclick:run(async()=>{ stopListening(); await E.toggle(); render(); }) },
+    E.engine.playing ? 'Stop' : 'Play score');
+  const header = h('header', {class:'score-hero'},
+    h('div', {}, h('h3', {}, s.title || 'Easy score'),
+      h('div', {class:'score-metadata'}, h('span', {}, S.NOTE_NAMES[s.key]+' '+S.SCALE_NAMES[s.scale]),
+        h('span', {}, s.bpm+' BPM'), h('span', {}, section.bars+' bars'))),
+    audition);
+  const navigation = h('nav', {class:'score-navigation','aria-label':'Easy score views'});
+  const work = h('div', {class:'score-page-host'});
+  const screens = {};
+  const views = [['create','Create'],['preview','Live preview'],['play','Play & edit'],['layers','Sets & layers']];
+  function showPage(page) {
+    st.easyScorePage = page;
+    if (page !== 'preview') stopListening();
+    for (const child of work.children) child.hidden = child !== screens[page];
+    for (const button of navigation.children) button.setAttribute('aria-pressed',String(button.dataset.page===page));
+  }
+  for (const [page,label] of views) {
+    navigation.append(h('button', {'data-page':page, onclick:()=>showPage(page)},label));
+    screens[page] = h('section', {class:'score-page','aria-label':label});
+    work.append(screens[page]);
+  }
+  body.append(header,navigation,work);
+
+  screens.create.append(
+    h('div',{class:'score-section-head'},h('h4',{},'Choose a mood'),surprise),
+    cardGrid, templateHint,
+    h('div',{class:'score-action-surface'},h('label',{},'Featured instrument ',featured),question('Featured instrument','Pick the sound that plays the main tune, like a piano. The app picks a second sound to play behind it.'),
+      h('button',{onclick:()=>showPage('preview')},'Open live preview'),generate,generatePair),
+    h('details',{class:'score-secondary'},h('summary',{},'Generation settings'),
+      h('label', {class:'mus-easy-check',title:'Use this to play the new music on top of the previous set.'},matchHarmony,' Make this fit the previous set'),
+      question('Make this fit the previous set','Turn this on to play the new music on top of the previous set. The app matches their speed and the groups of notes behind the tune.'),matchStatus,h('label',{class:'mus-easy-check'},previewAfter,' Play new sets automatically'),
+      more,arrangement,
+      h('div',{class:'mus-row'},useTemplate,confirmTemplate),
+      h('p',{class:'hint'},'Pick a mood and listen in Live preview. Change one setting at a time so you can hear what it does. Click ? beside a setting for help.')));
+
+  let savedA = null, listenSide = 'B', soloRole = null;
+  const chordStrip = h('div',{class:'score-chord-strip','aria-label':'Chords by bar'});
+  const meterBars = Array.from({length:14},()=>h('i'));
+  const spectrum = h('div',{class:'score-spectrum','aria-hidden':'true'},...meterBars);
+  const playPosition = h('output',{class:'score-position','aria-label':'Preview position'},'Bar 1 · Beat 1');
+  const monitor = h('input',{type:'range',min:0,max:1,step:.05,value:st.scoreMonitor ?? .7,'aria-label':'Preview volume',
+    oninput:e=>{st.scoreMonitor=+e.target.value;audio?.volume(st.scoreMonitor);}});
+  const saveA = h('button',{title:'Capture this arrangement for comparison.',onclick:()=>{
+    savedA = structuredClone(currentCandidate); listenSide = 'A'; soloRole = null; drawPreview();
+  }},'Capture A');
+  const hearA = h('button',{disabled:true,'aria-pressed':'false',onclick:()=>{listenSide='A';soloRole=null;drawPreview();}},'A · Reference');
+  const hearB = h('button',{'aria-pressed':'true',onclick:()=>{listenSide='B';soloRole=null;drawPreview();}},'B · Current');
+  const previewReadout = h('div',{class:'score-preview-readout','aria-live':'polite'});
+  const swingLine = h('div',{class:'score-swing-line','aria-label':'Swing timing compared with the straight beat grid'});
+  const previewGrid = h('div',{class:'score-track-list score-preview-grid','aria-label':'Preview note grid'});
+  const keyboard = h('div',{class:'score-keyboard','aria-label':'Play a pitch and see the selected scale'});
+  const whiteSteps = [0,2,4,5,7,9,11], blackSteps = [1,3,6,8,10];
+  const keyboardKeys = Array.from({length:12},(_,pitch)=>{
+    const dark = blackSteps.includes(pitch);
+    const left = dark ? whiteSteps.filter(step=>step<pitch).length/7*100 : whiteSteps.indexOf(pitch)/7*100;
+    const button = h('button',{class:'score-key '+(dark?'is-black':'is-white'),
+      title:'Hear '+S.NOTE_NAMES[pitch], 'aria-label':'Play '+S.NOTE_NAMES[pitch],
+      style:`left:${left}%`,onclick:()=>previewPitch(60+pitch).catch(error=>ctx.toast(error.message))},
+      dark ? '' : S.NOTE_NAMES[pitch]);
+    keyboard.append(button);
+    return button;
+  });
+  const previewStatus = h('span',{role:'status',class:'hint'});
+  let currentCandidate, previewModel, audio = null, listening = false, previewTimer, building = false, version = 0, frameId;
+  const listen = h('button',{class:'primary',onclick:run(async()=>{
+    if (listening) { stopListening(); return; }
+    if (E.engine.recording || ctx.playing?.()) { ctx.toast('Stop recording or timeline playback before previewing.'); return; }
+    const requested = ++version;
+    await openPreviewAudio();
+    if (requested !== version || !previewGrid.isConnected || screens.preview.hidden) return;
+    E.stop();
+    listening = true; listen.textContent = 'Stop preview'; scheduleAudio();
+  })},'Listen live');
+  function stopListening() {
+    listening = false; version++;
+    clearTimeout(previewTimer); cancelAnimationFrame(frameId);
+    audio?.stop(); audio = null;
+    listen.textContent = 'Listen live';
+    previewStatus.textContent = '';
+    previewGrid.classList.remove('is-playing');
+    for (const bar of meterBars) bar.style.setProperty('--level',0);
+    for (const chord of chordStrip.children) chord.classList.remove('is-current');
+    playPosition.textContent = 'Bar 1 · Beat 1';
+  }
+  disposeScorePreview = stopListening;
+  function animatePreview() {
+    if (!listening || !previewGrid.isConnected) { stopListening(); return; }
+    if (audio) {
+      const phase = audio.progress(), count = S.curSection(previewModel).bars;
+      const beat = phase * count * previewModel.sig;
+      const bar = Math.min(count-1,Math.floor(beat/previewModel.sig));
+      previewGrid.style.setProperty('--score-cursor',phase*100+'%');
+      const label = `Bar ${bar+1} · Beat ${Math.floor(beat%previewModel.sig)+1}`;
+      if (playPosition.textContent !== label) playPosition.textContent = label;
+      for (const [index,chord] of [...chordStrip.children].entries()) chord.classList.toggle('is-current',index===bar);
+      const bins = audio.spectrum();
+      meterBars.forEach((node,i)=>node.style.setProperty('--level',bins[i*3]/255));
+    }
+    frameId = requestAnimationFrame(animatePreview);
+  }
+  function scheduleAudio() {
+    if (!listening) return;
+    version++;
+    previewStatus.textContent = audio ? 'Updating sound…' : 'Preparing sound…';
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(renderPreviewAudio, 180);
+  }
+  async function renderPreviewAudio() {
+    if (!listening || building) return;
+    building = true;
+    const active = version, score = { ...previewModel, offset:0 };
+    try {
+      const only = score.tracks.find(track=>track.name===soloRole)?.id;
+      const result = await E.bounce({song:score,only,seconds:S.songSeconds(score),sampleRate:24000});
+      if (!listening || active !== version) return;
+      const phase = audio?.progress() || 0;
+      audio?.stop(); audio = loopPreview(result,phase,+monitor.value);
+      previewStatus.textContent = 'Preview playing';
+      previewGrid.classList.add('is-playing');
+      cancelAnimationFrame(frameId); animatePreview();
+    } catch (error) {
+      if (active === version && listening) { stopListening(); previewStatus.textContent = error.message; }
+    } finally {
+      building = false;
+      if (listening && active !== version) scheduleAudio();
+    }
+  }
+  function buildCandidate(template,variation,basis,previousCompanion) {
+    let seed = variation || 1;
+    const random = () => { seed = (Math.imul(1664525,seed)+1013904223)>>>0; return seed/4294967296; };
+    return generateScore(template,featured.value || template.lead,{basis,variation,previousCompanion,options,random});
+  }
+  refreshPreview = () => {
+    const template = SCORE_TEMPLATES[Number(templatePicker.value)] || SCORE_TEMPLATES[0];
+    const basis = matchHarmony.checked ? matchingBase?.scoreHarmony : null;
+    currentCandidate = buildCandidate(template,(sc.scoreSetCount||0)+1,basis,matchingBase?.tracks?.[1]?.inst);
+    listenSide = 'B';
+    drawPreview();
+  };
+  function drawPreview() {
+    hearA.disabled = !savedA;
+    hearA.setAttribute('aria-pressed',String(listenSide==='A'));
+    hearB.setAttribute('aria-pressed',String(listenSide==='B'));
+    previewModel = listenSide==='A' && savedA ? savedA : currentCandidate;
+    if (!previewModel.tracks.some(track=>track.name===soloRole)) soloRole=null;
+    const p = previewModel, barCount = S.curSection(p).bars, beats = barCount*p.sig;
+    const scale = S.SCALES[p.scale] || S.SCALES.major;
+    previewReadout.textContent = `${S.NOTE_NAMES[p.key]} ${S.SCALE_NAMES[p.scale]}  ·  ${p.bpm} BPM  ·  ${Math.round(p.swing*100)}% swing`;
+    keyboardKeys.forEach((key,pitch)=>{
+      key.classList.toggle('in-scale',scale.includes((pitch-p.key+12)%12));
+      key.classList.toggle('home-note',pitch===p.key);
+    });
+    swingLine.replaceChildren(...Array.from({length:8},(_,i)=>h('i',{
+      class:i%2 ? 'offbeat' : 'onbeat',
+      title:i%2 ? 'Offbeat moves later as swing increases' : 'Beat stays in place',
+      style:`left:${2+S.swung(p,i/2)/4*96}%`,
+    })));
+    chordStrip.replaceChildren(...p.scoreHarmony.roots.map((root,index)=>{
+      const chord = S.chordNotes(root,p.scoreHarmony.voicing,p.key,p.scale);
+      return h('button',{class:'score-chord',title:'Hear the chord for bar '+(index+1),
+        onclick:()=>Promise.all(chord.map(n=>previewPitch(n+12))).catch(error=>ctx.toast(error.message))},
+        h('small',{},'Bar '+(index+1)),h('strong',{},S.NOTE_NAMES[root%12]),
+        h('small',{},chord.map(n=>S.NOTE_NAMES[n%12]).join(' · ')));
+    }));
+    const events = S.eventsIn(p,0,beats,{loop:true,until:beats});
+    previewGrid.replaceChildren(...p.tracks.map(track=>{
+      const notes = events.filter(event=>event.track.id===track.id);
+      const isolated = soloRole === track.name;
+      return h('div',{class:'score-track-card'+(soloRole&&!isolated?' is-muted':'')},
+        h('div',{class:'score-section-head'},h('div',{},h('strong',{},track.name),h('small',{},trackNames.get(track.inst)||track.inst)),
+          h('button',{'aria-pressed':String(isolated),title:'Listen to this instrument alone in preview.',
+            onclick:()=>{soloRole=isolated?null:track.name;drawPreview();}},isolated?'Solo on':'Solo')),
+        h('div',{class:'score-note-grid',style:`--score-bars:${barCount}`},
+          ...notes.map(event=>h('i',{title:S.noteName(event.n),style:
+            `left:${event.at/beats*100}%;width:${Math.max(.5,event.d/beats*100)}%;bottom:${8+(event.n%12)*6}%`}))));
+    }));
+    scheduleAudio();
+  }
+  const previewMatch = h('input',{type:'checkbox',checked:matchHarmony.checked,onchange:e=>{
+    matchHarmony.checked=e.target.checked;
+    matchHarmony.dispatchEvent(new Event('change'));
+  }});
+  matchHarmony.addEventListener('change',()=>{previewMatch.checked=matchHarmony.checked;});
+  const previewPads = h('div',{class:'score-pad-bank','aria-label':'Preview mood pads'},
+    ...[0,1,2,3].map(index=>h('button',{onclick:()=>chooseTemplate(index),title:SCORE_TEMPLATES[index].about},SCORE_TEMPLATES[index].name)));
+  const previewInstrument = h('select',{'aria-label':'Preview instrument',onchange:e=>{
+    featured.value=e.target.value;featured.dispatchEvent(new Event('change'));
+  }},h('option',{value:''},'Template instrument'),...SCORE_SOUNDS.flatMap(([,choices])=>
+    choices.map(([label,id])=>h('option',{value:id},label))));
+  previewInstrument.value=featured.value;
+  featured.addEventListener('change',()=>{previewInstrument.value=featured.value;});
+  screens.preview.append(h('div',{class:'score-deck'},
+    h('div',{class:'score-section-head'},h('h4',{},'Live preview'),listen,previewStatus),
+    h('div',{class:'score-monitor'},playPosition,spectrum,h('label',{},'Preview volume ',monitor)),
+    h('div',{class:'mus-row'},saveA,hearA,hearB,question('A/B comparison','Click Capture A to save how the preview sounds now. Change a setting, then click A and B to hear the before and after.')),
+    h('div',{class:'mus-row'},h('label',{},'Featured instrument ',previewInstrument),question('Featured instrument','Pick the sound that plays the main tune, like a piano.')),
+    previewPads, h('label',{class:'mus-easy-check'},previewMatch,' Make this fit the previous set'),
+    question('Make this fit the previous set','Turn this on to play the new music on top of the previous set. The app matches their speed and the groups of notes behind the tune.'),
+    h('div',{class:'score-preview-controls'},...['key','scale','tempo','swing'].map(key=>controlFields.get(key))),
+    previewReadout, h('div',{},h('small',{},'Swing · offbeat markers move to the right'),swingLine), keyboard, h('p',{class:'hint'},'Tap any key to hear it. The highlighted keys are the notes this score uses. The marked key is the home note.'),
+    chordStrip,previewGrid,h('button',{class:'primary',onclick:()=>generateSets(1,previewModel)},'Keep this score')));
+  refreshPreview();
+
+  const span = Math.max(1,section.bars*s.sig);
+  const soundPicker = h('div');
+  function chooseSound(drum, track) {
+    soundPicker.replaceChildren(scoreSoundPicker({ drum, track,
+      valid:()=>song() === s && !E.engine.recording && (!track || s.tracks.includes(track)),
+      onApply:sound=>{
+        edit(track ? 'Change track sound' : 'Add score track',()=>{
+          const target = track || S.newTrack(sound.name,sound.id);
+          if (!track) s.tracks.push(target);
+          target.inst = sound.id;
+          s.sel = sel.track = target.id;
+        });
+        render();
+      }
+    }));
+    soundPicker.querySelector('input').focus();
+  }
+  function selectScoreTrack(track) {
+    s.sel = sel.track = track.id;
+    sel.sec = section.id;
+    noteSel.clear();
+    E.sync(s);
+  }
+  const scoreTracks = h('div', { class:'score-track-list', 'aria-label':'Score note preview', 'data-beats':span });
+  for (const track of s.tracks) {
+    const all = S.clipOf(track,section)?.notes || [];
+    const shown = all.slice(0,100);
+    const bounds = shown.map(note=>note.n);
+    const min = bounds.length ? Math.min(...bounds) : 0;
+    const spread = bounds.length ? Math.max(1,Math.max(...bounds)-min) : 1;
+    const notes = h('div', {class:'score-note-grid', 'aria-hidden':'true', style:`--score-bars:${section.bars}`},
+      ...shown.map(note=>h('i',{style:`left:${Math.min(99,note.t/span*100)}%;width:${Math.max(1,Math.min(span-note.t,note.d)/span*100)}%;bottom:${10+(note.n-min)/spread*65}%`})));
+    const mute = h('button', { 'aria-pressed':String(!!track.mute), title:'Mute or unmute this instrument',
+      onclick:()=>{edit('Mute score part',()=>{track.mute=!track.mute;});render();} },track.mute?'Muted':'Mute');
+    const drum = track.kind === 'drum';
+    const actions = h('div',{class:'mus-row'},
+      h('button',{disabled:recording,'aria-pressed':String(s.sel === track.id),onclick:()=>{
+        selectScoreTrack(track); render();
+      }},s.sel === track.id ? 'Selected' : 'Select'),
+      h('button',{onclick:()=>{selectScoreTrack(track);ctx.section('studio');}},drum ? 'Edit beat' : 'Edit notes'),
+      h('button',{disabled:recording,onclick:()=>chooseSound(drum,track)},'Change sound'),
+      mute,
+      h('button',{disabled:recording,onclick:()=>{
+        edit('Remove score track',()=>{
+          s.tracks.splice(s.tracks.indexOf(track),1);
+          if (s.sel === track.id) s.sel = s.tracks[0]?.id || null;
+          if (sel.track === track.id) { sel.track = s.sel; noteSel.clear(); }
+        });
+        render();
+      }},'Remove'));
+    scoreTracks.append(h('div',{class:'score-track-card'+(track.mute?' is-muted':'')},
+      h('div',{class:'score-section-head'},h('div',{},h('strong',{},track.name),
+        h('small',{},trackNames.get(track.inst)||I.instName(track.inst)))),notes,actions,
+      drum && !recording ? scoreDrumSounds(track) : null));
+  }
+  screens.play.append(
+    h('div',{class:'score-section-head'},h('h4',{},'Current score'),
+      h('button',{disabled:recording,onclick:()=>chooseSound(false)},'+ Instrument'),
+      h('button',{disabled:recording,onclick:()=>chooseSound(true)},'+ Drums'),
+      h('button',{onclick:()=>ctx.section('mixer')},'Mixer')),
+    soundPicker,scoreTracks,
+    h('div',{class:'score-action-surface'},
+      h('button',{class:'primary',onclick:run(async()=>{selectKeys();await toggleRecord();render();})},recording?'Stop recording':keys ? `Record ${keys.name}` : 'Record keys'),
+      h('button',{onclick:()=>{runAction('music.undoTake');render();}},'Undo take')),
+    h('details',{class:'score-secondary'},h('summary',{},midiNames.length?'Keyboard connected':'Keyboard setup'),
+      h('p',{class:'hint'},midiNames.length?midiNames.join(', '):'Connect a USB MIDI keyboard or use the computer keys.'),
+      h('div',{class:'mus-row'},h('button',{onclick:run(async()=>{await MI.connect(midiCtx());render();})},'Connect MIDI'),
+        toggle('Computer keys',typing,on=>{typing=on;selectKeys();}),
+        toggle('Keep notes in key',E.engine.helpers.scaleLock!==false,on=>{
+          E.engine.helpers.easyScaleLock=E.engine.helpers.scaleLock=on; E.saveHelpers();
+        }))),
+    h('div',{class:'score-action-surface'},name,addButton,
+      h('button',{disabled:recording||addingScore||!added,onclick:()=>{
+        ctx.pushUndo('Start next score');
+        const next=S.newSong();
+        next.tracks[0].mute=true;
+        next.sel=next.tracks[1].id;
+        switchDraft(next);
+      }},'Start next score')));
+
+  screens.layers.append(
+    setRows.length ? library : h('p',{class:'hint'},'Create a score to build a collection of editable sets.'),
+    h('div',{class:'score-section-head'},h('h4',{},'Soundtrack layers'),
+      h('button',{onclick:run(async()=>{
+        const {path}=await ctx.api('pick-audio',{});
+        if (!path||ctx.scene()!==sc) return;
+        const label=path.split(/[\\/]/).pop().replace(/\.[^.]+$/,'');
+        ctx.addSoundtrack({id:crypto.randomUUID(),name:label,path,volume:.35,duck:.35});
+        render();
+      })},'Add audio file')),
+    layers.length ? null : h('p',{class:'hint'},'Add your score or an audio file to put music on the animation timeline.'),
+    ...layers.map(layer=>h('article',{class:'score-track-card'+(layer.muted?' is-muted':'')},
+      h('div',{class:'score-section-head'},h('strong',{},layer.name),toggle('Mute',!!layer.muted,on=>{
+        ctx.pushUndo('Mute soundtrack');layer.muted=on;ctx.changed();render();
+      })),
+      h('div',{class:'mus-row'},
+        h('label',{},'Volume ',h('input',{type:'range',min:0,max:1,step:.05,value:layer.volume??.35,
+          'aria-label':'Volume for '+layer.name,onchange:e=>{ctx.pushUndo('Change soundtrack volume');layer.volume=+e.target.value;ctx.changed();}})),
+        h('button',{onclick:()=>{ctx.pushUndo('Remove soundtrack layer');sc.soundtracks=layers.filter(x=>x!==layer);ctx.changed();render();}},'Remove')))));
+  showPage(st.easyScorePage || 'create');
+}
+
 // ---------------------------------------------------------------- Bounce & files
 function exportView(body) {
   const s = song(), bed = ctx.scene().music;
@@ -662,12 +1336,6 @@ export async function bounceToBed({ volume = 0.6, duck = 0.35, quiet = false } =
   st.msg = `Music bed: ${w.path}`;
   if (!quiet) { ctx.toast(`Music bed ready: ${r.seconds.toFixed(1)} s, dips under the voice`, 5000); if (ctx.visible()) render(); }
   return { path: w.path, seconds: +r.seconds.toFixed(2) };
-}
-// before a render: bounce again if the song changed since the last bounce
-export async function ensureBounced() {
-  const sc = ctx.scene(), s = sc.song;
-  if (!s || !S.hasNotes(s) || !sc.music?.fromSong || sc.music.rev === s.rev) return null;
-  return bounceToBed({ volume: sc.music.volume, duck: sc.music.duck, quiet: true });
 }
 // any song edit marks the bounce out of date
 export function touched() { const s = ctx.scene().song; if (s) s.rev = (s.rev || 0) + 0.001; }

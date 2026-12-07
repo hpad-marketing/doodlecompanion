@@ -13,7 +13,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { outlineVS, outlineFS, INK, MUSTARD } from './viewport.js';
 import { glyphOf } from './libview.js';
-import { LIT, litPars } from './lit.js';
+import { LIT, litPars, lookPars, previewLook, clayUniforms } from './lit.js';
 
 const D2R = Math.PI / 180;
 const REACT_FRAMES = 36;          // a reaction pop stays this long
@@ -34,10 +34,12 @@ const LUMP = 0.3, SHAPE_STEP = 2, MAX_PARTS = 4000, PARTS = 8;   // as lib/mater
 const fillVS = `attribute float part; varying float vPart; varying vec3 vN; varying vec3 vP; void main(){ vPart = part; vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 const fillFS = `uniform vec3 base; uniform vec3 partC[${PARTS}]; uniform vec3 floorC; uniform vec3 roofC; uniform float room; varying float vPart; varying vec3 vN; varying vec3 vP;
 ${litPars}
+${lookPars}
 void main(){
   int k = int(vPart + 0.5);
   vec3 c = k > 0 ? partC[k] : room > 0.5 && abs(vN.z) > 0.7 ? (vP.z < 1.0 ? floorC : roofC) : base;   // a room shell: walls, floor and ceiling
-  gl_FragColor = vec4(mix(c, litInk, litBand(normalize(gl_FrontFacing ? vN : -vN), vP)), 1.0);
+  vec3 surfaceN = normalize(gl_FrontFacing ? vN : -vN);
+  gl_FragColor = vec4(mix(previewSurface(c, surfaceN, vP), litInk, litBand(surfaceN, vP)), 1.0);
 #include <colorspace_fragment>
 }`;
 const FLOWER_HEAD = 0.06;         // metres: a fill part this close to a flower's centre is a petal
@@ -97,7 +99,7 @@ export class Stage {
     // set pieces sit on the floor: a smaller push behind keeps their outline above the ground (Bunny's own stays as it is)
     this.outline = new THREE.ShaderMaterial({ vertexShader: outlineVS, fragmentShader: outlineFS, uniforms: { ...view.outlineUniforms, bias: { value: STAGE_BIAS } }, side: THREE.BackSide });
     this.fill = new THREE.ShaderMaterial({ vertexShader: fillVS, fragmentShader: fillFS, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
-      uniforms: { ...LIT, base: { value: MUSTARD.clone() }, partC: { value: Array.from({ length: PARTS }, () => MUSTARD.clone()) }, floorC: { value: MUSTARD.clone() }, roofC: { value: MUSTARD.clone() }, room: { value: 0 } } });
+      uniforms: { ...LIT, ...clayUniforms(), base: { value: MUSTARD.clone() }, partC: { value: Array.from({ length: PARTS }, () => MUSTARD.clone()) }, floorC: { value: MUSTARD.clone() }, roofC: { value: MUSTARD.clone() }, room: { value: 0 } } });
     this.fills = new Map();       // palette colour -> fill
     // crease and border lines: one ink width on screen, the same width as Bunny's outline
     this.lineMat = new LineMaterial({ color: INK.getHex(), linewidth: 4, worldUnits: false });
@@ -218,13 +220,13 @@ export class Stage {
     return l;
   }
   // a fill in a palette colour; shell = a room, with its own floor and ceiling
-  fillFor(hex, shell, colours) {
+  fillFor(hex, shell, colours, look = shell?.look, params = shell?.params) {
     if (!hex) return this.fill;
-    const k = shell ? shell.wall + shell.floor + shell.ceiling : hex + (colours || []).join();
+    const k = (shell ? shell.wall + shell.floor + shell.ceiling : hex + (colours || []).join()) + "|" + (look || "") + "|" + JSON.stringify(params);
     let m = this.fills.get(k);
     if (!m) {
       m = this.fill.clone();
-      m.uniforms = { ...LIT, base: { value: new THREE.Color(hex) }, partC: { value: Array.from({ length: PARTS }, (_, i) => new THREE.Color(colours?.[i % colours.length] || hex)) }, floorC: { value: new THREE.Color(shell?.floor || hex) }, roofC: { value: new THREE.Color(shell?.ceiling || hex) }, room: { value: shell ? 1 : 0 } };
+      m.uniforms = { ...LIT, surfaceLook: { value: previewLook(look) }, ...clayUniforms(look, params), base: { value: new THREE.Color(hex) }, partC: { value: Array.from({ length: PARTS }, (_, i) => new THREE.Color(colours?.[i % colours.length] || hex)) }, floorC: { value: new THREE.Color(shell?.floor || hex) }, roofC: { value: new THREE.Color(shell?.ceiling || hex) }, room: { value: shell ? 1 : 0 } };
       this.fills.set(k, m);
     }
     return m;
@@ -258,10 +260,10 @@ export class Stage {
     return inks;
   }
   // hex and colours from the palette (none for plain mustard); over: this piece's parts chosen by hand
-  paintParts(root, hex, colours, accent, flower, over) {
+  paintParts(root, hex, colours, accent, flower, over, look, params) {
     const inks = this.segment(root, flower), o = over || {}, base = hex || '#E0A64B', list = colours || [base];
     const cols = Array.from({ length: PARTS }, (_, i) => o[i] || (i || !o[0] ? (colours ? list[i % list.length] : base) : o[0]));
-    this.setFill(root, hex || Object.keys(o).length ? this.fillFor(o[0] || base, null, cols) : this.fill);
+    this.setFill(root, hex || Object.keys(o).length ? this.fillFor(o[0] || base, null, cols, look, params) : this.fill);
     const centre = o.c || accent;
     if (flower) for (const c of inks) c.material = centre ? this.fillFor(centre) : this.inkMats.ink;
     root.userData.cols = { cols: [o[0] || base, ...cols.slice(1)], centre };
@@ -347,10 +349,10 @@ export class Stage {
     if (paintSig !== this.paintSig && this.setGroup) {
       this.paintSig = paintSig;
       const set = paint?.set;
-      this.setGroup.traverse(o => { const u = o.userData; if (!u.ds_prop) return; if (u.ds_shell) this.setFill(o, set ? this.fillFor(set.wall, set) : this.fill); else { const hex = set?.piece(u.ds_prop); this.paintParts(o, hex, hex && set.colours(hex), set?.accent, /flower/.test(u.dsl_model || u.ds_prop), paint?.parts?.[u.ds_prop]); } });
+      this.setGroup.traverse(o => { const u = o.userData; if (!u.ds_prop) return; if (u.ds_shell) this.setFill(o, set ? this.fillFor(set.wall, set) : this.fill); else { const hex = set?.piece(u.ds_prop); this.paintParts(o, hex, hex && set.colours(hex), set?.accent, /flower/.test(u.dsl_model || u.ds_prop), paint?.parts?.[u.ds_prop], set?.look, set?.params); } });
       this.view.scene.background.set(set ? set.ceiling : MUSTARD);
     }
-    for (const who of [this.view, ...(this.view.actors || [])]) who.setColours(paint?.char?.body, paint?.char?.outfit);
+    for (const who of [this.view, ...(this.view.actors || [])]) who.setColours(paint?.char?.body, paint?.char?.outfit, paint?.char?.look, paint?.char?.params);
     // items
     const want = [];
     items.forEach((it, i) => {
@@ -365,8 +367,9 @@ export class Stage {
         rec.obj.traverse(o => { o.userData.item = i; });
         this.root.add(rec.obj);
       }
-      const fill = (paint?.item(it) || '') + JSON.stringify(it.parts || null);
-      if (rec.fill !== fill) { rec.fill = fill; const c = paint?.itemParts(it); this.paintParts(rec.obj, paint?.item(it) || null, c?.colours, c?.accent, /flower/.test(it.id), it.parts); }
+      const c = paint?.itemParts(it);
+      const fill = JSON.stringify([paint?.item(it), c, it.parts]);
+      if (rec.fill !== fill) { rec.fill = fill; this.paintParts(rec.obj, paint?.item(it) || null, c?.colours, c?.accent, /flower/.test(it.id), it.parts, c?.look, c?.params); }
       const ink = noInk.item?.(it) ? 0 : it.ink ?? 100;
       if (rec.ink !== ink) { rec.ink = ink; this.setInk(rec.obj, ink); }
       const end = it.until ?? (kind === 'react' ? it.frame + REACT_FRAMES : kind === 'story' && STORY_FRAMES[it.id.split(':')[1]] ? it.frame + STORY_FRAMES[it.id.split(':')[1]] : length);

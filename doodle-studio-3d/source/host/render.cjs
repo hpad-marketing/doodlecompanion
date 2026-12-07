@@ -7,11 +7,11 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
 
 const BLENDER_GUESSES = [
+  'C:\\Program Files\\Blender Foundation\\Blender 5.2\\blender.exe',
   'C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe',
   'C:\\Program Files\\Blender Foundation\\Blender 4.4\\blender.exe',
   'C:\\Program Files\\Blender Foundation\\Blender 5.0\\blender.exe',
   'C:\\Program Files\\Blender Foundation\\Blender 5.1\\blender.exe',
-  'C:\\Program Files\\Blender Foundation\\Blender 5.2\\blender.exe',
 ];
 
 module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
@@ -66,9 +66,10 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     try { dirs = require('./looks.cjs').addonDirs({ appDir, libraryDir: libraryDir() }); } catch {}
     return { ...shot, materials: { ...(shot.materials || {}), addons: dirs } };
   };
-  const shotHash = (s, preview) => crypto.createHash('sha256').update(JSON.stringify([s.shot, s.audio || null, !!preview, fs.statSync(blendFor(s.shot)).mtimeMs, settings.get().libraryDir || '', ...(s.range ? [s.range] : [])])).digest('hex').slice(0, 16);
-  // a location part renders only its frames of the shot (range is 1-based, inclusive)
-  const framesOf = s => (s.range ? s.range[1] - s.range[0] + 1 : s.shot.frames.length);
+  const materialRevision = ['lib/palettes.json', 'lib/materials.py', 'addons/doodle_looks/__init__.py']
+    .map(file => fs.statSync(path.join(appDir, 'blender', file)).mtimeMs);
+  const frameCount = s => s.range ? s.range.out - s.range.in + 1 : s.shot.frames.length;
+  const shotHash = (s, preview) => crypto.createHash('sha256').update(JSON.stringify([s.shot, s.audio || null, !!preview, materialRevision, fs.statSync(blendFor(s.shot)).mtimeMs, settings.get().libraryDir || '', ...(s.range ? [s.range] : [])])).digest('hex').slice(0, 16);
 
   // one Blender run; resolves with the step's result
   function runBlender(j, args, logFile) {
@@ -77,13 +78,13 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       if (!exe) return resolve({ code: -1, error: 'Blender was not found. Set its path in Render › Blender location.' });
       const log = fs.createWriteStream(logFile);
       // the Doodle Library (sets, props, outfits) is read from its folder on this PC
-      const p = spawn(exe, args, { windowsHide: true, env: { ...process.env, DSL_LIBRARY: libraryDir(), DSL_BUNNY: path.join(appDir, 'blender') } });
+      const p = spawn(exe, ['--python-exit-code','1',...args], { windowsHide: true, env: { ...process.env, DSL_LIBRARY: libraryDir(), DSL_BUNNY: path.join(appDir, 'blender') } });
       j.proc = p;
       let rules = null;
       const onData = d => {
         const s = d.toString();
         log.write(s);
-        for (const m of s.matchAll(/Fra:(\d+)/g)) j.frame = Math.max(j.frame, j.frameBase + Number(m[1]));
+        for (const m of s.matchAll(/Fra:(\d+)/g)) j.frame = Math.max(j.frame, j.frameBase + Number(m[1]) - (j.sourceFrameOffset || 0));
         const r = s.match(/RULES (PASS|FAIL[^\n]*)/);
         if (r) rules = r[1].trim();
       };
@@ -105,17 +106,20 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     let out = null;
     if (opts.still) args.push('--still', String(opts.still));
     else { out = path.join(f.renders, tag + '.mp4'); args.push('--video', out); }
+    if (s.range && !opts.still) args.push('--range',String(s.range.in+1),String(s.range.out+1));
     if (opts.preview) args.push('--scale', '50', '--no-cloth');
     if (s.audio && fs.existsSync(s.audio)) args.push('--audio', s.audio);
-    if (s.range && !opts.still) args.push('--range', String(s.range[0]), String(s.range[1]));
     j.step = s.code ? `${s.code}` : tag;
+    j.sourceFrameOffset = s.range?.in || 0;
     const r = await runBlender(j, args, path.join(check, 'blender.log'));
+    j.sourceFrameOffset = 0;
     if (opts.still && r.code === 0) {
       const png = path.join(f.renders, tag + '.png');
       try { fs.copyFileSync(path.join(check, 'still.png'), png); out = png; } catch {}
     }
     let report = null;
     try { report = JSON.parse(fs.readFileSync(path.join(check, 'rules.json'), 'utf8')); } catch {}
+    if(r.code===0 && (!out||!fs.existsSync(out))) return {...r,code:1,error:'Blender produced no output.',tag,out,check,report};
     return { ...r, tag, out, check, report };
   }
 
@@ -138,9 +142,9 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       if (j.state === 'cancelled') break;
       const hash = shotHash(s, j.req.preview);
       const hit = !j.req.still && cache[hash] && fs.existsSync(cache[hash]) ? cache[hash] : null;
-      if (hit && j.scene) { done.push({ code: s.code, out: hit, reused: true, rules: 'PASS' }); j.frameBase += framesOf(s); j.frame = j.frameBase; continue; }
+      if (hit && j.scene) { done.push({ code: s.code, out: hit, reused: true, rules: 'PASS' }); j.frameBase += frameCount(s); j.frame = j.frameBase; continue; }
       const r = await renderShot(j, f, s, { still: j.req.still, preview: j.req.preview, check: j.req.check });
-      j.frameBase += framesOf(s); j.frame = j.frameBase;
+      j.frameBase += frameCount(s); j.frame = j.frameBase;
       done.push({ code: s.code, out: r.out, rules: r.rules, check: r.check });
       if (r.code !== 0) { failed = { code: s.code, rules: r.rules, error: r.error, check: r.check }; break; }
       if (r.out && !j.req.still) { cache[hash] = r.out; fs.writeFileSync(cacheFile(f), JSON.stringify(cache, null, 1)); }
@@ -163,7 +167,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       return;
     }
     // join the shots in order
-    const tag = nextVersion(f.renders, base(j.name));
+    const tag = nextVersion(f.renders,base(j.name)+(j.req.range?'_range_'+j.req.range.in+'-'+j.req.range.out:''));
     const out = path.join(f.renders, tag + '.mp4');
     const check = path.join(f.checks, tag);
     fs.mkdirSync(check, { recursive: true });
@@ -172,7 +176,8 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     const k = j.req.preview ? 0.5 : 1;   // quick previews render at half size
     const args = ['-b', '--factory-startup', '--python', path.join(appDir, 'blender', 'ds_concat.py'), '--', out, String(j.req.fps), String(Math.round(j.req.width * k)), String(Math.round(j.req.height * k))];
     // a single shot's own voice is already inside its render; only a scene adds the scene audio
-    if (j.scene && j.req.audio && fs.existsSync(j.req.audio)) args.push('--audio', j.req.audio);
+    const sceneAudio = j.scene ? j.req.audio : j.req.sceneAudio;
+    if (sceneAudio && fs.existsSync(sceneAudio)) args.push('--audio', sceneAudio);
     if (j.req.post) {
       const post = { ...j.req.post };
       // the imagination bubble can play another shot of this scene: its fresh render
@@ -247,7 +252,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     if (j.state !== 'done' || j.req.still) return;
     const rendered = (j.shots || []).filter(s => !s.reused).length;
     if (!rendered) return;
-    const frames = j.req.shots.filter((s, i) => !j.shots[i]?.reused).reduce((n, s) => n + framesOf(s), 0);
+    const frames = j.req.shots.filter((s, i) => !j.shots[i]?.reused).reduce((n, s) => n + frameCount(s), 0);
     if (!frames) return;
     const spf = (j.ended - j.started) / 1000 / frames, key = j.req.preview ? 'preview' : 'full';
     const r = settings.get().renderRate || {};
@@ -267,7 +272,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       return j;
     }
     const shots = req.shots;
-    const j = { id: scene ? `${base(req.name)} scene` : `${base(req.name)}_${shots[0].code || 'shot'}`, name: req.name, req, scene, frames: shots.reduce((n, s) => n + (req.still ? 1 : framesOf(s)), 0),
+    const j = { id: scene ? `${base(req.name)} scene` : `${base(req.name)}_${shots[0].code || 'shot'}`, name: req.name, req, scene, frames: shots.reduce((n, s) => n + (req.still ? 1 : frameCount(s)), 0),
       frame: 0, frameBase: 0, state: 'rendering', rules: null, started: Date.now(), shots: [] };
     job = j;
     runJob(j).catch(e => { j.state = 'failed'; j.detail = String(e && e.message || e); }).finally(() => {
@@ -318,7 +323,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       const args = ['-b', path.join(appDir, 'blender', 'Bunny3D_v2.blend'), '--python', path.join(appDir, 'blender', 'ds_bridge.py'), '--', shotFile, dir, '--still', '2', '--no-cloth'];
       let log = '', version = null;
       let p;
-      try { p = spawn(exe, args, { windowsHide: true }); } catch (e) { return resolve({ ok: false, error: String(e.message || e) }); }
+      try { p = spawn(exe, ['--python-exit-code','1',...args], { windowsHide: true }); } catch (e) { return resolve({ ok: false, error: String(e.message || e) }); }
       const timer = setTimeout(() => p.kill(), 5 * 60000);
       const onData = d => { log += d.toString(); const m = log.match(/Blender (\d+\.\d+(\.\d+)?)/); if (m) version = m[1]; };
       p.stdout.on('data', onData);
@@ -352,7 +357,12 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       return { ...r, inUse: blender() };
     },
     // one shot: {name, shot, code, audio, still, preview}
-    render(req) { return enqueue({ ...req, shots: [{ code: req.code || '', shot: req.shot, audio: req.audio }] }, false); },
+    render(req) {
+      const range=req.range;
+      if(range && (!Number.isInteger(range.in)||!Number.isInteger(range.out)||range.in<0||
+          range.out<range.in||range.out>=req.shot.frames.length||req.still)) throw Error('Invalid render range.');
+      return enqueue({ ...req, shots: [{ code:req.code||'', shot:req.shot, audio:req.audio, range }] }, false);
+    },
     // a whole scene: {name, fps, width, height, audio, preview, shots: [{code, shot, audio}]}
     // carousel: {name, width, height, slides: [{code, frame, shot}]}
     renderCarousel(req) {

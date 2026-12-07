@@ -225,6 +225,15 @@ const api = {
     fs.appendFileSync(f, bytes); return { path: f };
   },
   // scene audio: any voice or music file the user picks
+  async 'audacity-link-file'() {
+    const result = await dialog.showOpenDialog(main, {
+      title: 'Link the WAV exported from Audacity', filters: [{ name: 'WAV audio', extensions: ['wav'] }], properties: ['openFile']
+    });
+    return { path: result.canceled ? null : result.filePaths[0] || null };
+  },
+  async 'audacity-link-refresh'({ source, revision }) {
+    return require('./audacity-bridge.cjs')(source, revision, path.join(dataDir, 'audacity-audio'));
+  },
   async 'pick-audio'() {
     const r = await dialog.showOpenDialog(main, { title: 'Import audio for this scene', defaultPath: path.join(settings.get().rendersRoot, 'Audio'), filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'flac'] }], properties: ['openFile'] });
     return { path: r.canceled ? null : r.filePaths[0] || null };
@@ -271,10 +280,11 @@ const api = {
     if (!notes) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} throw Error('Could not download it. Check the internet connection and try again.'); }
     return { name, notes };
   },
-  async 'read-audio'({ path: p }) {
+  async 'read-audio'({ path: p, binary = false }) {
     if (!/[.](wav|mp3|m4a|aac|ogg|flac)$/i.test(String(p))) throw Error('Not an audio file');
     if (fs.statSync(p).size > 300e6) throw Error('Audio file over 300 MB');
-    return { data: fs.readFileSync(p).toString('base64') };
+    const bytes = await fs.promises.readFile(p);
+    return binary ? bytes : { data: bytes.toString('base64') };
   },
   async 'render-status'() { return renders.status(); },
   async 'export-gif'(request = {}) {
@@ -438,13 +448,13 @@ else {
     // only the viewport pop-out may open, and it goes to the second screen: the Kamvas pen display stays the primary
     main.webContents.setWindowOpenHandler(({ frameName, features }) => {
       // detached Tools and Timeline docks (ux2d.js): their own windows, where they were last left
-      if (/^ds3d-panel-(tools|timeline)$/.test(frameName)) {
+      if (/^ds3d-panel-(canvas|tools|timeline|performance)$/.test(frameName)) {
         const f = Object.fromEntries(String(features || '').split(',').map(x => x.split('=').map(s => s.trim())).filter(x => x[0]).map(([k, v]) => [k, Number(v)]));
         const primary = screen.getPrimaryDisplay(), other = screen.getAllDisplays().filter(d => d.id !== primary.id)[0], wa = (other || primary).workArea;
         const w = Math.min(f.width || 1400, wa.width), hh = Math.min(f.height || 600, wa.height);
         const on = Number.isFinite(f.left) && screen.getAllDisplays().some(d => f.left >= d.workArea.x - 20 && f.left < d.workArea.x + d.workArea.width && f.top >= d.workArea.y - 20 && f.top < d.workArea.y + d.workArea.height);
         return { action: 'allow', overrideBrowserWindowOptions: { x: on ? f.left : wa.x + Math.round((wa.width - w) / 2), y: on ? f.top : wa.y + Math.round((wa.height - hh) / 2), width: w, height: hh,
-          title: 'Doodle Studio 3D', icon, backgroundColor: '#E0A64B', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } } };
+          title: frameName === 'ds3d-panel-performance' ? 'Doodle Studio 3D - Performance' : 'Doodle Studio 3D', icon, backgroundColor: '#E0A64B', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } } };
       }
       if (frameName !== 'ds3d-viewport') return { action: 'deny' };
       const primary = screen.getPrimaryDisplay(), other = screen.getAllDisplays().filter(d => d.id !== primary.id).sort((a, b) => b.workArea.width * b.workArea.height - a.workArea.width * a.workArea.height)[0];
@@ -465,7 +475,16 @@ else {
       reloads.push(now);
       setTimeout(() => { if (!main.isDestroyed()) main.loadURL(`http://127.0.0.1:${PORT}/`).catch(crashLog('reload')); }, 1000);
     });
-    main.webContents.on('did-create-window', w => { w.removeMenu(); w.webContents.on('will-navigate', e => e.preventDefault()); });
+    main.webContents.on('did-create-window', (w, details) => {
+      w.removeMenu();
+      w.webContents.on('will-navigate', e => e.preventDefault());
+      if (details.frameName !== 'ds3d-panel-performance') return;
+      w.on('moved', () => {
+        if (w.isDestroyed() || !main || main.isDestroyed()) return;
+        const point = screen.getCursorScreenPoint();
+        main.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('ds3d-performance-window-moved',{detail:${JSON.stringify(point)}}))`).catch(() => {});
+      });
+    });
     main.on('close', e => {
       // a clean close leaves nothing to recover; a crash leaves recovery.json for the next start
       if (allowClose) { try { fs.unlinkSync(path.join(dataDir, 'recovery.json')); } catch {} return; }

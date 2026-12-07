@@ -82,7 +82,7 @@ def inks(shot, log):
 
 
 # ---------------------------------------------------------------- cel fills
-def _dots(nt, cells):
+def _dots(nt, cells, band):
     """1 inside a screen-space dot grid: the halftone print of the shadow"""
     sc = bpy.context.scene
     aspect = sc.render.resolution_x / max(1, sc.render.resolution_y)
@@ -92,9 +92,13 @@ def _dots(nt, cells):
     grid.operation = 'MULTIPLY'
     grid.inputs[1].default_value = (cells * aspect, cells, 1.0)
     L.new(tc.outputs['Window'], grid.inputs[0])
+    rotate = N.new('ShaderNodeVectorRotate')
+    rotate.rotation_type = 'Z_AXIS'
+    rotate.inputs['Angle'].default_value = -0.5235987756
+    L.new(grid.outputs[0], rotate.inputs['Vector'])
     frac = N.new('ShaderNodeVectorMath')
     frac.operation = 'FRACTION'
-    L.new(grid.outputs[0], frac.inputs[0])
+    L.new(rotate.outputs[0], frac.inputs[0])
     cen = N.new('ShaderNodeVectorMath')
     cen.operation = 'SUBTRACT'
     cen.inputs[1].default_value = (0.5, 0.5, 0.0)
@@ -108,7 +112,12 @@ def _dots(nt, cells):
     L.new(flat.outputs[0], dist.inputs[0])
     dot = N.new('ShaderNodeMath')
     dot.operation = 'LESS_THAN'
-    dot.inputs[1].default_value = 0.34
+    radius = N.new('ShaderNodeMath')
+    radius.operation = 'MULTIPLY_ADD'
+    radius.inputs[1].default_value = 0.30
+    radius.inputs[2].default_value = 0.12
+    L.new(band, radius.inputs[0])
+    L.new(radius.outputs[0], dot.inputs[1])
     L.new(dist.outputs['Value'], dot.inputs[0])
     return dot.outputs[0]
 
@@ -153,9 +162,17 @@ def cel(m, shade, cells=0):
     if cells:
         pr = N.new('ShaderNodeMath')
         pr.operation = 'MULTIPLY'
-        L.new(k, pr.inputs[0])
-        L.new(_dots(nt, cells), pr.inputs[1])
-        k = pr.outputs[0]
+        lit = N.new('ShaderNodeMath')
+        lit.operation = 'GREATER_THAN'
+        lit.inputs[1].default_value = 0.0
+        L.new(step.outputs[0], lit.inputs[0])
+        L.new(lit.outputs[0], pr.inputs[0])
+        L.new(_dots(nt, cells, step.outputs[0]), pr.inputs[1])
+        contrast = N.new('ShaderNodeMath')
+        contrast.operation = 'MULTIPLY'
+        contrast.inputs[1].default_value = min(1.0, shade * 2.5)
+        L.new(pr.outputs[0], contrast.inputs[0])
+        k = contrast.outputs[0]
     mix = N.new('ShaderNodeMix')
     mix.data_type = 'RGBA'
     mix.inputs['A'].default_value = col
@@ -345,7 +362,7 @@ def apply(shot, cam, arm, log, out_dir=None):
     L = st.get('lighting')
     shadows = bool(st.get('shadows') or st.get('halftone'))
     shade = float((L or {}).get('shade', SHADE))
-    made = fills(shade, int(st.get('halftone_cells') or 90) if st.get('halftone') else 0)
+    made = fills(shade, int(st.get('halftone_cells') or 60) if st.get('halftone') else 0)
     report = rig(L, shot, arm, shadows, log) if L else sun(st, log)
     ambient(float((L or {}).get('amb', AMBIENT)))
     # the room's walls and roof light things, they must not stand between a lamp and the actors

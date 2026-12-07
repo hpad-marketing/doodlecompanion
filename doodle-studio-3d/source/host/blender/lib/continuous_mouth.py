@@ -9,7 +9,7 @@ SAD = (4, 5, 6, 7, 10, 13, 16, 18)
 def _driver(key, arm, expression):
     driver = key.driver_add('value').driver
     driver.type = 'SCRIPTED'
-    for name, prop in (('o','mouth_open'),('w','mouth_width'),('e','expression'),('t','mouth_teeth')):
+    for name, prop in (('o','mouth_open'),('w','mouth_width'),('e','expression'),('t','mouth_teeth'),('a','mouth_act')):
         v = driver.variables.new()
         v.name = name
         v.targets[0].id = arm
@@ -31,18 +31,20 @@ def _deform(ob, ids, box, arm, teeth=False):
     width.slider_max = 1.0
     smile = ob.shape_key_add(name='DS Continuous Smile')
     sad = ob.shape_key_add(name='DS Continuous Sad')
+    pout = ob.shape_key_add(name='DS Continuous Pout')
     for i in ids:
         p = basis.data[i].co
-        closed.data[i].co.z = cz+(p.z-cz)*.12
+        closed.data[i].co.z = cz+(p.z-cz)*(.12 if teeth else .17)
         width.data[i].co.x = cx+(p.x-cx)*2
         nx = (p.x-cx)/max(.000001,(x1-x0)/2)
         curve = .28*(z1-z0)*(nx*nx-.5)
         smile.data[i].co.z += curve
         sad.data[i].co.z -= curve
+        pout.data[i].co.z += (z1-z0)*(.075*max(0,1-nx*nx)+.06*max(0,min(1,(cz-p.z)/max(.001,(z1-z0)/2))))
     _driver(closed,arm,'0 if o < 0 else 1-max(0,min(1,o))')
     _driver(width,arm,'0 if o < 0 else max(.45,min(1.65,w))-1')
-    _driver(smile,arm,f'0 if o < 0 else (1-.35*o) if e in {HAPPY!r} else 0')
-    _driver(sad,arm,f'0 if o < 0 else (1-.35*o) if e in {SAD!r} else 0')
+    _driver(smile,arm,f'0 if o < 0 else (1-.35*o) if a in (1,5) or (a == 0 and e in {HAPPY!r}) else 0')
+    _driver(sad,arm,f'0 if o < 0 else (1-.35*o) if a in (2,3) or (a == 0 and e in {SAD!r}) else 0')
     if teeth:
         hidden = ob.shape_key_add(name='DS Teeth Hidden')
         for i in ids:
@@ -52,32 +54,56 @@ def _deform(ob, ids, box, arm, teeth=False):
         _driver(hidden,arm,'1 if t < .5 or o <= .08 else 0')
 
 
-def _teeth(arm, objects, source, box):
+def _mouth_detail(arm, objects, source, box, kind):
     x0,z0,x1,z1 = box
     cx,cz,w,h = (x0+x1)/2,(z0+z1)/2,x1-x0,z1-z0
-    points = [(cx+x*w,0,cz+z*h) for x,z in [(-.29,.19),(.29,.19),(.27,.015),(.16,-.035),(-.16,-.035),(-.27,.015)]]
-    me = bpy.data.meshes.new('DS Upper Teeth')
+    is_teeth = kind != 'tongue'
+    name = {'teeth':'DS Upper Teeth','lower_teeth':'DS Lower Teeth','tongue':'DS Tongue'}[kind]
+    attribute = 'ds_' + kind
+    marker = attribute + '_v1'
+    contour = (
+        [(-.29,.409),(-.19,.462),(0,.498),(.19,.462),(.29,.409),(.27,.25),(.16,.21),(-.16,.21),(-.27,.25)] if is_teeth else
+        [(-.29,-.22),(-.26,-.15),(-.17,-.10),(-.07,-.095),(0,-.12),(.07,-.095),(.17,-.10),
+         (.26,-.15),(.29,-.22),(.24,-.30),(.13,-.34),(0,-.35),(-.13,-.34),(-.24,-.30)]
+    )
+    points = [(cx+x*w,0,cz+(-z if kind=='lower_teeth' else z)*h) for x,z in contour]
+    me = bpy.data.meshes.new(name)
     me.from_pydata(points,[],[tuple(range(len(points)))])
-    for name,kind,value in [('ds_role','INT',2),('ds_face','INT',-1),('ds_gaze','INT',-1),('ds_speech','INT',2),('ds_teeth','BOOLEAN',True)]:
-        attr = me.attributes.new(name,kind,'POINT')
+    for attr_name,attr_kind,value in [('ds_role','INT',2),('ds_face','INT',-1),('ds_gaze','INT',-1),('ds_speech','INT',2),(attribute,'BOOLEAN',True)]:
+        attr = me.attributes.new(attr_name,attr_kind,'POINT')
         attr.data.foreach_set('value',[value]*len(points))
-    teeth = bpy.data.objects.new('DS Upper Teeth '+arm.name,me)
-    source.users_collection[0].objects.link(teeth)
-    teeth.hide_render = teeth.hide_viewport = True
-    _deform(teeth,list(range(len(points))),box,arm,True)
-    material = bpy.data.materials.get('DS Tooth Ivory') or bpy.data.materials.new('DS Tooth Ivory')
-    material.diffuse_color = (1,.913,.737,1)
+    detail = bpy.data.objects.new(name+' '+arm.name,me)
+    source.users_collection[0].objects.link(detail)
+    detail.hide_render = detail.hide_viewport = True
+    _deform(detail,list(range(len(points))),box,arm,is_teeth)
+    if not is_teeth:
+        out_shape = detail.shape_key_add(name='DS Tongue Out')
+        for point in out_shape.data:
+            point.co.z -= .39*h*max(0,min(1,((cz-point.co.z)/h-.12)/.23))
+        _driver(out_shape,arm,'1 if a == 4 else 0')
+        tip = detail.shape_key_add(name='DS Tongue Tip Up')
+        rounded = detail.shape_key_add(name='DS Tongue Rounded')
+        for i,(x,z) in enumerate(contour):
+            tip.data[i].co.z += h*.58*max(0,1-(x/.30)**2)*max(0,min(1,(z+.35)/.25))
+            rounded.data[i].co.x = cx + x*w*.76
+            rounded.data[i].co.z -= .035*h
+        _driver(tip,arm,'1 if a == 6 else 0')
+        _driver(rounded,arm,'1 if a == 7 else 0')
+    material_name = 'DS Tooth Ivory' if is_teeth else 'DS Tongue Golden Yellow'
+    color = (1.000000,0.871367,0.479320,1) if is_teeth else (0.806952,0.417885,0.040915,1)
+    material = bpy.data.materials.get(material_name) or bpy.data.materials.new(material_name)
+    material.diffuse_color = color
     material.use_nodes = True
     nodes = material.node_tree.nodes
     nodes.clear()
     emission = nodes.new('ShaderNodeEmission')
-    emission.inputs['Color'].default_value = (1,.913,.737,1)
+    emission.inputs['Color'].default_value = color
     output = nodes.new('ShaderNodeOutputMaterial')
     material.node_tree.links.new(emission.outputs[0],output.inputs[0])
     for ob in objects:
         for mod in ob.modifiers:
             group = mod.node_group if mod.type == 'NODES' else None
-            if not group or not group.name.startswith('DS_Face') or group.get('ds_teeth_v1'):
+            if not group or not group.name.startswith('DS_Face') or group.get(marker):
                 continue
             origin = next((n for n in group.nodes if n.bl_idname == 'GeometryNodeObjectInfo' and any(l.from_node.bl_idname=='NodeGroupInput' and l.from_socket.name=='Fills' for l in n.inputs['Object'].links)),None)
             if origin is None:
@@ -85,7 +111,7 @@ def _teeth(arm, objects, source, box):
             links = list(origin.outputs['Geometry'].links)
             info = group.nodes.new('GeometryNodeObjectInfo')
             info.transform_space='ORIGINAL'
-            info.inputs['Object'].default_value=teeth
+            info.inputs['Object'].default_value=detail
             join = group.nodes.new('GeometryNodeJoinGeometry')
             for link in links:
                 target=link.to_socket
@@ -95,7 +121,7 @@ def _teeth(arm, objects, source, box):
             group.links.new(info.outputs['Geometry'],join.inputs['Geometry'])
             named=group.nodes.new('GeometryNodeInputNamedAttribute')
             named.data_type='BOOLEAN'
-            named.inputs['Name'].default_value='ds_teeth'
+            named.inputs['Name'].default_value=attribute
             out=next(n for n in group.nodes if n.bl_idname=='NodeGroupOutput')
             previous=out.inputs['Geometry'].links[0].from_socket
             lift=group.nodes.new('GeometryNodeSetPosition')
@@ -117,7 +143,12 @@ def _teeth(arm, objects, source, box):
             driver=compare.outputs[0].driver_add('default_value').driver
             variable=driver.variables.new();variable.name='t';variable.targets[0].id=arm;variable.targets[0].data_path='pose.bones["face"]["mouth_teeth"]'
             variable=driver.variables.new();variable.name='o';variable.targets[0].id=arm;variable.targets[0].data_path='pose.bones["face"]["mouth_open"]'
-            driver.expression='t < .5 or o <= .08'
+            variable=driver.variables.new();variable.name='a';variable.targets[0].id=arm;variable.targets[0].data_path='pose.bones["face"]["mouth_act"]'
+            driver.expression={
+                'teeth':'t < .5 or o <= .08',
+                'lower_teeth':'t < .5 or a != 5 or o <= .08',
+                'tongue':'(o < .14 and a != 4) or a in (2,5)',
+            }[kind]
             gate=group.nodes.new('FunctionNodeBooleanMath');gate.operation='AND'
             group.links.new(named.outputs['Attribute'],gate.inputs[0]);group.links.new(compare.outputs[0],gate.inputs[1])
             group.links.new(info.outputs['Geometry'],delete.inputs['Geometry']);group.links.new(gate.outputs[0],delete.inputs['Selection'])
@@ -125,7 +156,7 @@ def _teeth(arm, objects, source, box):
             # Replace the original direct teeth link in this multi-input socket.
             for link in list(join.inputs['Geometry'].links):
                 if link.from_node == info:group.links.remove(link)
-            group['ds_teeth_v1']=True
+            group[marker]=True
 
 
 def ensure(arm):
@@ -147,7 +178,9 @@ def ensure(arm):
         vertices=ob.data.shape_keys.key_blocks[0].data if ob.data.shape_keys else ob.data.vertices
         box=(min(vertices[i].co.x for i in ids),min(vertices[i].co.z for i in ids),max(vertices[i].co.x for i in ids),max(vertices[i].co.z for i in ids))
         _deform(ob,ids,box,arm)
-        _teeth(arm,objects,ob,box)
+        _mouth_detail(arm,objects,ob,box,'teeth')
+        _mouth_detail(arm,objects,ob,box,'tongue')
+        _mouth_detail(arm,objects,ob,box,'lower_teeth')
         _ready.add(token)
         return
     raise RuntimeError('Continuous mouth could not find this character’s speech ink')

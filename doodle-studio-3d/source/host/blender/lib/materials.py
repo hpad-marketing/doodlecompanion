@@ -544,8 +544,6 @@ def apply(shot, cam, log, out_dir=None):
     layers = spec.get('layers') or {}
     per_item = {i: it['material'] for i, it in enumerate(shot.get('items') or []) if isinstance(it, dict) and it.get('material')}
     hand = spec.get('parts') or {}
-    if not any(layers.values()) and not per_item and not hand and not any(isinstance(it, dict) and it.get('parts') for it in shot.get('items') or []):
-        return None
     if not layers.get('scene'):
         layers = {**layers, 'scene': {'look': 'ink-mustard', 'addon': 'doodle_looks', 'palette': 'brand'}}
     addons = spec.get('addons') or {}

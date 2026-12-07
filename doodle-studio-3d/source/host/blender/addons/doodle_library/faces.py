@@ -149,7 +149,12 @@ def use_mouth_set(item):
     if 'mouth_set' not in fb.keys():
         fb['mouth_set'] = 0
         fb.id_properties_ui('mouth_set').update(min=0, max=99, description='Doodle Library mouth set (0 = built-in mouths)')
-    base = bpy.data.objects.get('BUNNY_face')
+    sets = index.blob('mouths/mouth_sets.json')['sets']
+    n = [s['id'] for s in sets].index(item['data']['set']) + 1 if item else 0
+    base = next((ob for ob in bpy.context.scene.objects
+                 if ob.parent == arm and ob.modifiers.get('DS Face')), None)
+    if base is None:
+        base = bpy.data.objects.get('BUNNY_face')
     bmod = base and base.modifiers.get('DS Face')
     if not bmod:
         raise RuntimeError('BUNNY_face not found')
@@ -199,10 +204,7 @@ def use_mouth_set(item):
         ob.parent_type = base.parent_type
         ob.parent_bone = base.parent_bone
         ob.matrix_world = base.matrix_world.copy()
-    sets = index.blob('mouths/mouth_sets.json')['sets']
-    n = 0
     if item:
-        n = [s['id'] for s in sets].index(item['data']['set']) + 1
         index.mark_used(item['id'])
     fb['mouth_set'] = n
     arm.update_tag()

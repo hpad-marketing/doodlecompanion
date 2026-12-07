@@ -12,7 +12,7 @@ module.exports = ({ settings }) => {
 
   function items() {
     const file = path.join(dir(), 'library.json');
-    if (!fs.existsSync(file)) return { dir: dir(), found: false, items: [] };
+    if (!fs.existsSync(file)) return { dir: dir(), found: false, items: [], mouthSets: mouthSets() };
     const mtime = fs.statSync(file).mtimeMs;
     if (cache.file !== file || cache.mtime !== mtime) {
       const rows = JSON.parse(fs.readFileSync(file, 'utf8')).items || [];
@@ -37,7 +37,7 @@ module.exports = ({ settings }) => {
     const f = path.join(dir(), 'mouths', 'mouth_sets.json');
     try {
       const mtime = fs.statSync(f).mtimeMs;
-      if (cache.mouthMtime !== mtime) cache = { ...cache, mouthMtime: mtime, mouths: (JSON.parse(fs.readFileSync(f, 'utf8')).sets || []).map(s => ({ id: s.id, name: s.name, note: s.note || '' })) };
+      if (cache.mouthMtime !== mtime) cache = { ...cache, mouthMtime: mtime, mouths: (JSON.parse(fs.readFileSync(f, 'utf8')).sets || []).map(s => ({ id: s.id, name: s.name, note: s.note || '', items: s.items || [] })) };
       return cache.mouths;
     } catch { return []; }
   }

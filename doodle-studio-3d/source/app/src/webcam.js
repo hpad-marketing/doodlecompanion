@@ -1,13 +1,15 @@
+import { tongueDetector } from './webcam-tongue.js';
 import { BodyOverlay } from './webcam-overlay.js';
 import { calibrateBrows, medianBrows } from './eyebrows.js';
 // Camera frames and inference stay on this device. Assets are bundled, not fetched
 // from a CDN. Starting and stopping the camera are explicit user actions.
 import { HANDS, bunnyPresets, BODY_NAMES, bodyValues, valuesForMode, FACE_IDS, YOUTUBE_SHORTCUTS } from './webcam-presets.js';
-import { createFaceRecognizer, readFace, FACE_CONTROLS, EMOTIONS } from './webcam-face.js';
+import { GazeTracker, GAZE_NAMES, createFaceRecognizer, readFace, FACE_CONTROLS, EMOTIONS } from './webcam-face.js';
 import { ARM_CONTROLS, DESK_POSE } from './webcam-tabletop.js';
 import { createBodyRecognizer, bodySample, bodyRetarget, BODY_CONTROLS, armFeedback } from './webcam-body.js';
 import { performancePanel } from './webcam-performance.js';
 import { movableWebcamPanel } from './webcam-panel.js';
+import { proximityPush } from './webcam-perspective.js';
 import { MouthTracker, medianMouth, mouthCalibration, phoneticCalibration } from './webcam-mouth.js';
 export const GESTURES = Object.freeze({ Open_Palm: 'Open palm', Closed_Fist: 'Fist',
   Pointing_Up: 'Point up', Thumb_Up: 'Thumbs up', Thumb_Down: 'Thumbs down',
@@ -89,7 +91,7 @@ export function openWebcam(ctx, services = {}) {
     scene.webcamMotionTriggers ??= true; scene.webcamMotionOptions ||= { face: true, arms: false, inPlace: true }; scene.webcamYouTubeSetup = 1; ctx.changed();
   }
   let stream, recognizer, closed = false, starting = false, recording = false, taking = false, took = false;
-  let unmountTimeline = null, disposePanel = null;
+  let disposePanel = null;
   let generation = 0, raf = 0, originalPreview = null, restorePlayback, activeKey = '', changes = 0;
   let gate, lastVideo = -1, lastInfer = -Infinity, lastFrame = -Infinity;
   let mode = ['follow', 'tabletop', 'mimic'].includes(scene.webcamMode) ? scene.webcamMode : 'follow', faceCenter = scene.webcamFaceSettings.center || scene.webcamCameraTemplate?.calibration?.faceCenter || null, faceSmooth = null, faceRaw = null;
@@ -106,7 +108,6 @@ export function openWebcam(ctx, services = {}) {
   const status = h('p', { class: 'wc-status', role: 'status', 'aria-live': 'polite' },
     '');
   const ready = h('p', { class: 'wc-ready', 'aria-live': 'polite' });
-  const steps = h('ol', { class: 'wc-steps', 'aria-label': 'Performance steps' }, ...['Camera', 'Check Bunny', 'Record'].map((name, i) => h('li', {}, `${i + 1}. ${name}`)));
   const timelineHint = h('span', { class: 'of', 'data-wc': 'record-guide' });
   const shortcutGuide = h('div', { class: 'wc-shortcut-guide', 'aria-label': 'Hand shortcut guide' });
   const say = text => { status.textContent = text; };
@@ -134,12 +135,35 @@ export function openWebcam(ctx, services = {}) {
   const expressionSensitivity = h('input', { type: 'range', min: 50, max: 300, value: scene.webcamFaceSettings.expressionSensitivity ?? 150, 'aria-label': 'Expression sensitivity' });
   const mouthSensitivity = h('input', { type: 'range', min: 50, max: 200, value: scene.webcamFaceSettings?.mouth?.sensitivity ?? 115, 'aria-label': 'Mouth sensitivity' });
   const mouthLook = (key, label, fallback) => {
-    const select = h('select', { 'aria-label': label },
-      h('option', { value: 'no', selected: !(scene.webcamFaceSettings.mouth?.[key] ?? fallback) }, 'Without teeth'),
-      h('option', { value: 'yes', selected: !!(scene.webcamFaceSettings.mouth?.[key] ?? fallback) }, 'With teeth'));
-    select.addEventListener('change', () => { ctx.pushUndo('Change mouth look'); scene.webcamFaceSettings.mouth = { ...scene.webcamFaceSettings.mouth, [key]: select.value === 'yes' }; ctx.changed(); });
-    return h('label', {}, label, select);
+    const teeth = h('input', {
+      type: 'checkbox', checked: !!(scene.webcamFaceSettings.mouth?.[key] ?? fallback),
+      onchange: () => {
+        ctx.pushUndo('Change mouth look');
+        scene.webcamFaceSettings.mouth = { ...scene.webcamFaceSettings.mouth, [key]: teeth.checked };
+        ctx.changed();
+      }
+    });
+    return h('label', { class: 'wc-check' }, teeth, `Show teeth: ${label}`);
   };
+  let manualTongue=false, tongueBefore=null;
+  let detectTongue=tongueDetector();
+  const tongueTracking=h('input',{type:'checkbox',checked:scene.webcamFaceSettings.trackTongue!==false,'aria-label':'Track tongue out',
+    onchange:e=>{scene.webcamFaceSettings.trackTongue=e.target.checked;detectTongue=tongueDetector();ctx.changed();}});
+  const tongueButton=h('button',{'aria-pressed':'false',onclick:e=>{
+    manualTongue=!manualTongue;
+    e.currentTarget.setAttribute('aria-pressed',String(manualTongue));
+    if (manualTongue) {
+      originalPreview ??= ctx.previewSnapshot();
+      const before=ctx.rigValues();
+      tongueBefore=Object.fromEntries(['mouth','mouthAct','mouthOpen','mouthWidth'].map(id=>[id,before[id]]));
+      ctx.applyPose({mouth:2,mouthAct:4,mouthOpen:.5,mouthWidth:1},false);
+      poseNow.textContent='Tongue out';
+    } else if (tongueBefore) {
+      ctx.applyPose(tongueBefore,false);
+      tongueBefore=null;
+      poseNow.textContent='Live performance';
+    }
+  }},'Tongue out');
   const smileMouth = mouthLook('smileTeeth', 'Smile mouth', true), sadMouth = mouthLook('sadTeeth', 'Sad mouth', false), frownMouth = mouthLook('frownTeeth', 'Frown mouth', false);
   const eyeInput = h('select', { 'aria-label': 'Eye control' },
     ...[['left', 'Use my left eye · ignore my right eye'], ['both', 'Use both eyes'], ['right', 'Use my right eye · ignore my left eye'], ['open', 'Keep Bunny’s eyes open']].map(([key, label]) =>
@@ -236,7 +260,7 @@ export function openWebcam(ctx, services = {}) {
   }
   const tableSettings = scene.webcamTabletop || {};
   const armAmount = h('input', { type: 'range', min: 25, max: 200, value: tableSettings.amount ?? 80, 'aria-label': 'Arm movement' });
-  const raiseThreshold = h('input', { type: 'range', min: 0, max: 70, value: tableSettings.raiseThreshold ?? 40, 'aria-label': 'Full raise threshold' });
+  const raiseThreshold = h('input', { type: 'range', min: 10, max: 70, value: Math.max(10, tableSettings.raiseThreshold ?? 12), 'aria-label': 'Arm raise threshold' });
   const armSmoothing = h('input', { type: 'range', min: 0, max: 90, value: tableSettings.smoothing ?? 60, 'aria-label': 'Arm smoothing' });
   const swapHands = h('input', { type: 'checkbox', checked: !!tableSettings.swap, 'aria-label': 'Swap arms' });
   const tableFace = h('input', { type: 'checkbox', checked: true, 'aria-label': 'Track my face too' });
@@ -253,7 +277,7 @@ export function openWebcam(ctx, services = {}) {
   const calibrateDesk = h('button', { class: 'primary', onclick: () => {
     if (!recognizer || !tableInput.arms?.length) return say('Show a shoulder, elbow and wrist together so the arm bend can be read.');
     originalPreview ??= ctx.previewSnapshot();
-    tableEngine = bodyRetarget(tableInput, ctx.rigValues(), ctx.range, keepArms.checked, DESK_POSE);
+    tableEngine = bodyRetarget(tableInput, ctx.rigValues(), ctx.range, keepArms.checked, DESK_POSE, true);
     if (faceRaw && !faceCenter) setFaceCenter(faceRaw);
     ctx.applyPose(armValues(tableEngine.values), false); buttons();
     say('Desk pose calibrated. Raise your arms and fold your elbows. Arms hidden for a moment settle back to rest.');
@@ -261,7 +285,7 @@ export function openWebcam(ctx, services = {}) {
   const tabletopOptions = h('div', { class: 'wc-face-options' },
     h('b', {}, 'Arm response'),
     h('p', { class: 'wc-note' }, 'Sit at your desk. Show your shoulders, elbows and wrists, rest comfortably, then calibrate. Raise your upper arms and fold your elbows to puppet Bunny. Body position, legs and camera stay unchanged.'),
-    h('label', {}, 'Full raise threshold (degrees)', raiseThreshold), h('p', { class: 'wc-note' }, 'Bunny rests with arms down. Shoulder lifts smaller than this threshold are ignored; a full raise lifts the arms. Lower the threshold for more sensitive movement. Calibrate with your arms relaxed. Elbow bending is read directly and independently of the lift threshold. Keep the shoulder, elbow and wrist inside the picture.'), h('label', {}, 'Arm lift amount', armAmount), h('label', {}, 'Arm smoothing', armSmoothing),
+    h('label', {}, 'Arm raise threshold (degrees)', raiseThreshold), h('p', { class: 'wc-note' }, 'Set your resting pose with your arms relaxed at your sides. Small movements around that position are ignored. Raise the threshold if Bunny’s arms still lift at rest. Forearm bends are tracked separately when your wrist is visible.'), h('label', {}, 'Arm lift amount', armAmount), h('label', {}, 'Arm smoothing', armSmoothing),
     h('label', { class: 'wc-check' }, swapHands, ' Swap arms'), 
     h('label', { class: 'wc-check' }, keepArms, ' Use current Bunny arm pose'),
     h('p', { class: 'wc-note' }, 'Use Swap arms if the sides feel wrong. Elbow folding comes from your arm joints; no individual finger mapping is needed.'));
@@ -282,14 +306,41 @@ export function openWebcam(ctx, services = {}) {
     h('button', { class: 'primary', hidden: true, onclick: () => {
       if (!recognizer || !bodyInput?.torso || bodyInput.arms.length !== 2) return say('Include your shoulders, hips and both arms in the camera before calibrating.');
       originalPreview ??= ctx.previewSnapshot();
-      bodyEngine = bodyRetarget(bodyInput, ctx.rigValues(), ctx.range, keepBody.checked);
+      bodyEngine = bodyRetarget(bodyInput, ctx.rigValues(), ctx.range, keepBody.checked, {}, true);
       if (faceRaw && !faceCenter) setFaceCenter(faceRaw);
       ctx.applyPose(bodyEngine.values, false); buttons(); say('Body calibrated. Your torso and arms now follow continuously.');
     } }, 'Calibrate body pose'),
     h('label', {}, 'Body movement', bodyAmount), h('label', {}, 'Body smoothing', bodySmoothing),
     h('label', { class: 'wc-check' }, swapArms, ' Swap arms'), h('label', { class: 'wc-check' }, keepBody, ' Use current Bunny pose as rest'));
+  const gazeTracker = new GazeTracker();
+  const gazeSettings = () => scene.webcamFaceSettings;
+  const gazeEnabled = () => gazeSettings().trackGaze !== false;
+  const gazeStatus = h('output', { 'aria-live': 'off' }, gazeEnabled() ? 'Center' : 'Off');
+  const gazeAmount = h('input', { type: 'range', min: 0, max: 200, step: 5,
+    value: gazeSettings().gazeAmount ?? 100, disabled: !gazeEnabled(), 'aria-label': 'Eye gaze movement' });
+  const gazePercent = h('output', {}, gazeAmount.value + '%');
+  gazeAmount.oninput = () => {
+    gazeSettings().gazeAmount = Number(gazeAmount.value);
+    gazePercent.textContent = gazeAmount.value + '%';
+    ctx.changed();
+  };
+  const gazeRadio = (enabled, label) => h('label', {},
+    h('input', { type: 'radio', name: 'wc-eye-gaze', checked: gazeEnabled() === enabled, onchange: e => {
+      if (!e.target.checked) return;
+      gazeSettings().trackGaze = enabled;
+      gazeAmount.disabled = !enabled;
+      gazeStatus.textContent = enabled ? 'Center' : 'Off';
+      gazeTracker.reset();
+      if (!enabled && originalPreview) ctx.restoreGazePreview?.(originalPreview);
+      ctx.changed();
+    } }), ' ' + label);
+  const gazeControls = h('fieldset', { class: 'wc-gaze-controls' },
+    h('legend', {}, 'Eye gaze'),
+    h('div', { class: 'row' }, gazeRadio(true, 'On'), gazeRadio(false, 'Off'), gazeStatus),
+    h('label', { class: 'row', title: 'Lower values require a bigger look to move the character’s eyes. 0% keeps the eyes centered.' },
+      'Movement', gazeAmount, gazePercent));
   function setFaceCenter(value) {
-    faceCenter = { ...value }; faceSmooth = null;
+    faceCenter = { ...value }; faceSmooth = null; gazeTracker.reset();
     scene.webcamFaceSettings = { ...scene.webcamFaceSettings, center: { ...faceCenter }, tiltMode: tiltMode.value, eyeInput: eyeInput.value };
     if (scene.webcamCameraTemplate) { scene.webcamCameraTemplate.calibration ||= {}; scene.webcamCameraTemplate.setup ||= {}; scene.webcamCameraTemplate.calibration.faceCenter = { ...faceCenter }; scene.webcamCameraTemplate.setup.webcamFaceSettings = structuredClone(scene.webcamFaceSettings); }
     try { localStorage.setItem('ds3d.webcam.faceCenter.' + character, JSON.stringify(faceCenter)); } catch {}
@@ -312,9 +363,9 @@ export function openWebcam(ctx, services = {}) {
     h('label', {}, 'Open-eye allowance', eyeLeeway), eyeLevel, captureEye, eyeHelp,
     h('p', { class: 'wc-note' }, 'Your head also follows forward/back movement. Camera → Lens & angle → FOV push makes nearby head and hand movement look larger. Set my resting pose centres your depth too.'),
     h('label', {}, 'Head movement', headAmount), h('label', {}, 'Smoothing', smoothAmount),
-    h('label', {}, 'Mouth sensitivity', mouthSensitivity), mouthFeedback, smileMouth, sadMouth, frownMouth,
+    h('label', {}, 'Mouth sensitivity', mouthSensitivity), mouthFeedback, smileMouth, sadMouth, frownMouth, h('label',{class:'wc-check'},tongueTracking,' Track tongue out'),
     h('label', {}, 'Expression sensitivity', expressionSensitivity),
-    h('p', { class: 'wc-note' }, 'Turn down the corners of your mouth for Sad. Pull your brows together and down for Frown. Raise sensitivity for subtler expressions.'),
+    h('p', { class: 'wc-note' }, 'Push your lower lip forward and up over your upper lip for a sad pout. Pull your brows together and down for Frown. Raise sensitivity for subtler expressions.'),
     h('p', { class: 'wc-note' }, 'Smiles curve upward; sad mouths curve downward. Choose teeth for each. Opening and Ee/Oo width stay continuous. Save my setup keeps these looks.'),
     h('div', { class: 'row' }, calibrateMouth, cancelMouth), mouthHelp,
     h('div',{class:'row'},calibrateBrowButton,cancelBrows),browHelp,
@@ -324,6 +375,30 @@ export function openWebcam(ctx, services = {}) {
       } }, ...(ctx.faces?.() || []).map(f => h('option', { value: f, selected: f === (scene.webcamFaceMap?.[key] || name) }, f)));
       return h('label', {}, key[0].toUpperCase() + key.slice(1), select);
     })));
+  const autoFov = h('input', { type: 'checkbox', checked: scene.webcamAutoFov !== false });
+  let depthPush = 0, depthTime = null;
+  function resetPerspective() {
+    depthPush = 0;
+    depthTime = null;
+    ctx.performanceDepth?.(0, true);
+  }
+  autoFov.addEventListener('change', () => {
+    ctx.pushUndo('Automatic performance perspective');
+    scene.webcamAutoFov = autoFov.checked;
+    ctx.changed();
+    resetPerspective();
+  });
+  function followPerspective(face, arms, now, refresh = false) {
+    if (!autoFov.checked) return;
+    const restSpan = faceCenter?.headSpan;
+    const headRatio = restSpan > .02 && face?.raw.headSpan > .02 ? face.raw.headSpan / restSpan : 1;
+    const desired = proximityPush({ headRatio, handRatio: arms?.handRatio });
+    const elapsed = depthTime == null ? 70 : Math.min(150, now - depthTime);
+    depthTime = now;
+    depthPush += (desired - depthPush) * (1 - Math.exp(-elapsed / (desired > depthPush ? 95 : 180)));
+    if (depthPush < .005) depthPush = 0;
+    ctx.performanceDepth?.(depthPush, refresh);
+  }
   const trackArms = h('input', { type: 'checkbox', checked: mode !== 'follow', 'aria-label': 'Track my arms and elbows' });
   const trackTorso = h('input', { type: 'checkbox', checked: mode === 'mimic', 'aria-label': 'Track my torso too' });
   const changeTracking = () => {
@@ -337,7 +412,8 @@ export function openWebcam(ctx, services = {}) {
   trackArms.addEventListener('change', changeTracking); trackTorso.addEventListener('change', changeTracking);
   function drawModes() {
     trackArms.checked = mode !== 'follow'; trackTorso.checked = mode === 'mimic';
-    modes.replaceChildren(h('label', { class: 'wc-check' }, trackArms, ' Track my arms and elbows'));
+    modes.replaceChildren(h('label', { class: 'wc-check' }, trackArms, ' Track my arms and elbows'),
+      h('label', { class: 'wc-check', hidden: mode === 'follow' }, trackTorso, ' Track my torso too'));
     tabletopOptions.hidden = mode !== 'tabletop'; bodyOptions.hidden = mode !== 'mimic';
     faceOptions.hidden = false; mappings.hidden = !performanceUI.enabled;
     box.querySelector('.wc-shortcuts').hidden = !performanceUI.enabled;
@@ -360,17 +436,16 @@ export function openWebcam(ctx, services = {}) {
     const needsRest = !scene.webcamFaceSettings.center || !armsReady;
     let step = 1, text = 'Start camera. Your saved setup will load automatically.';
     if (starting) text = 'Opening camera…';
-    else if (recording) { step = 3; text = 'Recording now. Perform naturally; use Stop recording on the timeline when finished.'; }
+    else if (recording) { step = 3; text = 'Recording now. Perform naturally; press Record / stop take when finished.'; }
     else if (ctx.playing()) { step = 3; text = 'Reviewing timeline. Camera stays on; tracking and shortcuts resume when you pause.'; }
     else if (took) { step = 3; text = 'Take recorded. Press Play on the timeline to review, then Save the scene to keep your animation.'; }
     else if (recognizer) {
       step = needsRest ? 2 : 3;
-      text = needsRest ? mode !== 'follow' && !armsReady ? 'Check Bunny. Show shoulders, elbows and wrists, then Set my resting pose to add arms. Face and hand shortcuts already work.' : 'Sit comfortably and click Set my resting pose once. Then record on the timeline.' : 'Ready to perform. Try a hand shortcut, then press Record on the main timeline.';
+      text = needsRest ? mode !== 'follow' && !armsReady ? 'Check Bunny. Show shoulders, elbows and wrists, then Set my resting pose to add arms. Face and hand shortcuts already work.' : 'Sit comfortably and click Set my resting pose once. Then start your take.' : 'Ready to perform. Start a take when you’re ready.';
     }
     const signature = `${step}|${text}`;
     if (signature !== guideSignature) {
       guideSignature = signature; ready.textContent = text;
-      [...steps.children].forEach((el, i) => { el.classList.toggle('wc-step-current', i + 1 === step); el.classList.toggle('wc-step-done', i + 1 < step); if (i + 1 === step) el.setAttribute('aria-current', 'step'); else el.removeAttribute('aria-current'); });
     }
     camera.classList.toggle('primary', !recognizer && !starting);
     calibrateNeutral.classList.toggle('primary', !!recognizer && needsRest && !recording);
@@ -403,12 +478,13 @@ export function openWebcam(ctx, services = {}) {
     ctx.refresh(); buttons(); say(`Take recorded: ${changes} ${['follow', 'tabletop', 'mimic'].includes(mode) ? 'tracking samples' : 'pose changes'}. Play the timeline to review. Undo removes this take.`);
   }
   function stopCamera() {
+    resetPerspective();
     generation++; starting = false; cancelAnimationFrame(raf); stopRecording();
     stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null;
     recognizer?.close(); recognizer = null;
     mouthTracker.reset(); if (mouthStage) cancelMouthCalibration(); mouthSamples = []; if(browStage)cancelBrowCalibration();browSamples=[];
     bodyOverlay.reset();
-    faceSmooth = null; faceRaw = null; eyeSamples = []; lastFaceSample = -1;
+    faceSmooth = null; faceRaw = null; gazeTracker.reset(); eyeSamples = []; lastFaceSample = -1;
     tableEngine = null; tableInput = {}; tableLimited = 0;
     bodyEngine = null; bodyInput = null;
     skeleton.getContext('2d').clearRect(0, 0, skeleton.width, skeleton.height);
@@ -417,7 +493,7 @@ export function openWebcam(ctx, services = {}) {
   }
   function close() {
     if (closed) return;
-    closed = true; stopCamera(); performanceUI.close(); unmountTimeline?.(); disposePanel?.(); observer.disconnect(); box.remove(); active = null;
+    closed = true; stopCamera(); performanceUI.close(); disposePanel?.(); observer.disconnect(); box.remove(); active = null;
   }
   function assign(key, pose) {
     if (!valid()) return close();
@@ -529,15 +605,15 @@ export function openWebcam(ctx, services = {}) {
     const c = template.calibration; if (!c) return;
     originalPreview ??= ctx.previewSnapshot(); faceCenter = scene.webcamFaceSettings.center || c.faceCenter || faceCenter;
     const rest = { ...ctx.rigValues(), ...c.bunnyRest };
-    if (mode === 'tabletop' && c.table?.arms?.length === 2) { tableEngine = bodyRetarget(c.table, rest, ctx.range, c.restPolicy === 'lowered-v2' && keepArms.checked, DESK_POSE); ctx.applyPose(armValues(tableEngine.values), false); }
-    if (mode === 'mimic' && c.body) { bodyEngine = bodyRetarget(c.body, rest, ctx.range, keepBody.checked); ctx.applyPose(bodyEngine.values, false); }
+    if (mode === 'tabletop' && c.table?.arms?.length === 2) { tableEngine = bodyRetarget(c.table, rest, ctx.range, c.restPolicy === 'lowered-v2' && keepArms.checked, DESK_POSE, true); ctx.applyPose(armValues(tableEngine.values), false); }
+    if (mode === 'mimic' && c.body) { bodyEngine = bodyRetarget(c.body, rest, ctx.range, keepBody.checked, {}, true); ctx.applyPose(bodyEngine.values, false); }
   }
   function loop(now) {
     if (closed || !stream) return;
     if (!valid()) return close();
     if (recording && !ctx.playing()) stopRecording();
     if (ctx.playing() && !recording) {
-      if (!reviewing) { reviewing = true; resetGate(); performanceUI.pauseForPlayback(); skeleton.getContext('2d').clearRect(0, 0, skeleton.width, skeleton.height); }
+      if (!reviewing) { reviewing = true; resetPerspective(); resetGate(); performanceUI.pauseForPlayback(); skeleton.getContext('2d').clearRect(0, 0, skeleton.width, skeleton.height); }
       detected.textContent = '▶ Timeline playback'; confidence.textContent = 'Camera on · input paused until playback stops';
       updateWorkflow(); raf = requestAnimationFrame(loop); return;
     }
@@ -550,14 +626,27 @@ export function openWebcam(ctx, services = {}) {
           const table = mode === 'tabletop', body = mode === 'mimic', multi = table || body;
           const handResult = recognizer.motionHands?.recognizeForVideo(video,now);
           const result = multi ? ((!table || tableFace.checked) ? recognizer.face.detectForVideo(video, now) : {}) : recognizer.detectForVideo(video, now);
-          const face = readFace(result, ctx.faces?.() || [], { center: faceCenter, amount: Number(headAmount.value) / 100, map: scene.webcamFaceMap, expressionSensitivity: +expressionSensitivity.value, eyeInput: eyeInput.value, eyeLeeway: +eyeLeeway.value, tiltMode: tiltMode.value, mouth: scene.webcamFaceSettings.mouth, brows: scene.webcamFaceSettings.brows });
+          const face = readFace(result, ctx.faces?.() || [], { center: faceCenter, amount: Number(headAmount.value) / 100, map: scene.webcamFaceMap, expressionSensitivity: +expressionSensitivity.value, eyeInput: eyeInput.value, eyeLeeway: +eyeLeeway.value, tiltMode: tiltMode.value, mouth: scene.webcamFaceSettings.mouth, brows: scene.webcamFaceSettings.brows, holdingPout: faceSmooth?.mouthAct === 2 });
           skeleton.width = video.videoWidth || 640; skeleton.height = video.videoHeight || 480;
+          let tonguePose = manualTongue ? {mouth:2,mouthAct:4,mouthOpen:.5,mouthWidth:1} : null;
           if (face) {
             eyeSamples.push({ ...face.eyeSample, at: now }); eyeSamples = eyeSamples.filter(s => now - s.at < 1000);
             eyeLevel.textContent = eyeInput.value === 'open' ? 'Bunny’s eyes stay open' : `Open-eye allowance: ${eyeLeeway.value}% · ${eyeInput.value === 'both' ? 'Both eyes' : eyeInput.value === 'left' ? 'Left eye' : 'Right eye'} · ${face.values.blink === 0 ? 'Fully open' : face.values.blink >= 3 ? 'Blinking' : 'Partly open'}`;
             browSamples.push({...face.browSample,at:now});browSamples=browSamples.filter(s=>now-s.at<1000);
             const mouth = mouthTracker.step(face.mouthSample, scene.webcamFaceSettings.mouth, now);
-            face.values.mouth = 2; face.values.mouthOpen = mouth.level; face.values.mouthWidth = mouth.width;
+            face.values.mouth = 2; face.values.mouthOpen = face.pout ? Math.min(.12, mouth.level) : mouth.level; face.values.mouthWidth = face.pout ? Math.min(.78, mouth.width) : mouth.width;
+            if (face.pout || mouth.level <= .025 || mouth.width < .8) face.values.mouthTeeth = 0;
+            if (face.values.mouthAct === 5 && mouth.level <= .025) face.values.mouthAct = 1;
+            if (face.values.mouthAct===5) {
+              face.values.mouthOpen=.34;
+              face.values.mouthWidth=Math.max(1.2,mouth.width);
+              face.values.mouthTeeth=1;
+            }
+            let tongueOut=manualTongue;
+            if (!tongueOut && tongueTracking.checked) {
+              try { tongueOut=detectTongue(result,video,mouth.level,face.jaw); } catch {}
+            }
+            tonguePose = tongueOut ? {mouth:2,mouthAct:4,mouthOpen:Math.max(.46,face.values.mouthOpen),mouthWidth:Math.max(.85,face.values.mouthWidth)} : null;
             mouthSamples.push({ ...face.mouthSample, at: now }); mouthSamples = mouthSamples.filter(s=>now-s.at<1000);
             mouthFeedback.textContent = mouth.available ? `Mouth ${Math.round(mouth.level*100)}% · ${mouth.label} · ${face.mouthSample.gap == null ? 'jaw estimate' : 'jaw + inner lips'}` : 'Mouth landmarks unavailable';
             faceRaw = face.raw; faceCenter ||= { ...face.raw };
@@ -565,14 +654,18 @@ export function openWebcam(ctx, services = {}) {
               faceCenter = { ...faceCenter, headSpan: face.raw.headSpan };
               scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed();
             }
+            if (gazeEnabled()) {
+              face.values.gaze = gazeTracker.step(face.raw.gaze, faceCenter?.gaze, true, Number(gazeAmount.value) / 100);
+              gazeStatus.textContent = GAZE_NAMES[face.values.gaze];
+            } else delete face.values.gaze;
             originalPreview ??= ctx.previewSnapshot();
             const alpha = 1 - Number(smoothAmount.value) / 100;
             for (const id of ['headYaw', 'headNod', 'rot', 'headForward', 'browL', 'browR']) face.values[id] = (faceSmooth?.[id] ?? face.values[id]) * (1 - alpha) + face.values[id] * alpha;
             faceSmooth = face.values;
             const key = recording && ctx.frame() !== lastFaceSample;
-            if (!multi) { ctx.applyPose({ ...face.values, ...poseOverride }, key); if (key) { changes++; lastFaceSample = ctx.frame(); } }
+            if (!multi) { followPerspective(face, null, now); ctx.applyPose({ ...face.values, ...poseOverride, ...tonguePose }, key); if (key) { changes++; lastFaceSample = ctx.frame(); } }
             detected.textContent = '● Face tracked'; confidence.textContent = `Smile ${Math.round(face.smile * 100)}% · downturned mouth ${Math.round(face.frown * 100)}% · mouth ${Math.round(mouth.level * 100)}%`;
-            poseNow.textContent = face.emotion[0].toUpperCase() + face.emotion.slice(1); progress.value = 1;
+            poseNow.textContent = tongueOut ? 'Tongue out' : face.values.mouthAct===5 ? 'Cheeky grin' : face.pout ? 'Sad pout' : face.emotion[0].toUpperCase() + face.emotion.slice(1); progress.value = 1;
             const g = skeleton.getContext('2d'); g.fillStyle = '#8dffba';
             for (const i of [1, 33, 263, 61, 291, 10, 152]) { const p = result.faceLandmarks[0][i]; g.beginPath(); g.arc(p.x * skeleton.width, p.y * skeleton.height, 4, 0, Math.PI * 2); g.fill(); }
           } else { faceRaw = null; eyeSamples = []; browSamples=[]; mouthSamples = []; mouthTracker.reset(); mouthFeedback.textContent = 'Show your face to read your mouth'; detected.textContent = 'No face found'; confidence.textContent = 'Face the camera in good light'; progress.value = 0; }
@@ -580,16 +673,17 @@ export function openWebcam(ctx, services = {}) {
             tableInput = bodySample(recognizer.body.detectForVideo(video, now), swapHands.checked, handResult?.landmarks);
             ctx.trackingSample?.(tableInput);
             drawBody(tableInput,now,swapHands.checked);
-            if (!tableEngine && tableInput.arms.length && !keepArms.checked) tableEngine = bodyRetarget(tableInput, ctx.rigValues(), ctx.range, false, DESK_POSE);
+            if (!tableEngine && (tableInput.upperArms?.length || tableInput.arms.length) && !keepArms.checked) tableEngine = bodyRetarget(tableInput, ctx.rigValues(), ctx.range, false, DESK_POSE);
             let values = face?.values || {};
             if (tableEngine) {
               const solved = tableEngine.step(tableInput, { amount: +armAmount.value / 100, smoothing: +armSmoothing.value / 100, raiseThreshold: +raiseThreshold.value, missingToRest: true, now });
               values = { ...values, ...armValues(solved) };
             }
+            followPerspective(face, tableInput, now, !Object.keys(values).length);
             if (Object.keys(values).length) {
               originalPreview ??= ctx.previewSnapshot();
               const key = recording && ctx.frame() !== lastFaceSample;
-              ctx.applyPose({ ...values, ...poseOverride }, key); if (key) { changes++; lastFaceSample = ctx.frame(); }
+              ctx.applyPose({ ...values, ...poseOverride, ...tonguePose }, key); if (key) { changes++; lastFaceSample = ctx.frame(); }
             }
             detected.textContent = tableEngine ? '● Tabletop following' : 'Face live · calibrate arms when visible';
             confidence.textContent = `${armFeedback(tableInput, 'L')} · ${armFeedback(tableInput, 'R')}${tableFace.checked ? ` · face ${face ? '✓' : '—'}` : ''}`;
@@ -599,17 +693,19 @@ export function openWebcam(ctx, services = {}) {
             bodyInput = bodySample(recognizer.body.detectForVideo(video, now), swapArms.checked, handResult?.landmarks);
             ctx.trackingSample?.(bodyInput);
             drawBody(bodyInput,now,swapArms.checked);
-            if (!bodyEngine && (bodyInput.arms.length || bodyInput.torso) && !keepBody.checked) bodyEngine = bodyRetarget(bodyInput, ctx.rigValues(), ctx.range);
+            if (!bodyEngine && (bodyInput.upperArms?.length || bodyInput.arms.length || bodyInput.torso) && !keepBody.checked) bodyEngine = bodyRetarget(bodyInput, ctx.rigValues(), ctx.range);
             let values = face?.values || {};
-            if (bodyEngine) values = { ...values, ...bodyEngine.step(bodyInput, { amount: +bodyAmount.value / 100, smoothing: +bodySmoothing.value / 100, raiseThreshold: +raiseThreshold.value, missingToRest: true, now }) };
+            if (bodyEngine) values = { ...values, ...bodyEngine.step(bodyInput, { amount: +bodyAmount.value / 100, smoothing: +bodySmoothing.value / 100, raiseThreshold: 12, missingToRest: true, now }) };
+            followPerspective(face, bodyInput, now, !Object.keys(values).length);
             if (Object.keys(values).length) {
               originalPreview ??= ctx.previewSnapshot(); const key = recording && ctx.frame() !== lastFaceSample;
-              ctx.applyPose({ ...values, ...poseOverride }, key); if (key) { changes++; lastFaceSample = ctx.frame(); }
+              ctx.applyPose({ ...values, ...poseOverride, ...tonguePose }, key); if (key) { changes++; lastFaceSample = ctx.frame(); }
             }
             detected.textContent = bodyEngine ? '● Face + body following' : 'Face live · calibrate torso when visible';
             confidence.textContent = `Torso ${bodyInput.torso ? '✓' : '—'} · ${armFeedback(bodyInput, 'L')} · ${armFeedback(bodyInput, 'R')} · face ${face ? '✓' : '—'}`;
             poseNow.textContent = bodyEngine ? 'Torso + arms' : 'Show torso and arms'; progress.value = (bodyInput.arms.length + (bodyInput.torso ? 1 : 0)) / 3;
           }
+          if (!multi && !face) followPerspective(null, null, now, true);
           if (recognizer.motionHands && performanceUI.enabled) {
             const signal = performanceUI.gesture(handResult, now);
             progress.value = signal?.progress || 0;
@@ -679,29 +775,58 @@ export function openWebcam(ctx, services = {}) {
     },
     loadTemplate: template => { close(); ctx.reopen(template); },
   });
-  const css = `.wc-performance{margin:10px 0}.wc-performance>details{border:1px solid #79602f;padding:7px;margin:5px 0}.wc-performance summary{cursor:pointer;font-weight:600}.wc-performance select,.wc-performance input[type=text]{display:block;width:100%;margin:5px 0}.wc-performance .wc-check,.wc-face-options label.wc-check{display:flex;align-items:center;gap:6px;margin:8px 0}.wc-check input{margin:0!important;flex:none}.wc-loop-inputs{display:flex;gap:8px}.wc-loop-inputs label{flex:1}.wc-loop-inputs input{display:block;width:100%}.wc-check input{display:inline-block!important;width:auto!important;margin-right:5px}.wc-divider[hidden]{display:none}.wc-modes{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:10px 0}.wc-modes button{padding:7px 3px}.wc-modes button[aria-pressed="true"]{background:#1f1f1d;color:#e0a64b}.wc-face-options{border:1px solid #79602f;padding:8px;margin:8px 0}.wc-face-options[hidden],.wc-cards[hidden]{display:none}.wc-face-options label{display:block;font-size:12px;margin-top:7px}.wc-face-options input,.wc-face-options select{display:block;width:100%}.wc-card details input{width:100%;display:block;margin:4px 0}.wc-card details label{display:block;margin-top:6px}.wc-panel{position:fixed;right:12px;top:112px;width:490px;max-width:calc(100vw - 24px);max-height:calc(100vh - 136px);display:flex;flex-direction:column;z-index:1000;background:#e0a64b;color:#1f1f1d;border:2px solid #1f1f1d;box-shadow:5px 5px #1f1f1d;font:13px system-ui;box-sizing:border-box}.wc-panel *{box-sizing:border-box}.wc-panel [hidden],.webcam-timeline-controls [hidden]{display:none!important}.wc-status:empty{display:none}.wc-steps{display:flex;list-style:none;padding:0;margin:0 0 8px;gap:5px}.wc-steps li{flex:1;border:1px solid #79602f;padding:5px;text-align:center;font-size:12px}.wc-step-current{background:#1f1f1d;color:#e0a64b;font-weight:700}.wc-step-done{opacity:.65}.wc-shortcut-guide{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:8px 0}.wc-shortcut-guide[hidden]{display:none}.wc-shortcut-guide button{text-align:left;font-size:12px;padding:5px 7px}.wc-body[hidden]{display:none}.wc-tracking .wc-check{display:flex;gap:7px;align-items:center;margin-top:10px}.wc-adjustments,.wc-shortcuts{border:1px solid #79602f;margin-top:10px;padding:8px}.wc-adjustments>summary,.wc-shortcuts>summary{cursor:pointer;font-weight:600}#timeline-tools .webcam-timeline-controls{font-size:12px}#timeline-tools .webcam-timeline-range .wc-loop-inputs{display:flex;gap:6px}#timeline-tools .wc-loop-inputs input{display:inline-block;width:65px}#timeline-tools .wc-loop-inputs label{flex:none}#timeline-tools .wc-transport{margin:0;display:flex;gap:5px}#timeline-tools .wc-transport button{padding:3px 7px}#timeline-tools .wc-check{display:flex;align-items:center;gap:4px}#timeline-tools .wc-muted{display:inline}#timeline-tools .wc-note{margin:2px 0;font-size:11px}.wc-panel button{cursor:pointer}.wc-header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:2px solid #1f1f1d}.wc-header h3{margin:0;font-size:16px}.wc-muted{display:block;font-size:12px;opacity:.8}.wc-body{padding:10px 12px;overflow:auto}.wc-ready{margin:0 0 8px;font-weight:600}.wc-camera-row{display:flex;gap:12px;align-items:center}.wc-video{position:relative;width:174px;flex-shrink:0;aspect-ratio:4/3;background:#1f1f1d;overflow:hidden;border-radius:4px}.wc-video video,.wc-video canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}.wc-camera-empty{position:absolute;inset:0;display:grid;place-items:center;color:#e0a64b}.wc-camera-empty[hidden]{display:none}.wc-signal{flex:1;min-width:0;display:grid;gap:6px}.wc-signal strong{font-size:16px}.wc-panel progress{width:100%;height:8px;accent-color:#1f1f1d}.wc-transport{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.wc-transport button{padding:8px 12px}.wc-recording{background:#812f26!important;color:white!important}.wc-status{margin:8px 0;min-height:0;font-size:12px;line-height:1.4}.wc-settings{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.wc-settings label{flex:1;min-width:125px;font-size:11px;font-weight:600}.wc-settings select{display:block;width:100%;max-width:100%;margin-top:3px}.wc-divider{display:flex;justify-content:space-between;align-items:center;margin:12px 0 8px;border-top:1px solid #1f1f1d;padding-top:10px}.wc-divider h4{margin:0}.wc-cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.wc-card{border:1px solid #79602f;background:#edbb63;padding:8px;border-radius:5px;min-width:0}.wc-card.wc-active{outline:3px solid #1f1f1d;background:#ffe0a1}.wc-card-title{display:flex;gap:8px;align-items:center;min-height:43px}.wc-hand{font-size:26px;line-height:1}.wc-pose-name{display:block;font-size:12px;margin-top:2px}.wc-test{width:100%;margin-top:6px;text-align:center}.wc-card details{font-size:11px;margin-top:7px}.wc-card summary{cursor:pointer}.wc-card details select,.wc-card details button{display:block;width:100%;max-width:100%;margin-top:5px}.wc-note{font-size:11px;line-height:1.4;margin:8px 0 0}`;
-  const box = h('section', { class: 'wc-panel', role: 'region', 'aria-label': 'Performance', tabindex: -1 }, h('style', {}, css),
-    h('header', { class: 'wc-header' }, h('div', {}, h('h3', {}, character === 'bunny' ? 'Bunny · Performance' : 'Performance'),
-      h('span', { class: 'wc-muted' }, 'Drag the header to move · timing controls are on the timeline')), h('button', { onclick: close }, 'Close')),
-    h('div', { class: 'wc-body' }, steps, ready,
-      h('div', { class: 'wc-camera-row' }, cameraView, h('div', { class: 'wc-signal' }, detected, confidence, progress,
-        h('span', { class: 'wc-muted' }, 'Performance'), poseNow, shortcutStatus, clearance)),
-      modes, ctx.perspectiveControl?.(), ctx.recordVoice ? h('button',{onclick:ctx.recordVoice},'Microphone settings…') : null, h('div', { class: 'wc-transport' }, camera, calibrateNeutral), status,
-      performanceUI.el,
-      h('details', { class: 'wc-adjustments' }, h('summary', {}, 'Tracking adjustments'),
-        h('div', { class: 'wc-settings' }, h('label', {}, 'Camera', device), h('label', {}, 'Shortcut response', detection)),
-        faceOptions, h('label', { class: 'wc-check' }, trackTorso, ' Follow my torso too'), tabletopOptions, bodyOptions),
-      h('details', { class: 'wc-shortcuts' }, h('summary', {}, 'Hand shortcuts A–G · customize'),
-      h('div', { class: 'wc-divider' }, h('h4', {}, 'Gesture → action'), character === 'bunny' ? h('button', { onclick: () => {
+  const css = `.wc-pages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-bottom:12px}.wc-pages button{min-width:0;padding:7px 2px}.wc-pages button[aria-pressed="true"]{font-weight:700;box-shadow:inset 0 -3px currentColor}.wc-page[hidden],.wc-shortcuts[hidden]{display:none}.wc-live-actions{margin:0 0 8px}.wc-panel .wc-camera-row{flex-wrap:wrap}.wc-panel .wc-video{width:min(174px,100%)}.wc-panel .wc-signal{min-width:min(120px,100%)}.wc-performance{margin:10px 0}.wc-performance>details{border:1px solid #79602f;padding:7px;margin:5px 0}.wc-performance summary{cursor:pointer;font-weight:600}.wc-performance select,.wc-performance input[type=text]{display:block;width:100%;margin:5px 0}.wc-performance .wc-check,.wc-face-options label.wc-check{display:flex;align-items:center;gap:6px;margin:8px 0}.wc-check input{margin:0!important;flex:none}.wc-loop-inputs{display:flex;gap:8px}.wc-loop-inputs label{flex:1}.wc-loop-inputs input{display:block;width:100%}.wc-check input{display:inline-block!important;width:auto!important;margin-right:5px}.wc-divider[hidden]{display:none}.wc-modes{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:10px 0}.wc-modes button{padding:7px 3px}.wc-modes button[aria-pressed="true"]{background:#1f1f1d;color:#e0a64b}.wc-face-options{border:1px solid #79602f;padding:8px;margin:8px 0}.wc-face-options[hidden],.wc-cards[hidden]{display:none}.wc-face-options label{display:block;font-size:12px;margin-top:7px}.wc-face-options input,.wc-face-options select{display:block;width:100%}.wc-card details input{width:100%;display:block;margin:4px 0}.wc-card details label{display:block;margin-top:6px}.wc-panel{position:fixed;right:12px;top:112px;width:490px;max-width:calc(100vw - 24px);max-height:calc(100vh - 136px);display:flex;flex-direction:column;z-index:1000;background:#e0a64b;color:#1f1f1d;border:2px solid #1f1f1d;box-shadow:5px 5px #1f1f1d;font:13px system-ui;box-sizing:border-box}.wc-panel *{box-sizing:border-box}.wc-panel [hidden],.webcam-timeline-controls [hidden]{display:none!important}.wc-status:empty{display:none}.wc-steps{display:flex;list-style:none;padding:0;margin:0 0 8px;gap:5px}.wc-steps li{flex:1;border:1px solid #79602f;padding:5px;text-align:center;font-size:12px}.wc-step-current{background:#1f1f1d;color:#e0a64b;font-weight:700}.wc-step-done{opacity:.65}.wc-shortcut-guide{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:8px 0}.wc-shortcut-guide[hidden]{display:none}.wc-shortcut-guide button{text-align:left;font-size:12px;padding:5px 7px}.wc-body[hidden]{display:none}.wc-tracking .wc-check{display:flex;gap:7px;align-items:center;margin-top:10px}.wc-adjustments,.wc-shortcuts{border:1px solid #79602f;margin-top:10px;padding:8px}.wc-adjustments>summary,.wc-shortcuts>summary{cursor:pointer;font-weight:600}#timeline-tools .webcam-timeline-controls{font-size:12px}#timeline-tools .webcam-timeline-range .wc-loop-inputs{display:flex;gap:6px}#timeline-tools .wc-loop-inputs input{display:inline-block;width:65px}#timeline-tools .wc-loop-inputs label{flex:none}#timeline-tools .wc-transport{margin:0;display:flex;gap:5px}#timeline-tools .wc-transport button{padding:3px 7px}#timeline-tools .wc-check{display:flex;align-items:center;gap:4px}#timeline-tools .wc-muted{display:inline}#timeline-tools .wc-note{margin:2px 0;font-size:11px}.wc-panel button{cursor:pointer}.wc-header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:2px solid #1f1f1d}.wc-header h3{margin:0;font-size:16px}.wc-muted{display:block;font-size:12px;opacity:.8}.wc-body{padding:10px 12px;overflow:auto}.wc-ready{margin:0 0 8px;font-weight:600}.wc-camera-row{display:flex;gap:12px;align-items:center}.wc-video{position:relative;width:174px;flex-shrink:0;aspect-ratio:4/3;background:#1f1f1d;overflow:hidden;border-radius:4px}.wc-video video,.wc-video canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}.wc-camera-empty{position:absolute;inset:0;display:grid;place-items:center;color:#e0a64b}.wc-camera-empty[hidden]{display:none}.wc-signal{flex:1;min-width:0;display:grid;gap:6px}.wc-signal strong{font-size:16px}.wc-panel progress{width:100%;height:8px;accent-color:#1f1f1d}.wc-transport{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.wc-transport button{padding:8px 12px}.wc-recording{background:#812f26!important;color:white!important}.wc-status{margin:8px 0;min-height:0;font-size:12px;line-height:1.4}.wc-settings{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.wc-settings label{flex:1;min-width:125px;font-size:11px;font-weight:600}.wc-settings select{display:block;width:100%;max-width:100%;margin-top:3px}.wc-divider{display:flex;justify-content:space-between;align-items:center;margin:12px 0 8px;border-top:1px solid #1f1f1d;padding-top:10px}.wc-divider h4{margin:0}.wc-cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.wc-card{border:1px solid #79602f;background:#edbb63;padding:8px;border-radius:5px;min-width:0}.wc-card.wc-active{outline:3px solid #1f1f1d;background:#ffe0a1}.wc-card-title{display:flex;gap:8px;align-items:center;min-height:43px}.wc-hand{font-size:26px;line-height:1}.wc-pose-name{display:block;font-size:12px;margin-top:2px}.wc-test{width:100%;margin-top:6px;text-align:center}.wc-card details{font-size:11px;margin-top:7px}.wc-card summary{cursor:pointer}.wc-card details select,.wc-card details button{display:block;width:100%;max-width:100%;margin-top:5px}.wc-note{font-size:11px;line-height:1.4;margin:8px 0 0}`;
+  const pages = [];
+  const pageButtons = [];
+  function showPage(index) {
+    pages.forEach((page, i) => { page.hidden = i !== index; });
+    pageButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+  }
+  for (const [index, label] of ['Live', 'Tracking', 'Shortcuts'].entries()) {
+    pages.push(h('section', { class: 'wc-page', 'aria-label': label, hidden: index !== 0 }));
+    pageButtons.push(h('button', { type: 'button', 'aria-pressed': String(index === 0), onclick: () => showPage(index) }, label));
+  }
+  const [livePage, trackingPage, shortcutsPage] = pages;
+  const timelineAction = ctx.timelineRecord ? h('button', {
+    type: 'button', onclick: ctx.timelineRecord, title: 'Uses the recording inputs and range on the timeline'
+  }, 'Record / stop take') : null;
+  livePage.append(
+    h('div', { class: 'wc-transport wc-live-actions' }, camera, calibrateNeutral, timelineAction),
+    h('div', { class: 'wc-transport' },
+      h('button', { type: 'button', onclick: () => ctx.browsePerformances().catch(error => say(error.message)) }, 'YouTube presets'),
+      h('button', { type: 'button', onclick: ctx.stopPerformancePreview }, 'Stop preset preview')),
+    gazeControls,
+    ready,
+    h('div', { class: 'wc-camera-row' }, cameraView, h('div', { class: 'wc-signal' }, detected, confidence, progress, poseNow, shortcutStatus, clearance)),
+    modes,
+    h('label', { class: 'wc-check' }, autoFov, ' Automatic FOV'),
+    h('p', { class: 'wc-note' }, 'Lean in or reach toward the webcam for a wider view. Enable arm tracking for hand gestures.'),
+    h('div', { class: 'wc-transport' }, tongueButton));
+  trackingPage.append(
+    h('div', { class: 'wc-settings' }, h('label', {}, 'Camera', device)),
+    h('div', { class: 'wc-transport' }, ctx.recordVoice ? h('button', { onclick: ctx.recordVoice }, 'Microphone settings') : null),
+    faceOptions, tabletopOptions, bodyOptions);
+  shortcutsPage.append(
+    performanceUI.el,
+    h('details',{},h('summary',{},'Triggered motion range'),performanceUI.timelineEl),
+    h('div', { class: 'wc-settings' }, h('label', {}, 'Shortcut response', detection)),
+    h('section', { class: 'wc-shortcuts', 'aria-label': 'Customize hand shortcuts' },
+      h('div', { class: 'wc-divider' }, h('h4', {}, 'Gesture assignments'), character === 'bunny' ? h('button', { onclick: () => {
         if (recording) return say('Stop recording before restoring presets.');
-        ctx.pushUndo('Restore Bunny webcam poses'); scene.webcamPoses = structuredClone(presets); ctx.changed(); resetGate(); redrawMappings(); say('Seven Bunny poses restored. Try any Test pose button.');
-      } }, 'Restore Bunny poses') : null), mappings),
-      h('p', { class: 'wc-note' }, 'Show one clear hand. Change gestures, or lower your hand briefly, to trigger the same pose again. Use Responsive detection if the hold feels slow.')));
+        ctx.pushUndo('Restore Bunny webcam poses'); scene.webcamPoses = structuredClone(presets);
+        ctx.changed(); resetGate(); redrawMappings(); say('Bunny poses restored.');
+      } }, 'Restore Bunny poses') : null), mappings));
+  const box = h('section', { class: 'wc-panel', role: 'region', 'aria-label': 'Performance', tabindex: -1 }, h('style', {}, css),
+    h('header', { class: 'wc-header dock-title' },
+      h('button', { type: 'button', class: 'grip', 'aria-label': 'Move Performance panel' }, '⢿'),
+      h('h3', {}, 'Performance'), h('button', { onclick: close }, 'Close')),
+    h('div', { class: 'wc-body' },
+      h('nav', { class: 'wc-pages', 'aria-label': 'Performance sections' }, ...pageButtons),
+      ...pages, status));
   box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   const observer = new MutationObserver(() => { if (!box.isConnected) close(); }); observer.observe(document.body, { childList: true });
   resetGate(); redrawMappings(); drawModes(); document.body.append(box);
   disposePanel = movableWebcamPanel(box);
-  unmountTimeline = ctx.mountTimeline?.(h('div', { class:'webcam-timeline-controls' }, performanceUI.timelineEl));
   buttons(); refreshDevices();
   active = { box, close, async prepare(){if(!recognizer)await startCamera();if(!recognizer)throw Error('Camera could not start. Check the Performance panel.');}, get recording(){return recording;}, stopTake:stopRecording, async startTake(options){if(!recognizer)await startCamera();if(!recognizer)throw Error('Camera could not start. Check Performance camera settings.');await startRecording(options);if(!recording)throw Error('Camera take could not start. Check the Performance panel.');} }; box.focus(); return active;
 }

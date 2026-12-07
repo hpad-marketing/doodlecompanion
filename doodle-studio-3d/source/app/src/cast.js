@@ -65,6 +65,6 @@ export const costarValues = (p, i, ids, f) => { const sp = costarProject(p, i); 
 // what Blender receives: per-frame values like the lead's (no camera; the shot has one camera)
 export function costarsForBridge(p, ids) {
   const own = ids.filter(id => !id.startsWith('cam.'));
-  return costarsOf(p).map((c, i) => { const hide = hiddenSpans(c, p.length); return { character: c.character, x: c.x, y: c.y, turn: c.turn,
+  return costarsOf(p).map((c, i) => { const hide = hiddenSpans(c, p.length); return { character: c.character, name: c.timelineName, x: c.x, y: c.y, turn: c.turn,
     frames: Array.from({ length: p.length }, (_, f) => costarValues(p, i, own, f)), ...(hide ? { hide } : {}) }; });
 }

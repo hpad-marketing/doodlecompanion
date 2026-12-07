@@ -1,3 +1,4 @@
+import { placeOf } from './blocks.js';
 // Drawings: imported SVGs (or lines drawn by hand) on their own layer, apart from the
 // characters, as in the 2D studio. Two layers:
 //   screen  sits on the frame, over everything, like the 2D Storytime cutaways. Drawn by the
@@ -5,12 +6,61 @@
 //           shows is what the video shows.
 //   scene   stands in the 3D world at a depth, so the character can walk in front of it or
 //           behind it. Blender draws it (host/blender/lib/drawings.py).
-// Both draw on stroke by stroke (build) and boil like a hand-drawn line (noise). Every line is
-// one width, Bunny's ink, and only ink or mustard: never white, no fills, no boxes.
+// Both draw on stroke by stroke (build) and boil like a hand-drawn line (noise).
+// Line width is stored per drawing. The default matches Bunny's ink.
 export const COLOURS = { ink: '#1F1F1D', mustard: '#E0A64B' };
+export const PLATES = { paper: '#FAF7EF', white: '#FFFFFF', mustard: COLOURS.mustard };
+export const plateColour = key => Object.hasOwn(PLATES, key) ? PLATES[key] : null;
+const inFront = d => placeOf(d) === 'front';
+export const onScreen = d => d.layer === 'screen' || inFront(d) || !!plateColour(d.plate);
 export const INK_PX_1920 = 12.73;      // Bunny's line on a 1920 px tall frame (Blender's ink_px)
 export const BOIL_PX_1920 = 4;         // line boil at noise 1, in px on a 1920 px tall frame
 export const WAVE_PX_1920 = 140;       // the boil's wave length along the line, same units
+export const brushWidth = value => Number.isFinite(value) ? Math.max(1, Math.min(64, value)) : INK_PX_1920;
+export function smoothStroke(points, strength) {
+  if (!strength || points.length < 3) return points;
+  const weight = strength / 4;
+  return points.map((point, i) => i === 0 || i === points.length - 1 ? point :
+    point.map((value, axis) => value + weight * (points[i-1][axis] + points[i+1][axis] - 2 * value)));
+}
+export function insidePath(points, x, y) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [a,b] = points[i], [c,d] = points[j];
+    if ((b > y) !== (d > y) && x < (c-a)*(y-b)/(d-b)+a) inside = !inside;
+  }
+  return inside;
+}
+
+export function drawShape(tool, x0, y0, x1, y1) {
+  if (tool === 'line') return [[x0, y0], [x1, y1]];
+  if (tool === 'rectangle') return [[x0,y0],[x1,y0],[x1,y1],[x0,y1],[x0,y0]];
+  const cx = (x0+x1)/2, cy = (y0+y1)/2;
+  return Array.from({length:49}, (_,i) => {
+    const angle = 2*Math.PI*i/48;
+    return [cx+(x1-x0)/2*Math.cos(angle), cy+(y1-y0)/2*Math.sin(angle)];
+  });
+}
+
+// Vectorion's solid Ink Pen response uses a linear pressure curve with a 15% width floor.
+export function pressureOutline(points, w, h, width, smoothing) {
+  if (points.length < 2 || !w || !h) return [];
+  const path = smoothStroke(points, smoothing);
+  const left = [], right = [];
+  for (let i = 0; i < path.length; i++) {
+    const [x,y,pressure=1] = path[i];
+    const before = path[Math.max(0,i-1)], after = path[Math.min(path.length-1,i+1)];
+    const dx = (after[0]-before[0])*w, dy = (after[1]-before[1])*h;
+    const length = Math.hypot(dx,dy);
+    if (!length) continue;
+    const radius = width/2*(.15+.85*Math.max(0,Math.min(1,pressure)));
+    const nx = -dy/length*radius/w, ny = dx/length*radius/h;
+    left.push([x+nx,y+ny]);
+    right.push([x-nx,y-ny]);
+  }
+  return [...left,...right.reverse()];
+}
+
 const MAX_STROKES = 400, MAX_POINTS = 6000;
 
 // ---------------------------------------------------------------- SVG -> strokes
@@ -100,10 +150,21 @@ export function add(p, art, o = {}) {
     frame: Math.max(0, Math.round(o.frame ?? 0)), build: Math.max(0, Math.round(o.build ?? 18)), until: o.until ?? null,
     noise: clamp01(o.noise ?? 0.5), boil: Math.max(1, Math.round(o.boil ?? 2)), colour: COLOURS[o.colour] ? o.colour : 'ink',
   };
+  if (o.brushWidth != null) d.brushWidth = brushWidth(o.brushWidth);
+  if (o.fill != null) d.fill = o.fill === true;
+  if (o.plate !== undefined) d.plate = plateColour(o.plate) ? o.plate : null;
+  for (const type of ['build', 'noise']) {
+    const status = o.modifiers?.[type];
+    if (['enabled', 'disabled', 'removed'].includes(status)) (d.modifiers ||= {})[type] = status;
+  }
   if (d.layer === 'scene') d.depth = +(o.depth ?? 1);
   (p.drawings ||= []).push(d);
   return d;
 }
+// Legacy drawings implicitly enabled both effects. Explicit entries retain their settings when bypassed.
+export const modifierStatus = (d, type) => d.modifiers?.[type] ??
+  ((type === 'build' ? d.build : d.noise) > 0 ? 'enabled' : 'removed');
+export const modifierEnabled = (d, type) => modifierStatus(d, type) === 'enabled';
 const clamp01 = v => Math.max(0, Math.min(1, +v || 0));
 // change what can be changed; returns the drawing
 export function set(p, index, o = {}) {
@@ -116,6 +177,13 @@ export function set(p, index, o = {}) {
   if (o.frame != null) d.frame = Math.max(0, Math.round(+o.frame));
   if (o.build != null) d.build = Math.max(0, Math.round(+o.build));
   if (o.until !== undefined) d.until = o.until == null || o.until === '' ? null : Math.max(d.frame + 1, Math.round(+o.until));
+  if (o.brushWidth != null) d.brushWidth = brushWidth(o.brushWidth);
+  if (o.fill != null) d.fill = o.fill === true;
+  if (o.plate !== undefined) d.plate = plateColour(o.plate) ? o.plate : null;
+  for (const type of ['build', 'noise']) {
+    const status = o.modifiers?.[type];
+    if (['enabled', 'disabled', 'removed'].includes(status)) (d.modifiers ||= {})[type] = status;
+  }
   if (o.noise != null) d.noise = clamp01(o.noise);
   if (o.boil != null) d.boil = Math.max(1, Math.min(12, Math.round(+o.boil)));
   if (o.colour != null) { if (!COLOURS[o.colour]) throw Error('colour must be ink or mustard (brand colours only)'); d.colour = o.colour; }
@@ -143,8 +211,9 @@ export function place(d, view) {
 // what part shows at frame t: null (not yet / gone), else { p: drawn fraction 0..1, v: boil variant 0..2 }
 export function stateAt(d, t) {
   if (d.hidden || t < d.frame || (d.until != null && t >= d.until)) return null;
-  const p = d.build > 0 ? Math.min(1, (t - d.frame + 1) / d.build) : 1;
-  return { p, v: d.noise > 0 ? Math.floor((t - d.frame) / Math.max(1, d.boil)) % 3 : 0 };
+  const p = modifierEnabled(d, 'build') && d.build > 0 ? Math.min(1, (t - d.frame + 1) / d.build) : 1;
+  const noise = modifierEnabled(d, 'noise') ? d.noise : 0;
+  return { p, noise, v: noise > 0 ? Math.floor((t - d.frame) / Math.max(1, d.boil)) % 3 : 0 };
 }
 // strokes in local units (height 1, centred, y up), turned by rot
 export function local(d) {
@@ -164,13 +233,14 @@ export function densify(strokes, step = 0.01) {
   });
 }
 // the drawn part of each stroke for fraction p (strokes draw one after another, at even speed)
-export function partial(strokes, p) {
+export function partial(strokes, p, fill = false) {
   if (p >= 1) return strokes;
   const lens = strokes.map(strokeLen), total = lens.reduce((a, b) => a + b, 0);
   let left = total * p; const out = [];
   for (const [i, s] of strokes.entries()) {
     if (left <= 0) break;
-    if (lens[i] <= left) { out.push(s); left -= lens[i]; continue; }
+    if (lens[i] <= left + 1e-10) { out.push(s); left -= lens[i]; continue; }
+    if (fill) break;
     const part = [s[0]];
     for (let j = 1; j < s.length && left > 0; j++) {
       const L = Math.hypot(s[j][0] - s[j - 1][0], s[j][1] - s[j - 1][1]);
@@ -201,27 +271,48 @@ export const hash = s => { let h = 7; for (const c of String(s)) h = (h * 31 + c
 
 // ---------------------------------------------------------------- the screen layer
 // draws every screen drawing of shot p at frame t onto a W x H canvas; ink = line width in px
-export function drawScreen(g, W, H, p, t, inkPx) {
+export function plateAt(p, t) {
+  return drawingsOf(p).findLast(d => !inFront(d) && plateColour(d.plate) && stateAt(d, t))?.plate ?? null;
+}
+export function drawScreen(g, W, H, p, t, inkPx, draftPlate) {
+  const plate = plateColour(draftPlate ?? plateAt(p, t));
+  if (plate) {
+    g.save();
+    g.fillStyle = plate;
+    g.fillRect(0, 0, W, H);
+    g.restore();
+  }
   let n = 0;
   for (const d of drawingsOf(p)) {
-    if (d.layer !== 'screen') continue;
+    if (!onScreen(d)) continue;
     const st = stateAt(d, t);
     if (!st) continue;
     const S = d.size * H, cx = d.x * W, cy = d.y * H, L = Math.max(W, H);
-    let pts = partial(local(d), st.p).map(s => s.map(([x, y]) => [cx + x * S, cy - y * S]));
-    pts = boil(pts, st.v, d.noise * BOIL_PX_1920 * L / 1920, hash(d.id), WAVE_PX_1920 * L / 1920);
-    g.save(); g.strokeStyle = COLOURS[d.colour] || COLOURS.ink; g.lineWidth = inkPx; g.lineCap = g.lineJoin = 'round';
-    g.beginPath();
-    for (const s of pts) { g.moveTo(s[0][0], s[0][1]); for (let j = 1; j < s.length; j++) g.lineTo(s[j][0], s[j][1]); }
-    g.stroke(); g.restore(); n++;
+    let pts = partial(local(d), st.p, d.fill).map(s => s.map(([x, y]) => [cx + x * S, cy - y * S]));
+    pts = boil(pts, st.v, st.noise * BOIL_PX_1920 * L / 1920, hash(d.id), WAVE_PX_1920 * L / 1920);
+    g.save(); g.strokeStyle = COLOURS[d.colour] || COLOURS.ink; g.lineWidth = inkPx * brushWidth(d.brushWidth) / INK_PX_1920; g.lineCap = g.lineJoin = 'round';
+    paintPaths(g, pts, d.fill);
+    g.restore(); n++;
   }
   return n;
 }
+export function paintPaths(g, paths, fill) {
+  g.fillStyle = g.strokeStyle;
+  for (const points of paths) {
+    if (!points.length) continue;
+    g.beginPath();
+    g.moveTo(...points[0]);
+    for (const point of points.slice(1)) g.lineTo(...point);
+    if (fill && points.length >= 3) g.fill('evenodd');
+    else if (!fill) g.stroke();
+  }
+}
 // a key for what the screen layer looks like at t, so equal frames share one PNG
 export function screenSig(p, t) {
-  const parts = [];
+  const plate = plateAt(p, t);
+  const parts = plate ? ['plate:' + plate] : [];
   for (const d of drawingsOf(p)) {
-    if (d.layer !== 'screen') continue;
+    if (!onScreen(d)) continue;
     const st = stateAt(d, t);
     if (st) parts.push(`${d.id}:${st.p < 1 ? st.p.toFixed(4) : 1}:${st.v}`);
   }
@@ -240,7 +331,7 @@ export function screenRuns(p, length) {
 }
 // what Blender gets: scene drawings only, placed in the world
 export function forBridge(p) {
-  const a = drawingsOf(p).filter(d => d.layer === 'scene' && d.world && !d.hidden).map(d => ({ id: d.id, strokes: d.strokes, aspect: d.aspect, rot: d.rot || 0, world: d.world, frame: d.frame, build: d.build, until: d.until, noise: d.noise, boil: d.boil, colour: d.colour }));
+  const a = drawingsOf(p).filter(d => !onScreen(d) && d.layer === 'scene' && d.world && !d.hidden).map(d => ({ id: d.id, name: d.name, strokes: d.strokes, aspect: d.aspect, rot: d.rot || 0, world: d.world, frame: d.frame, fill: d.fill, build: modifierEnabled(d, "build") ? d.build : 0, until: d.until, noise: modifierEnabled(d, "noise") ? d.noise : 0, boil: d.boil, colour: d.colour, brushWidth: d.brushWidth }));
   return a.length ? a : null;
 }
 // a small picture of a drawing for lists (data URL), in its own colour on the background
@@ -250,7 +341,6 @@ export function thumb(d, size = 64, doc = globalThis.document) {
   g.fillStyle = d.colour === 'mustard' ? COLOURS.ink : COLOURS.mustard; g.fillRect(0, 0, size, size);
   const k = (size - 8) / Math.max(1, d.aspect || 1), w = k * (d.aspect || 1);
   g.strokeStyle = COLOURS[d.colour] || COLOURS.ink; g.lineWidth = 1.6; g.lineCap = g.lineJoin = 'round'; g.beginPath();
-  for (const s of d.strokes) { s.forEach(([x, y], j) => (j ? g.lineTo : g.moveTo).call(g, (size - w) / 2 + x * w, (size - k) / 2 + y * k)); }
-  g.stroke();
+  paintPaths(g, d.strokes.map(s => s.map(([x, y]) => [(size - w) / 2 + x * w, (size - k) / 2 + y * k])), d.fill);
   return c.toDataURL('image/png');
 }

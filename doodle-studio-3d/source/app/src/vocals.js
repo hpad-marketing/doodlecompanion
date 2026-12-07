@@ -401,7 +401,7 @@ export function syllableMouths(stem, fps, n, o = {}) {
     if (bf <= A.fp || bf >= B.fp) continue;
     const sibB = stem.sib[Math.min(T - 1, B.a + 1)] || 0;
     const hiss = sibB > sibHi ? VISEME.etc : sibB > sibMid ? VISEME.FV : 0;
-    const c = A.rb <= deep ? (hiss || VISEME.MBP) : (A.v === B.v || B.v === VISEME.AI ? (hiss || VISEME.L) : null);
+    const c = A.rb <= deep ? (hiss || VISEME.MBP) : (A.v === B.v || B.v === VISEME.AI ? (hiss || VISEME.etc) : null);
     if (c) { out[bf] = c; kind[bf] = 2; }
     // a gap the music bridged: frames well under both syllables close (lips meet, then rest)
     const lim = deep * Math.min(A.peak, B.peak), shut = [];

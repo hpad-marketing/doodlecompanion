@@ -10,7 +10,7 @@ const r = require('../host/render.cjs')({ appDir, settings: { set: () => {}, get
 const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; } else console.log('ok  ', m); };
 const cam = i => ({ yaw: i * 2, pitch: 5, dist: 3, lens: 35, roll: 0, tx: 0, ty: 0, tz: 0.52 });
 const full = { fps: 30, width: 540, height: 960, frames: Array.from({ length: 12 }, (_, i) => ({ armL: i * 6, cam: cam(i) })) };
-const shots = [{ code: 'sh010', shot: full, range: [1, 5] }, { code: 'sh010-2', shot: { ...full, stage: { time: 'night' } }, range: [6, 12] }];
+const shots = [{ code: 'sh010', shot: full, range: { in: 0, out: 4 } }, { code: 'sh010-2', shot: { ...full, stage: { time: 'night' } }, range: { in: 5, out: 11 } }];
 (async () => {
   const j = await new Promise(res => { done = res; console.log(r.renderScene({ name: 'Location Test', fps: 30, width: 540, height: 960, preview: true, shots })); });
   ok(j.state === 'done' && j.video && fs.existsSync(j.video), 'the parts render and join: ' + j.video);

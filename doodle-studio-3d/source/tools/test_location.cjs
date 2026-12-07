@@ -52,7 +52,7 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   const tooMany = await p.evaluate(() => { try { ds3d.location({ action: 'set', frame: 10, set: 'kitchen' }); ds3d.location({ action: 'set', frame: 12, set: 'garden' }); return 'no error'; } catch (e) { return e.message; } });
   ok(/at most 4/.test(tooMany), 'the editor refuses a fifth location: ' + tooMany);
   const parts = await p.evaluate(() => ds3d.renderPartsPreview ? ds3d.renderPartsPreview() : null);
-  ok(parts && parts.length >= 3 && parts[0].range[0] === 1 && parts.every(x => x.frames === parts[0].frames) && parts.some(x => x.set === 'office') && parts.every((x, i) => !i || x.range[0] === parts[i - 1].range[1] + 1), 'a render splits into one part per location, each carrying the whole shot: ' + JSON.stringify(parts));
+  ok(parts && parts.length >= 3 && parts[0].range.in === 0 && parts.every(x => x.frames === parts[0].frames) && parts.some(x => x.set === 'office') && parts.every((x, i) => !i || x.range.in === parts[i - 1].range.out + 1), 'a render splits into one part per location, each carrying the whole shot: ' + JSON.stringify(parts));
   const n0 = await p.evaluate(() => ds3d.location({ action: 'list' }).shots[0].cuts.length);
   await p.evaluate(() => ds3d.location({ action: 'clear' }));
   ok(await p.evaluate(() => ds3d.location({ action: 'list' }).shots[0].cuts.length) === 0, 'clear removes the cuts');

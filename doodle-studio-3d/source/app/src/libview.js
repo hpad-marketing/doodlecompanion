@@ -206,7 +206,7 @@ const loadCards = () => (cards ||= fetch('cards/index.json').then(r => (r.ok ? r
 export const wardrobeCard = (character, id) => (cards && typeof cards.then !== 'function' ? cards[character]?.[id] || cards.bunny?.[id] || null : null);
 export function wardrobePanel(ctx) {
   const { h } = ctx;
-  const scene = ctx.scene(), project = ctx.project(), st = stageOf(scene, project), rows = libraryRows(), lib = ctx.lib?.();
+  const scene = ctx.scene(), project = ctx.project(), st = stageOf(scene, project), rows = libraryRows();
   const re = () => ctx.rebuild();
   if (!rows.length) loadLibrary(ctx.api).then(re);
   if (!cards) loadCards().then(c => { cards = c; re(); });
@@ -219,17 +219,33 @@ export function wardrobePanel(ctx) {
       card(null, !st.outfit, () => { setStage(ctx, { outfit: null }, ui.shotOnly); re(); }, 'No outfit'),
       ...outfits.map(r => card(r, st.outfit === r.data?.outfit, () => { setStage(ctx, { outfit: r.data?.outfit }, ui.shotOnly); re(); }, 'Brand black outfits from the clothing studio'))),
       outfits.length ? null : h('p', { class: 'hint' }, 'No outfits in this library yet.')),
-    h('div', { class: 'col' }, h('h3', {}, 'Accessories'), accs.length ? h('div', { class: 'libx-grid' }, ...accs.map(r => card(r, (st.accessories || []).includes(r.data?.accessory), () => useItem(ctx, r, { shotOnly: ui.shotOnly }).then(re), 'Click to wear or take off'))) : h('p', { class: 'hint' }, 'No accessories in this library yet.')),
-    h('div', { class: 'col' }, h('h3', {}, 'Mouth set'), (() => {
-      const bare = id => String(id).replace(/^(mouthset|mouths?)-/, '');
-      const mrow = id => rows.find(r => r.category === 'mouth_set' && (r.id === id || bare(r.id) === bare(id) || r.data?.set === id || r.data?.id === id));
-      const pick = id => { setStage(ctx, { mouthSet: id }, ui.shotOnly); re(); };
-      const mcard = (id, name, row, note) => h('button', { class: 'libx-card', 'aria-pressed': String((st.mouthSet || null) === id), onclick: () => pick(id), title: (note ? note + '. ' : '') + 'Speech mouth set for lip sync' },
-        h('span', { class: 'pic' }, row ? picture(h, row) : h('span', { class: 'glyph' }, '◡')), h('span', {}, name));
-      return h('div', { class: 'libx-grid', role: 'list' }, mcard(null, 'Doodle Studio\'s own', mrow('builtin')), ...(lib?.mouthSets || []).filter(m => bare(m.id) !== 'builtin').map(m => mcard(m.id, m.name, mrow(m.id), m.note)));
-    })(), h('p', { class: 'hint' }, 'Outfits, accessories and mouth sets render in Blender. Scope (whole scene or this shot) follows the Set tab.')));
+    h('div', { class: 'col' }, h('h3', {}, 'Accessories'), accs.length ? h('div', { class: 'libx-grid' }, ...accs.map(r => card(r, (st.accessories || []).includes(r.data?.accessory), () => useItem(ctx, r, { shotOnly: ui.shotOnly }).then(re).catch(error => ctx.toast(error.message)), 'Click to wear or take off'))) : h('p', { class: 'hint' }, 'No accessories in this library yet.')),
+    h('p', { class: 'hint' }, 'Outfits and accessories follow the scene or shot scope chosen in Set.'));
 }
 
+export function mouthSetPanel(ctx) {
+  const { h } = ctx;
+  const scene = ctx.scene(), shot = ctx.project();
+  const st = stageOf(scene, shot);
+  const hasOverride = ['mouthSet', 'teethEnabled'].some(key => Object.hasOwn(shot.stage || {}, key));
+  const scope = h('select', { 'aria-label': 'Apply mouth settings to' },
+    h('option', { value: 'scene' }, 'Whole scene'),
+    h('option', { value: 'shot' }, 'This shot'));
+  scope.value = ui.shotOnly || hasOverride ? 'shot' : 'scene';
+  const sets = ctx.lib()?.mouthSets || [];
+  const select = h('select', { 'aria-label': 'Mouth set' },
+    h('option', { value: 'builtin' }, 'Doodle Studio default'),
+    ...sets.map(m => h('option', { value: m.id }, m.name)));
+  select.value = sets.some(m => m.id === st.mouthSet) ? st.mouthSet : 'builtin';
+  const apply = patch => { setStage(ctx, patch, scope.value === 'shot'); ctx.rebuild(); };
+  select.onchange = () => apply({ mouthSet: select.value });
+  return h('div', { class: 'col' }, h('h3', {}, 'Mouth set'),
+    h('label', { class: 'row' }, 'Apply to', scope),
+    h('label', { class: 'row' }, 'Speech drawings', select),
+    h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.teethEnabled !== false,
+      onchange: e => apply({ teethEnabled: e.target.checked }) }), ' Show teeth when talking or smiling'),
+    h('p', { class: 'hint' }, 'Pick a mouth shape below to see the selected set in the viewport. Shots with their own settings keep them when you edit the whole scene.'));
+}
 // ---------------------------------------------------------------- items in the shot: pick, place, move, time
 export function itemsPanel(ctx) {
   const { h } = ctx;
@@ -295,7 +311,7 @@ export function speechThumb(data, sp, w = 96) {
 export function mouthGrid(ctx, current, pick) {
   const { h } = ctx, data = ctx.data(), S = data.face.speech;
   return h('div', { class: 'face-grid mouth-grid', role: 'list' }, ...S.map((n, i) => h('button', { 'aria-pressed': String(current === i), title: `${i === 0 ? 'The expression\'s own mouth' : n}. Click to key it at the playhead.`, onclick: () => pick(i) },
-    i === 0 ? h('span', { class: 'glyph', style: 'aspect-ratio:1.25;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--fg) 30%,transparent);background:#E0A64B;color:#1F1F1D;font-size:30px' }, '☺') : h('img', { src: speechThumb(data, i), alt: '', style: 'width:100%;aspect-ratio:1.25;border:1px solid color-mix(in srgb,var(--fg) 30%,transparent)' }),
+    h('img', { src: ctx.mouthThumbnail(i), alt: '', style: 'width:100%;aspect-ratio:1.25;border:1px solid color-mix(in srgb,var(--fg) 30%,transparent)' }),
     h('span', {}, i === 0 ? 'Face default' : n))));
 }
 
@@ -343,13 +359,16 @@ export function faceGrid(ctx, current, pick) {
 export const motionFamily = r => (/^Mocap/.test(r.sub || '') ? 'Mocap' : /^Performance/.test(r.sub || '') ? 'Performance' : r.kind === 'ds' ? 'Doodle' : 'Blender');
 export function motionPicker(h, motions, opts = {}) {
   const st = { q: '', fam: 'All', sel: opts.value || null, n: opts.page || 24 };
-  const fams = ['All', ...['Doodle', 'Performance', 'Mocap', 'Blender'].filter(f => motions.some(r => motionFamily(r) === f))];
+  const family = opts.groupBy || motionFamily;
+  const groups = opts.groupBy ? [...new Set(motions.map(family))]
+    : ['Doodle', 'Performance', 'Mocap', 'Blender'].filter(f => motions.some(r => family(r) === f));
+  const fams = ['All', ...groups];
   const q = h('input', { type: 'search', placeholder: 'Find a motion, e.g. wave, walk, shrug', 'aria-label': 'Find a motion', style: 'flex:1;min-width:10em' });
   const chips = h('div', { class: 'chips', role: 'tablist', 'aria-label': 'Motion family' });
   const grid = h('div', { class: 'libx-grid motion-pick', role: 'listbox', 'aria-label': 'Motions' });
   const more = h('button', { class: 'more', onclick: () => { st.n += 48; fill(); } }, 'Show more');
   const el = h('div', { class: 'motion-picker' }, h('div', { class: 'row', style: 'flex-wrap:wrap;gap:6px' }, q, chips), grid, more);
-  const pool = () => { const s = st.q.toLowerCase(); return motions.filter(r => (st.fam === 'All' || motionFamily(r) === st.fam) && (!s || r.name.toLowerCase().includes(s) || (r.sub || '').toLowerCase().includes(s))); };
+  const pool = () => { const s = st.q.toLowerCase(); return motions.filter(r => (st.fam === 'All' || family(r) === st.fam) && (!s || r.name.toLowerCase().includes(s) || (r.sub || '').toLowerCase().includes(s) || family(r).toLowerCase().includes(s))); };
   // animated cards first: a motion with a moving picture reads at a glance
   const order = rs => [...rs.filter(r => hasAnim(r.id)), ...rs.filter(r => !hasAnim(r.id))];
   function fill() {
