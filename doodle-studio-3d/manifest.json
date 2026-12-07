@@ -1,8 +1,8 @@
 {
- "version": "20261208-011446",
+ "version": "20261208-015428",
  "notes": "Render asks where to save (pick another drive when C: is full); render progress bar with frame, percent and time left.",
  "runtime": "44.9.0",
- "published": "2026-12-07T19:44:46.387Z",
+ "published": "2026-12-07T20:24:28.257Z",
  "files": {
   "resources/app/audacity-bridge.cjs": {
    "sha256": "141b3527553615cf9919541c4c73afb02d51c1592afcea41768cb08d905ff6ac",
@@ -80,14 +80,14 @@
    "gz": "files/1107fdb80ff72c9018cdfe5b73c5dba54cbfc4aea5a9e55baff7d66f3c823725.gz"
   },
   "resources/app/blender/ds_bridge.py": {
-   "sha256": "4da849f7026c0d5aeaf5567f20b617002797fcbb36c8b590a2e054188a8ee832",
-   "size": 26225,
-   "gz": "files/4da849f7026c0d5aeaf5567f20b617002797fcbb36c8b590a2e054188a8ee832.gz"
+   "sha256": "7f27894c357bac1c9fad707b33922444b494691a053f3de8eb53cfded879c62b",
+   "size": 26379,
+   "gz": "files/7f27894c357bac1c9fad707b33922444b494691a053f3de8eb53cfded879c62b.gz"
   },
   "resources/app/blender/ds_concat.py": {
-   "sha256": "08c29361fff026ea275163837b58e043365cbf3e9288bc356a33719def297ba8",
-   "size": 9268,
-   "gz": "files/08c29361fff026ea275163837b58e043365cbf3e9288bc356a33719def297ba8.gz"
+   "sha256": "d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2",
+   "size": 9414,
+   "gz": "files/d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2.gz"
   },
   "resources/app/blender/mirror.py": {
    "sha256": "ec2d47cb436babef9cb0c6b445dea83357b6ce0167f5f6b8404f6edcdc70d97d",
