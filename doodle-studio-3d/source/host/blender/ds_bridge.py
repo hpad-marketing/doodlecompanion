@@ -530,6 +530,8 @@ else:
         print('DS3D_FRA:%d' % scene.frame_current, flush=True)
     bpy.app.handlers.render_post.append(_ds3d_frame_done)
     bpy.ops.render.render(animation=True)
+    # take it off again: bpy 4.5 as a module hangs on exit with a Python render handler left in
+    bpy.app.handlers.render_post.remove(_ds3d_frame_done)
 print('done', out_dir)
 if flag('--check') and (any(rules_scene.frame_bad(r) for r in report) or shot_report['see_through']):
     sys.exit(1)
