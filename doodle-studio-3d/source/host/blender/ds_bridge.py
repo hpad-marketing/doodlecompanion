@@ -524,6 +524,11 @@ else:
         r.filepath = video
     else:
         sc.render.filepath = os.path.join(out_dir, 'frame_')
+    # progress for the app's render bar: one line per finished frame (Blender's own Fra: lines are
+    # not printed when the bpy module stands in for Blender)
+    def _ds3d_frame_done(scene, *_):
+        print('DS3D_FRA:%d' % scene.frame_current, flush=True)
+    bpy.app.handlers.render_post.append(_ds3d_frame_done)
     bpy.ops.render.render(animation=True)
 print('done', out_dir)
 if flag('--check') and (any(rules_scene.frame_bad(r) for r in report) or shot_report['see_through']):

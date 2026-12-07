@@ -217,5 +217,10 @@ r.ffmpeg.audio_codec = 'AAC'
 r.ffmpeg.audio_bitrate = 192
 r.use_sequencer = True
 r.filepath = out
+# progress for the app's render bar: one line per finished frame (Blender's own Fra: lines are
+# not printed when the bpy module stands in for Blender)
+def _ds3d_frame_done(scene, *_):
+    print('DS3D_FRA:%d' % scene.frame_current, flush=True)
+bpy.app.handlers.render_post.append(_ds3d_frame_done)
 bpy.ops.render.render(animation=True)
 print('done', out, flush=True)

@@ -1080,7 +1080,7 @@ async function buildPost(indices, full, range = null) {
   const any = !!range || !!scene.grain || shots.some(s => s.look || s.cuts?.length || s.bubbles?.length || s.drawings?.some(DR.onScreen) || caps.some(l => l.shot === s.uid) || (scene.headlines || []).some(l => l.shot === s.uid)) || (scene.shots.length === 1 && scene.soundtracks?.some(layer => !layer.muted && layer.path)) || (full && (scene.music?.path || scene.soundtracks?.some(layer => !layer.muted && layer.path) || spans.bleeps.length || spans.voices.length || scene.paper || trans.length));
   if (!any) return null;
   await P.loadFont();
-  const W = scene.width, H = scene.height, safe = safeName(scene.name), dir = `${(await api('settings', {})).rendersRoot}/${safe}/work/post`;
+  const W = scene.width, H = scene.height, safe = safeName(scene.name), dir = `${await renderRootNow()}/${safe}/work/post`;
   let n = 0;
   const write = async (draw, name = 'layer') => (await api('write-file', { path: `${dir}/${String(++n).padStart(3, '0')}_${name}.png`, data: pngOf(W, H, draw) })).path;
   const post = { looks: [], overlays: [], movies: [], drawings: [] };
@@ -5190,9 +5190,40 @@ function locationAct(a = {}) {
 const idleNow = () => idleFor(project, data.face.faces, character());
 // a 360 shot renders equirectangular (2:1), so the joined video takes its size
 const frameSize = shots => { const w = shots.map(s => s.powers?.pano360).find(Boolean); return w ? { width: w, height: w / 2, pano360: true } : { width: scene.width, height: scene.height }; };
+// ---------------------------------------------------------------- where renders go
+// Render asks where to save (remembered per scene, scene.renderRoot); the video, its parts, frames,
+// checks and post files all go to <folder>\<Scene>\... and the free-space check tests that drive.
+const rootReq = () => (scene.renderRoot ? { root: scene.renderRoot } : {});
+async function renderRootNow() { return scene.renderRoot || (await api('settings', {})).rendersRoot; }
+async function pickRenderRoot(what = 'Render') {
+  const def = (await api('settings', {})).rendersRoot;
+  return new Promise(resolve => {
+    let root = scene.renderRoot || def, done = false;
+    const finish = v => { if (done) return; done = true; m.close(); resolve(v); };
+    const where = h('code', { class: 'render-root-path' }, root), free = h('span', { class: 'hint' }, '');
+    const showFree = async () => { try { const d = await api('disk', root === def ? {} : { root }); free.textContent = ` · ${d.freeGB} GB free`; } catch { free.textContent = ''; } };
+    const m = modal({ h }, what, () => [
+      h('p', { class: 'hint' }, 'The video and its work files (parts, frames, checks) are saved in a folder named after the scene inside:'),
+      h('div', { class: 'row' }, where, free),
+      h('div', { class: 'row', style: 'margin-top:8px' },
+        h('button', { 'aria-label': 'Change render folder', onclick: async () => { try { const r = await api('pick-render-folder', { current: root }); if (r.root) { root = r.root; where.textContent = root; showFree(); } } catch (e) { toast(e.message, 5000); } } }, 'Change…'),
+        h('button', { onclick: () => { root = def; where.textContent = root; showFree(); } }, 'Default (DeepInDoodles)')),
+      h('div', { class: 'row', style: 'margin-top:12px' },
+        h('button', { class: 'primary', 'aria-label': 'Render here', onclick: () => {
+          const next = root === def ? undefined : root;
+          if (next !== scene.renderRoot) { if (next) scene.renderRoot = next; else delete scene.renderRoot; dirty = true; }
+          finish(true);
+        } }, 'Render here'),
+        h('button', { onclick: () => finish(false) }, 'Cancel')),
+    ]);
+    m.box.addEventListener('pointerdown', e => { if (e.target === m.box) finish(false); });
+    showFree();
+  });
+}
 async function renderMarkedRange() {
   if (!project.webcamLoop || timelineTake) throw Error('Mark In and Out before exporting a range.');
   const shot=project, owner=scene, bounds=timelineRange(), index=scene.active;
+  if (!(await pickRenderRoot('Export marked range'))) return;
   if (!(await diskOk(polCtx()))) return;
   if(scene!==owner||project!==shot)return;
   const post=await buildPost([index],false,bounds);
@@ -5200,11 +5231,12 @@ async function renderMarkedRange() {
   const name=filePath?.split(/[\\/]/).pop().replace(/\.ds3d$/i,'') || scene.name;
   const r=await api('render',{name,code:project.code+'-range-'+bounds.in+'-'+bounds.out,
     shot:bridge(shot),range:bounds,fps:scene.fps,...frameSize([shot]),post,
-    audio:shot.audio?.path || null, sceneAudio:scene.audio?.path || null});
+    audio:shot.audio?.path || null, sceneAudio:scene.audio?.path || null, ...rootReq()});
   toast(r.message || 'Range export started');pollRender();
 }
-async function render(still = false, preview = false, stillFrame = null, previz = false) {
+async function render(still = false, preview = false, stillFrame = null, previz = false, ask = true) {
   if(timelineTake)return toast('Apply or discard the pending take before exporting.',5000);
+  if (ask && !still && !preview && !(await pickRenderRoot(`Render ${project.code}`))) return null;
   if (!still && !preview && !(await diskOk(polCtx()))) return null;
   scene.name = $('#shot-name').value || scene.name;
   try {
@@ -5213,8 +5245,8 @@ async function render(still = false, preview = false, stillFrame = null, previz 
     if (still) one.stage = stageOf(scene, project, stillFrame ?? frame);   // a still shows the location of its frame
     const parts = still ? [] : renderParts(project, { code: project.code, audio: null, shot: one });
     const r = parts.length > 1
-      ? await api('render-scene', { name: `${scene.name} ${project.code}`, fps: scene.fps, ...frameSize([project]), audio: project.audio?.path || null, preview, shots: parts, post })
-      : await api('render', { name: scene.name, code: project.code, still: still ? (stillFrame ?? frame) + 1 : null, preview, audio: project.audio?.path || null, shot: one, fps: scene.fps, ...frameSize([project]), post });
+      ? await api('render-scene', { name: `${scene.name} ${project.code}`, fps: scene.fps, ...frameSize([project]), audio: project.audio?.path || null, preview, shots: parts, post, ...rootReq() })
+      : await api('render', { name: scene.name, code: project.code, still: still ? (stillFrame ?? frame) + 1 : null, preview, audio: project.audio?.path || null, shot: one, fps: scene.fps, ...frameSize([project]), post, ...rootReq() });
     toast(r.message || 'Render started');
     pollRender();
     return r;
@@ -5222,13 +5254,13 @@ async function render(still = false, preview = false, stillFrame = null, previz 
 }
 async function renderScene(preview = false, checked = false, previz = false) {
   if(timelineTake)return toast('Apply or discard the pending take before exporting.',5000);
-  if (!preview && !checked) return runPreflight(true);
+  if (!preview && !checked) { if (!(await pickRenderRoot('Render scene'))) return null; return runPreflight(true); }
   if (!preview && !(await diskOk(polCtx(), 10))) return null;
   scene.name = $('#shot-name').value || scene.name;
   try {
     const shots = scene.shots.flatMap(s => renderParts(s, { code: s.code, audio: s.audio?.path || null, shot: previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s)) }));
     const post = await buildPost(scene.shots.map((_, i) => i), true);
-    const r = await api('render-scene', { name: scene.name, fps: scene.fps, ...frameSize(scene.shots), audio: scene.audio?.path || null, preview, shots, post });
+    const r = await api('render-scene', { name: scene.name, fps: scene.fps, ...frameSize(scene.shots), audio: scene.audio?.path || null, preview, shots, post, ...rootReq() });
     toast(r.message || 'Scene render started');
     pollRender();
     return r;
@@ -5243,10 +5275,44 @@ async function pollRender() {
       : `${s.id}${s.step ? ' (' + s.step + ')' : ''}: frame ${s.frame} of ${s.frames}${s.eta != null ? `, about ${Math.ceil(s.eta / 60)} min left` : ''}${s.queued ? ` (${s.queued} queued)` : ''}`;
     const el = $('#render-status'); if (el) el.textContent = text;
     $('#status').textContent = s.state === 'idle' ? $('#status').textContent : `Rendering ${s.frame}/${s.frames}`;
-    if (s.state !== 'idle') pollTimer = setTimeout(pollRender, 1000); else updateHud();
+    renderProgress(s);
+    if (s.state !== 'idle') pollTimer = setTimeout(pollRender, 1000); else { pollTimer = null; updateHud(); }
   } catch {}
 }
 let lastRender = null;
+// ---------------------------------------------------------------- render progress bar
+// stays at the bottom of the window while a render runs, so you can keep working: the frame Blender
+// is on, how far along, and the time left. A location or scene render counts every part in one
+// total; the join is its own pass ("Joining the video").
+const nf = n => Number(n || 0).toLocaleString('en-US');
+function timeLeft(sec) {
+  if (sec == null) return 'working out the time left…';
+  if (sec < 60) return 'under a minute left';
+  const m = Math.round(sec / 60);
+  return m < 60 ? `about ${m} min left` : `about ${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min left`;
+}
+function renderProgress(s) {
+  let box = $('#render-progress');
+  if (!s || s.state === 'idle') { box?.remove(); return; }
+  if (!box) {
+    box = h('div', { id: 'render-progress', role: 'progressbar', 'aria-label': 'Render progress', 'aria-valuemin': 0, 'aria-valuemax': 100 },
+      h('div', { class: 'rp-row' }, h('b', { class: 'rp-title' }), h('span', { class: 'rp-eta' }),
+        h('button', { class: 'rp-cancel', title: 'Stop this render', onclick: () => { if (confirm('Stop this render?')) cancelRender().then(pollRender); } }, 'Cancel')),
+      h('div', { class: 'rp-track' }, h('div', { class: 'rp-fill' })),
+      h('div', { class: 'rp-detail hint' }));
+    document.body.append(box);
+  }
+  const pct = Math.max(0, Math.min(100, s.percent ?? (s.frames ? 100 * s.frame / s.frames : 0)));
+  const join = s.phase === 'join';
+  box.setAttribute('aria-valuenow', String(Math.round(pct)));
+  box.querySelector('.rp-title').textContent = `${join ? 'Joining the video' : 'Rendering'} · frame ${nf(s.frame)} / ${nf(s.frames)} · ${pct.toFixed(1)}%`;
+  box.querySelector('.rp-eta').textContent = timeLeft(s.eta);
+  box.querySelector('.rp-fill').style.width = pct + '%';
+  box.querySelector('.rp-detail').textContent = [s.id, !join && s.parts > 1 ? `part ${s.part} of ${s.parts}${s.step ? ' (' + s.step + ')' : ''}` : (join ? 'all parts rendered' : s.step || ''),
+    !join && s.parts > 1 ? 'then joining' : '', s.queued ? `${s.queued} more queued` : ''].filter(Boolean).join(' · ');
+}
+// a render started by Claude (MCP) or before a reload shows its bar too
+setInterval(() => { if (!pollTimer && document.visibilityState === 'visible') pollRender(); }, 4000);
 window.ds3dRenderDone = j => { lastRender = j; chime(j.state === 'done'); if (j.kind === 'carousel' && j.state === 'done') finishCarousel(carCtx(), j).catch(e => toast('Could not add the bubbles: ' + e.message, 5000)); toast(`${j.id}: ${j.state}${j.rules ? ' · rules ' + j.rules : ''}`, 5000); pollRender(); };
 async function cancelRender() { try { toast((await api('render-cancel', {})).message); } catch (e) { toast(e.message); } }
 async function pickBlender() { try { const r = await api('pick-blender', {}); const el = $('#blender-path'); if (el) el.textContent = r.blender || 'Not found'; } catch (e) { toast(e.message); } }
@@ -5543,8 +5609,11 @@ function loop() {
     selectShot(ref) { selectShot(ref); return this.state(); },
     moveShot(ref, to) { const i = shotIndex(ref); moveShot(Math.max(0, Math.min(scene.shots.length - 1, to)) - i, i); return this.state(); },
     deleteShot(ref) { const i = shotIndex(ref); if (scene.shots.length === 1) throw Error('A scene needs at least one shot'); pushUndo(); scene.shots.splice(i, 1); scene.active = Math.min(i, scene.shots.length - 1); useScene(scene); return this.state(); },
-    render: (opts = {}) => render(opts.still != null, !!opts.preview, opts.still),
+    // folder: optional render folder for this and later renders of the scene (it must be one picked on Render before, or DeepInDoodles)
+    useRenderFolder(folder) { if (folder === undefined) return; if (folder) scene.renderRoot = folder; else delete scene.renderRoot; dirty = true; },
+    render(opts = {}) { this.useRenderFolder(opts.folder); return render(opts.still != null, !!opts.preview, opts.still, false, false); },
     async renderScene(opts = {}) {
+      this.useRenderFolder(opts.folder);
       if (opts.preview) return renderScene(true);
       const r = preflight(prodCtx(), scene, { envelope: envelopeNow(), project2d: projector(prodCtx()) });
       if (!r.ok) throw Error('The export preflight blocks this render: ' + r.checks.filter(c => !c.ok).map(c => `${c.label} (${c.detail})`).join('; ') + '. Fix these, or the user can override in Tools › Check before export.');

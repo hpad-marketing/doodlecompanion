@@ -119,9 +119,12 @@ const stageModels = require('./models.cjs')({ libraryDir: () => settings.get().l
   command: (ids, dir) => { const exe = renders.blender(); return exe ? [exe, ['-b', '--factory-startup', '--python', path.join(appDir, 'blender', 'preview_export.py'), '--', settings.get().libraryDir, dir, ...ids]] : null; } });
 
 // a path the app (or Claude) may read or write: inside DeepInDoodles, with one of the given extensions
+// render folders: DeepInDoodles plus any folder the user picked on Render (a native folder dialog)
+const renderRoots = () => [settings.get().rendersRoot, ...(settings.get().renderRoots || [])].map(r => path.resolve(r));
+const allowedRoot = r => { if (!r) return null; const x = path.resolve(String(r)); if (!renderRoots().includes(x)) throw Error('Pick that render folder on Render first'); return x; };
 function insideRenders(p, exts = ['.png']) {
-  const root = path.resolve(settings.get().rendersRoot), f = path.resolve(String(p || ''));
-  if (!f.startsWith(root + path.sep)) throw Error('Only files inside DeepInDoodles');
+  const f = path.resolve(String(p || ''));
+  if (!renderRoots().some(root => f.startsWith(root + path.sep))) throw Error('Only files inside DeepInDoodles or a render folder you picked');
   if (!exts.includes(path.extname(f).toLowerCase())) throw Error(`Only ${exts.join(', ')} files here`);
   return f;
 }
@@ -195,8 +198,8 @@ const api = {
     return { project: unpack(project, file), path: file };
   },
   // free space where renders go: warn before a render can fill the disk
-  async disk() {
-    const root = settings.get().rendersRoot;
+  async disk({ root: picked } = {}) {
+    const root = allowedRoot(picked) || settings.get().rendersRoot;
     fs.mkdirSync(root, { recursive: true });
     const s = fs.statfsSync(root);
     return { root, freeGB: +(s.bavail * s.bsize / 1e9).toFixed(1), totalGB: +(s.blocks * s.bsize / 1e9).toFixed(1) };
@@ -207,8 +210,18 @@ const api = {
     atomicWrite(file, JSON.stringify(shot));
     return { path: file };
   },
-  async render(req) { return renders.render(req); },
-  async 'render-scene'(req) { return renders.renderScene(req); },
+  async render(req) { return renders.render({ ...req, root: allowedRoot(req.root) }); },
+  async 'render-scene'(req) { return renders.renderScene({ ...req, root: allowedRoot(req.root) }); },
+  // Render › Change…: a native folder dialog (window.prompt does not work in the app); the pick is remembered
+  async 'pick-render-folder'({ current } = {}) {
+    const r = await dialog.showOpenDialog(main, { title: 'Save renders to', defaultPath: current || settings.get().rendersRoot, properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return { root: null };
+    const root = path.resolve(r.filePaths[0]);
+    fs.mkdirSync(root, { recursive: true });
+    const s = fs.statfsSync(root);
+    if (!renderRoots().includes(root)) settings.set({ renderRoots: [root, ...(settings.get().renderRoots || [])].slice(0, 12) });
+    return { root, freeGB: +(s.bavail * s.bsize / 1e9).toFixed(1) };
+  },
   async 'render-carousel'(req) { return renders.renderCarousel(req); },
   // carousel bubbles are drawn in the window, so it reads and writes the slide PNGs, inside DeepInDoodles only
   async 'read-png'({ path: p }) { return { data: fs.readFileSync(insideRenders(p)).toString('base64') }; },
