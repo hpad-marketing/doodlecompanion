@@ -227,9 +227,11 @@ export const contentHash = sc => { const s = JSON.stringify(strip({ ...sc, moder
 export function preflight(ctx, sc = ctx.scene(), { envelope = null, project2d = null } = {}) {
   const checks = [];
   const add = (id, label, ok, detail, block = true) => checks.push({ id, label, ok: !!ok, detail, block });
-  add('audio', 'Voice or music imported', !!sc.audio?.path, sc.audio?.path ? sc.audio.path.split(/[\\/]/).pop() : 'File › Import audio for the scene…');
+  // the voice is the scene audio or an audio layer on the timeline (scene.soundtracks)
+  const voicePath = sc.audio?.path || (sc.soundtracks || []).find(l => l?.path && !l.muted)?.path || null;
+  add('audio', 'Voice or music imported', !!voicePath, voicePath ? voicePath.split(/[\\/]/).pop() : 'File › Import audio for the scene…');
   // lip sync: where the audio is loud, the mouth must be moving
-  if (sc.audio?.path) {
+  if (voicePath) {
     let loud = 0, open = 0, t0 = 0, values = new Set();
     for (const s of sc.shots) {
       for (let f = 0; f < s.length; f += 3) {

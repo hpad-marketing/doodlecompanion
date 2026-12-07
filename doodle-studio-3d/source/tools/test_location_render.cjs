@@ -1,5 +1,5 @@
 // Location row renders: one shot cut into parts (each carries the whole shot, Blender renders only
-// its range), joined into one video of the full length. Uses bpy standing in for Blender.
+// its range), joined into one video of the full length, with the scene's audio layer mixed in. Uses bpy standing in for Blender.
 // Run: DS3D_BPY=<python with bpy> node tools/test_location_render.cjs
 const path = require('path'), fs = require('fs'), { execFileSync } = require('child_process');
 const appDir = path.join(__dirname, '..', 'host');
@@ -12,7 +12,7 @@ const cam = i => ({ yaw: i * 2, pitch: 5, dist: 3, lens: 35, roll: 0, tx: 0, ty:
 const full = { fps: 30, width: 540, height: 960, frames: Array.from({ length: 12 }, (_, i) => ({ armL: i * 6, cam: cam(i) })) };
 const shots = [{ code: 'sh010', shot: full, range: { in: 0, out: 4 } }, { code: 'sh010-2', shot: { ...full, stage: { time: 'night' } }, range: { in: 5, out: 11 } }];
 (async () => {
-  const j = await new Promise(res => { done = res; console.log(r.renderScene({ name: 'Location Test', fps: 30, width: 540, height: 960, preview: true, shots })); });
+  const j = await new Promise(res => { done = res; console.log(r.renderScene({ name: 'Location Test', fps: 30, width: 540, height: 960, preview: true, shots, post: { soundtracks: [{ name: 'Voice layer', path: path.join(__dirname, 'fixtures', 'beat.wav'), keys: [[0, 1]] }] } })); });
   ok(j.state === 'done' && j.video && fs.existsSync(j.video), 'the parts render and join: ' + j.video);
   const outs = (j.shots || []).map(s => s.out);
   const count = f => { try { return +execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', f]).toString().trim(); } catch { return null; } };
@@ -20,5 +20,8 @@ const shots = [{ code: 'sh010', shot: full, range: { in: 0, out: 4 } }, { code: 
   if (n.every(x => x != null)) {
     ok(n[0] === 5 && n[1] === 7, 'each part renders only its frames: ' + n.join(' + '));
     ok(count(j.video) === 12, 'the joined video is the whole shot: ' + count(j.video) + ' frames');
+    // an audio layer (scene.soundtracks, e.g. the imported voice) is mixed into the joined video
+    const aud = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_type,duration', '-of', 'csv=p=0', j.video]).toString().trim();
+    ok(/^audio/.test(aud), 'the audio layer is in the joined video: ' + aud);
   } else console.log('      (no ffprobe: frame counts not checked)');
 })();
