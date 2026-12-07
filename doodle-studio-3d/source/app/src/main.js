@@ -12,7 +12,7 @@ import { TRACK_IDS } from './rig.js';
 import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, locationSpans, locationsUsed, setLocation, removeLocation, MAX_LOCATIONS, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
 import { autosaveSettings, setAutosave, startAutosave, autosaveNow, offerRecovery, saveVersion, versionsDialog, commandSearch, addMarker, markerEls, chime, diskOk, toggleFps, fpsTick, fpsText } from './polish.js';
 import { breakdown, overlap, simplify, loopCheck, makeLoop, retime, view3, drawOnion, setSilhouette, setMirror, FILTERS, filterIds, playblast } from './animtools.js';
-import { loadAudio, loadMusic, loadSoundtracks, prepareSoundtrack, soundtrackSeconds, soundtrackWaveform, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, decode16k, playSamples, takeVisemes, speechPose } from './audio.js';
+import { loadAudio, loadMusic, loadSoundtracks, prepareSoundtrack, soundtrackSeconds, soundtrackWaveform, soundtrackEnvelope, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, decode16k, playSamples, takeVisemes, speechPose } from './audio.js';
 import { retention, chapters, loopBack, gags, bibleDialog } from './storytime.js';
 import { libraryRows, libraryInfo, loadLibrary, useItem, setStage, removeItem, CHARACTERS, CATEGORIES, EXTRA } from './library.js';
 import { idleOf, IdlePreview, IDLE_DEFAULT, IDLE_RANGE } from './idle.js';
@@ -1077,7 +1077,7 @@ async function buildPost(indices, full, range = null) {
   const markers = full ? (() => { const st = shotStarts(); return scene.shots.flatMap((s, i) => (s.markers || []).map(m => ({ F: st[i] + m.f, note: String(m.note || '') }))).sort((a, b) => a.F - b.F); })() : [];
   const spans = P.markerSpans(markers, scene.fps);
   const trans = full ? PW.transitionsOf(scene.shots) : [];
-  const any = !!range || !!scene.grain || shots.some(s => s.look || s.cuts?.length || s.bubbles?.length || s.drawings?.some(DR.onScreen) || caps.some(l => l.shot === s.uid) || (scene.headlines || []).some(l => l.shot === s.uid)) || (full && (scene.music?.path || scene.soundtracks?.some(layer => !layer.muted && layer.path) || spans.bleeps.length || spans.voices.length || scene.paper || trans.length));
+  const any = !!range || !!scene.grain || shots.some(s => s.look || s.cuts?.length || s.bubbles?.length || s.drawings?.some(DR.onScreen) || caps.some(l => l.shot === s.uid) || (scene.headlines || []).some(l => l.shot === s.uid)) || (scene.shots.length === 1 && scene.soundtracks?.some(layer => !layer.muted && layer.path)) || (full && (scene.music?.path || scene.soundtracks?.some(layer => !layer.muted && layer.path) || spans.bleeps.length || spans.voices.length || scene.paper || trans.length));
   if (!any) return null;
   await P.loadFont();
   const W = scene.width, H = scene.height, safe = safeName(scene.name), dir = `${(await api('settings', {})).rendersRoot}/${safe}/work/post`;
@@ -1137,13 +1137,15 @@ async function buildPost(indices, full, range = null) {
       if (buf) post.voice = (await api('write-file', { path: `${dir}/${safe.replace(/ /g, '_')}_voices.wav`, data: wavBase64(0, buf.duration, buf) })).path;
     }
   }
-  if (full || range) {
+  // a one-shot scene's shot render is the whole scene, so it carries the beds too
+  if (full || range || scene.shots.length === 1) {
     const beds = [scene.music, ...(scene.soundtracks || [])].filter(layer => layer?.path && !layer.muted);
     if (beds.length) {
       const envelope = envelopeNow();
       post.soundtracks = beds.map(layer => ({
         name: layer.name || 'Music bed', path: layer.path,
-        keys: P.duckKeys(envelope, 0, sceneFrames(), { volume: layer.volume ?? 0.35, duck: layer.duck ?? 0.35, quiet: spans.quiet }),
+        // audio layers (an imported or recorded voice) play at their own level, as in the editor; only the music bed ducks under the voice
+        keys: layer === scene.music ? P.duckKeys(envelope, 0, sceneFrames(), { volume: layer.volume ?? 0.35, duck: layer.duck ?? 0.35, quiet: spans.quiet }) : [[0, layer.volume ?? 0.35]],
       }));
     }
   }
@@ -2513,7 +2515,7 @@ const prodCtx = () => ({
   autosaveMinutes: () => autosaveSettings().minutes, setAutosave: p => { const r = setAutosave(p); startAutosave(polCtx()); return r; },
   importAudio: () => importAudio(),
 });
-const envelopeNow = () => (audioInfo() ? audioEnvelope(scene.fps) : null);
+const envelopeNow = () => (audioInfo() ? audioEnvelope(scene.fps) : soundtrackEnvelope(scene.fps));
 async function runPreflight(thenRender) {
   const r = preflight(prodCtx(), scene, { envelope: envelopeNow(), project2d: projector(prodCtx()) });
   r.estimate = (await estimate(prodCtx(), sceneFrames())).text;

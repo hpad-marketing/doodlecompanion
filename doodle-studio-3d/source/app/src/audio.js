@@ -32,6 +32,16 @@ export function envelope(fps) {
   env = loudness(buf, fps); envKey = key;
   return env;
 }
+// the loudness of the first audio layer (scene.soundtracks) when the scene has no voice of its own
+let stEnv = null, stEnvKey = '';
+export function soundtrackEnvelope(fps) {
+  const layer = soundtrackBuffers.find(l => !l.muted && l.buffer);
+  if (!layer) return null;
+  const key = layer.path + '|' + fps;
+  if (stEnv && stEnvKey === key) return stEnv;
+  stEnv = loudness(layer.buffer, fps); stEnvKey = key;
+  return stEnv;
+}
 function loudness(b, fps) {
   const ch = b.getChannelData(0), per = b.sampleRate / fps, n = Math.ceil(b.duration * fps);
   const out = new Float32Array(n);
