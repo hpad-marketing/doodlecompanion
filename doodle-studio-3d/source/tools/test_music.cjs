@@ -9,7 +9,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); 
   const api = {
     'render-status': async () => ({ state: 'idle' }), settings: async () => ({ rendersRoot: out }),
     'write-file': async ({ path: p, data }) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, Buffer.from(data, 'base64')); written.push(p); return { path: p }; },
-    'read-audio': async ({ path: p }) => ({ data: fs.readFileSync(p).toString('base64') }),
+    'read-audio': async ({ path: p, binary }) => (binary ? fs.readFileSync(p) : { data: fs.readFileSync(p).toString('base64') }),
     'music-sounds': async () => ({ sounds: {} }),
   };
   const mcp = require('../host/mcp.cjs')({ call: js => page.evaluate(`Promise.resolve(${js})`), api });

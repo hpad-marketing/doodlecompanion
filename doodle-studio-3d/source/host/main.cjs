@@ -1,19 +1,19 @@
 // Doodle Studio 3D: the window, the local editor server and background Blender renders.
-// Separate from both installed Doodle Studio apps: its own port and profile, and it never
+// Separate from the 2D Doodle Studio: its own port (54190), its own profile, and it never
 // touches the 2D app's MCP config, ports or Assistant switch.
 const { app, BrowserWindow, dialog, ipcMain, Notification, shell, session, net, screen } = require('electron');
 // more room for the editor page's JavaScript heap (a long webcam take is several MB of keys per shot);
 // V8 caps the page near 4 GB whatever is asked, so this is the most it can have
 try { app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096'); } catch {}
 const fs = require('node:fs'), path = require('node:path');
-const PORT = 54283;
+const PORT = 54190;
 const appDir = __dirname;
 const docs = app.getPath('documents');
-const dataDir = path.join(app.getPath('appData'), 'DoodleStudio3DDrawUpdate');
+const dataDir = path.join(app.getPath('appData'), 'DoodleStudio3D');
 fs.mkdirSync(dataDir, { recursive: true });
-app.setName('Doodle Studio 3D - Draw Update');
+app.setName('Doodle Studio 3D');
 app.setPath('userData', path.join(dataDir, 'session'));
-app.setAppUserModelId('DoodleStudio3DDrawUpdate');
+app.setAppUserModelId('DoodleStudio3D');
 
 const settingsFile = path.join(dataDir, 'settings.json');
 const settings = {
@@ -25,7 +25,7 @@ const settings = {
   set(patch) { fs.writeFileSync(settingsFile, JSON.stringify({ ...settings.get(), ...patch }, null, 2)); },
 };
 
-let main = null, allowClose = false;
+let main = null, allowClose = false, updates = null;
 const icon = path.join(appDir, 'ui', 'icon.png');
 
 function atomicWrite(file, text) {
@@ -406,7 +406,7 @@ process.on('unhandledRejection', crashLog('unhandled rejection'));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (main) { if (main.isMinimized()) main.restore(); main.focus(); } });
-  ipcMain.handle('ds3d:check-updates', () => 'unavailable');
+  ipcMain.handle('ds3d:check-updates', () => updates ? updates.check(true) : 'unavailable');
   ipcMain.on('ds3d:close-window', () => { allowClose = true; main?.close(); });
   app.whenReady().then(async () => {
     // calls waiting on the editor page; if the page dies they are answered at once instead of hanging
@@ -440,7 +440,7 @@ else {
     let saved = {};
     try { saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'window.json'), 'utf8')); } catch {}
     const valid = saved.bounds && screen.getAllDisplays().some(d => saved.bounds.x < d.workArea.x + d.workArea.width && saved.bounds.x + saved.bounds.width > d.workArea.x);
-    main = new BrowserWindow({ ...(valid ? saved.bounds : { width: 1500, height: 940 }), minWidth: 900, minHeight: 600, title: 'Doodle Studio 3D - Draw Update', icon,
+    main = new BrowserWindow({ ...(valid ? saved.bounds : { width: 1500, height: 940 }), minWidth: 900, minHeight: 600, title: 'Doodle Studio 3D', icon,
       backgroundColor: '#E0A64B', show: false, autoHideMenuBar: true,
       webPreferences: { preload: path.join(appDir, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
     main.removeMenu();
@@ -454,7 +454,7 @@ else {
         const w = Math.min(f.width || 1400, wa.width), hh = Math.min(f.height || 600, wa.height);
         const on = Number.isFinite(f.left) && screen.getAllDisplays().some(d => f.left >= d.workArea.x - 20 && f.left < d.workArea.x + d.workArea.width && f.top >= d.workArea.y - 20 && f.top < d.workArea.y + d.workArea.height);
         return { action: 'allow', overrideBrowserWindowOptions: { x: on ? f.left : wa.x + Math.round((wa.width - w) / 2), y: on ? f.top : wa.y + Math.round((wa.height - hh) / 2), width: w, height: hh,
-          title: frameName === 'ds3d-panel-performance' ? 'Doodle Studio 3D - Performance' : 'Doodle Studio 3D - Draw Update', icon, backgroundColor: '#E0A64B', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } } };
+          title: frameName === 'ds3d-panel-performance' ? 'Doodle Studio 3D - Performance' : 'Doodle Studio 3D', icon, backgroundColor: '#E0A64B', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } } };
       }
       if (frameName !== 'ds3d-viewport') return { action: 'deny' };
       const primary = screen.getPrimaryDisplay(), other = screen.getAllDisplays().filter(d => d.id !== primary.id).sort((a, b) => b.workArea.width * b.workArea.height - a.workArea.width * a.workArea.height)[0];
@@ -496,6 +496,13 @@ else {
     await main.loadURL(`http://127.0.0.1:${PORT}/`);
     if (saved.maximized !== false) main.maximize();
     main.show();
+    try { updates = require('./updater.cjs')({ app, dialog, net, window: () => main, logDir: dataDir }); } catch {}
+    // update safety check: the MCP must answer initialize and list its tools
+    updates?.verify(async () => {
+      const r = await net.fetch(`http://127.0.0.1:${PORT}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, { jsonrpc: '2.0', id: 2, method: 'tools/list' }]) });
+      const j = await r.json();
+      return Array.isArray(j) && j[0]?.result?.serverInfo && (j[1]?.result?.tools || []).length > 10;
+    }).catch(() => {});
     nightlyBackup(); setInterval(nightlyBackup, 60 * 60000);
   }).catch(e => { dialog.showErrorBox('Doodle Studio 3D could not open', String(e && e.stack || e)); app.exit(1); });
   app.on('window-all-closed', () => app.quit());

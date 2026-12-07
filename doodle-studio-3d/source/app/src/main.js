@@ -3028,7 +3028,7 @@ function voiceTimelineTools(){
     button('copy','copy','Ctrl+C · Copy selected voice audio.',!source||!range),
     button('paste','paste','Ctrl+V · Overwrite from the playhead. Later timing stays fixed.',!voiceClipboard||comparing),
     button('trim','range','Keep selected voice in this shot; silence the rest of this shot.',!source||!range||comparing),
-    timelineIcon('trash','Ripple delete voice · cut the selection out and close the gap: the voice, keys, captions and markers after it all move up, and the shot gets shorter.',()=>{voiceSelection&&audioCutRun({ripple:true}).then(r=>{if(r){voiceSelection=null;drawTracks();}});},{disabled:locked||!range||comparing}),
+    timelineIcon('trash','Ripple delete voice · cut the selection out and close the gap: the voice, keys, captions and markers after it all move up, and the shot gets shorter.',()=>{voiceSelection&&audioCutRun({ripple:true}).then(r=>{if(r){voiceSelection=null;drawTracks();}});},{disabled:locked||!range||comparing,'aria-label':'Ripple delete voice'}),
     h('button',{disabled:locked||!source,'aria-label':'Select all voice',onclick:()=>{voiceFocus=true;voiceSelection={shotUid:project.uid,from:0,to:project.length/scene.fps};syncVoiceRange();updateVoiceSelection();buildTimelineTools();}},'Select all'),
     h('button',{disabled:locked||!range,'aria-label':'Clear voice selection',onclick:()=>{voiceSelection=null;updateVoiceSelection();buildTimelineTools();}},'Clear'),
     h('output',{'aria-label':'Voice selection',class:'voice-selection-readout'},voiceSelectionText()),h('span',{class:'voice-edit-timing'},voiceEditBusy?'Saving edit…':voiceEditNotice||'Right-click the waveform for silence and ripple audio.'));

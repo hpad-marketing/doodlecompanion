@@ -34,7 +34,7 @@ start({ root: path.join(__dirname, '..', 'app'), statics: { lib: libDir, models:
   'pick-image': () => ({ path: process.env.DS3D_IMAGE || null }), 'read-image': ({ path: p }) => ({ data: fs.readFileSync(p).toString('base64'), type: /png$/i.test(p) ? 'image/png' : 'image/jpeg' }),
   'read-svg': ({ path: p }) => ({ text: fs.readFileSync(p, 'utf8') }),
   'pick-video': () => ({ path: process.env.DS3D_VIDEO || null }), 'ref-video': ({ path: p }) => start.registerRef(p),
-  'pick-audio': () => ({ path: process.env.DS3D_AUDIO || null }), 'read-audio': ({ path: p }) => ({ data: fs.readFileSync(p).toString('base64') }),
+  'pick-audio': () => ({ path: process.env.DS3D_AUDIO || null }), 'read-audio': ({ path: p, binary }) => (binary ? fs.readFileSync(p) : { data: fs.readFileSync(p).toString('base64') }),
   'render-estimate': () => ({ full: 2.5, preview: 0.6 }), 'sleep-when-done': ({ on }) => { fs.writeFileSync(path.join(out, 'sleep.json'), JSON.stringify({ on })); return { on }; },
   'pick-scenes': () => ({ scenes: [] }),
   health: ({ audio = [] }) => ({ blender: null, library: { dir: 'lib', found: true }, renders: { root: out, writable: true }, disk: { freeGB: 3 }, mcp: { ok: true, port: 54190 }, audioMissing: audio.filter(a => !fs.existsSync(a)).map(a => path.basename(a)), cacheGB: 0.01 }),
