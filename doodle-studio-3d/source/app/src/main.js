@@ -7,14 +7,15 @@ import { Viewport } from './viewport.js';
 import { cameraPresetsPanel, bindCameraPresets } from './camera-presets.js';
 import { carouselPanel, bindOverlay, finishCarousel, carouselOf, exportCarousel, SIZES, KINDS, TAILS } from './carousel.js';
 import { TRACK_IDS } from './rig.js';
-import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
+import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, locationSpans, locationsUsed, setLocation, removeLocation, MAX_LOCATIONS, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
 import { autosaveSettings, setAutosave, startAutosave, autosaveNow, offerRecovery, saveVersion, versionsDialog, commandSearch, addMarker, markerEls, chime, diskOk, toggleFps, fpsTick, fpsText } from './polish.js';
 import { breakdown, overlap, simplify, loopCheck, makeLoop, retime, view3, drawOnion, setSilhouette, setMirror, FILTERS, filterIds, playblast } from './animtools.js';
-import { loadAudio, loadMusic, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, playSamples } from './audio.js';
+import { loadAudio, loadMusic, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, decode16k, playSamples } from './audio.js';
 import { retention, chapters, loopBack, gags, bibleDialog } from './storytime.js';
 import { libraryRows, libraryInfo, loadLibrary, useItem, setStage, removeItem, CHARACTERS, CATEGORIES, EXTRA } from './library.js';
 import { idleOf, IdlePreview, IDLE_DEFAULT, IDLE_RANGE } from './idle.js';
 import { modal, historyDialog, claude, changeLogDialog, presets, presetsDialog, applyPreset, estimate, preflight, recordModeratorPass, projector, preflightDialog, batchDialog, runBatch, health, fix as healthFix, healthDialog, pack, cacheDialog } from './production.js';
+import { createHistory } from './undo.js';
 import { keys as myKeys, comboOf, cmdId, hotkeyDialog, layouts, saveLayout, useLayout, restoreLastLayout, bindResizers, popOut, popOpen, popDraw, popSizeNow, noteRun, toggleFav, recentIds, isFav, quickbar, snap, snapValue, perf, heavy, STATUS, statusOf, setStatus, nextStatus, TEMPLATES, fromTemplate, templateDialog, drawNote, showNotes, detectBeats, splitShotAt, splitBySentences } from './workflow.js';
 import * as A2 from './animtools2.js';
 import { openWebcam, stopWebcam, webcamSession } from './webcam.js';
@@ -45,7 +46,7 @@ import * as MUSE from './music/engine.js';
 import * as MUSS from './music/song.js';
 import * as RP from './ripple.js';
 import { musicTool } from './music/tool.js';
-import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, itemsPanel, libUi, glyphOf, motionPicker } from './libview.js';
+import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture } from './libview.js';
 
 const $ = s => document.querySelector(s) || DOCK.query(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -77,7 +78,7 @@ const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/s
 
 // ---------------------------------------------------------------- state
 let data, view, scene = newScene(), project = bindShot(scene, scene.shots[0]), frame = 0, playing = false, tab = 'pose', part = 'whole';
-let autoKey = true, selected = null, undoStack = [], redoStack = [], filePath = null, dirty = false;
+let autoKey = true, selected = null, filePath = null, dirty = false;
 const preview = {};   // unkeyed changes while Auto is off
 let webcamMotionOverlay = null;
 let webcamAudioRecording = false;
@@ -159,12 +160,18 @@ function toast(msg, ms = 2200) {
 // ---------------------------------------------------------------- undo
 // each entry is the scene before a change, with a name for the Undo history panel
 let nextLabel = null;
-const entry = label => ({ json: JSON.stringify(scene), label: label || nextLabel || 'Edit', at: Date.now() });
-function pushUndo(label) { undoStack.push(entry(label)); if (undoStack.length > 200) undoStack.shift(); redoStack = []; dirty = true; }
-function restore(e) { useScene(migrate(JSON.parse(e.json))); }
-function undo() { if (!undoStack.length) return; const e = undoStack.pop(); redoStack.push({ ...entry(e.label) }); restore(e); }
-function redo() { if (!redoStack.length) return; const e = redoStack.pop(); undoStack.push(entry(e.label)); restore(e); }
-function jumpTo(i) { while (undoStack.length > i) undo(); }
+// undo.js: per-shot snapshots that share unchanged shots, capped by memory. Inside one MCP call
+// every push joins one step, however many edits the call makes.
+const hist = createHistory(() => scene);
+function pushUndo(label) {
+  const l = label || nextLabel || 'Edit';
+  hist.push(mcpCall ? 'Claude: ' + mcpCall.tool.replace(/_/g, ' ') : l, mcpCall ? 'mcp:' + mcpCall.id : null);
+  dirty = true;
+}
+function restore(sc) { if (sc) useScene(migrate(sc)); }
+function undo() { restore(hist.undo()); }
+function redo() { restore(hist.redo()); }
+function jumpTo(i) { while (hist.length > i) undo(); }
 
 // ---------------------------------------------------------------- scene and shots (same model as the 2D app)
 function useScene(sc) {
@@ -255,7 +262,7 @@ function setInk(key, value, save) {
 }
 const selectedLightTarget = () => { const s = stage?.selected; return s?.type === 'bunny' ? 'lead' : s?.type === 'item' ? 'item:' + s.index : null; };
 function liveStage() {
-  const st = stageOf(scene, project);
+  const st = stageOf(scene, project, frame);
   if (litPreview) st.lighting = litPreview;
   if (inkPreview && !inkPreview.id.startsWith('item:')) st.inks = { ...(st.inks || {}), [inkPreview.id === 'lead' ? '@lead' : inkPreview.id.slice(6)]: inkPreview.value };
   return st;
@@ -1024,7 +1031,7 @@ async function reelBuild(pl, { voice = 'babble', force = false } = {}) {
     const sec = bbSpeak(b.text, bbVoiceFor(ch, {}, b.voice)).seconds;
     return Math.max(b.frames, 6 + Math.ceil(sec * fps) + Math.round(fps * 0.5));
   }));
-  filePath = null; undoStack = []; redoStack = []; frame = 0;
+  filePath = null; hist.clear(); frame = 0;
   const sc = newScene(pl.name);
   sc.fps = fps; sc.width = 1080; sc.height = 1920; sc.character = lead; sc.shots = [];
   if (pl.template) sc.template = pl.template;
@@ -1423,7 +1430,7 @@ const POSE_PART_NAMES = { face: 'Face', hands: 'Hands', ears: 'Ears', upper: 'Up
 const anim2Ctx = () => ({
   ...animCtx(), range, current, character, label: id => LABEL[id] || id, trackIds: () => BUNNY_IDS.concat(FACE_IDS),
   putPose: v => putPose(Object.fromEntries(Object.entries(v).filter(([id]) => BUNNY_IDS.includes(id) || FACE_IDS.includes(id)))),
-  popUndo: () => undoStack.pop(), selectKey: (id, f) => { selected = { id, f }; },
+  popUndo: () => hist.pop(), selectKey: (id, f) => { selected = { id, f }; },
 });
 const pathKeys = () => new Set((pathWhat === 'head' ? ['headYaw', 'headNod', 'rot', 'headForward'] : A2.LIMB[pathWhat].ids).flatMap(id => (project.tracks[id] || []).map(k => k.f)));
 function showPath(what) {
@@ -2069,7 +2076,7 @@ const wfCtx = () => ({
     const t = TEMPLATES.find(x => x.id === id);
     if (!t) throw Error('No template ' + id + '. Templates: ' + TEMPLATES.map(x => x.id).join(', '));
     if (dirty && !confirm('Start a new scene from this template? Unsaved changes are lost (the autosave keeps a copy).')) return null;
-    filePath = null; undoStack = []; redoStack = []; dirty = true; frame = 0;
+    filePath = null; hist.clear(); dirty = true; frame = 0;
     const sc = fromTemplate(t, newScene(t.name.replace(/ \(.*/, '')));
     useScene(sc);
     return { template: t.id, shots: sc.shots.map(x => ({ code: x.code, label: x.label, length: x.length })) };
@@ -2122,12 +2129,13 @@ function showFrame(s, f) {
 }
 const prodCtx = () => ({
   h, api, toast, view: () => view, scene: () => scene, project: () => project, frame: () => frame, file: () => filePath, showFrame, valueAt,
-  pushUndo, history: () => undoStack.map(e => ({ label: e.label, at: e.at })), jumpTo,
+  pushUndo, history: () => hist.list(), jumpTo,
   setLabel: l => { nextLabel = l; },
   replaceScene: sc => { useScene(migrate(sc)); dirty = true; },
   changed: lengthToo => { dirty = true; if (lengthToo) { layout(); buildTimelineTools(); } apply(); drawTracks(); buildPanel(); updateHud(); },
   rebuild: () => buildPanel(),
   envelope: () => envelopeNow(),
+  partsFor: (sc, s, base) => renderParts(s, base, sc),
   bridgeFor: (sc, s) => toBridgeShot(bindShot(sc, s), ALL_IDS(), data.face.faces, sc.character || 'bunny', stageOf(sc, s), materialsOf(sc, s)),
   autosaveMinutes: () => autosaveSettings().minutes, setAutosave: p => { const r = setAutosave(p); startAutosave(polCtx()); return r; },
   importAudio: () => importAudio(),
@@ -2139,10 +2147,10 @@ async function runPreflight(thenRender) {
   preflightDialog(prodCtx(), r, () => renderScene(false, true));
   return r;
 }
-window.ds3dClaude = { begin: (tool, n, force, args) => { mcpCall = { force: !!force }; macroRec.tool(tool, args, frame); claude.begin(prodCtx(), tool, n); }, end: (n, failed) => { mcpCall = null; claude.end(prodCtx(), n, failed); updateHud(); } };
+window.ds3dClaude = { begin: (tool, n, force, args) => { mcpCall = { force: !!force, tool, id: ++mcpSeq }; macroRec.tool(tool, args, frame); claude.begin(prodCtx(), tool, n); }, end: (n, failed) => { mcpCall = null; claude.end(prodCtx(), n, failed); updateHud(); } };
 // during a Claude (MCP) call nothing may open a blocking dialog: a yes/no needs force: true
 // in the call, a typed answer has to come in the call's arguments, and alerts become toasts
-let mcpCall = null;
+let mcpCall = null, mcpSeq = 0;
 const nativeConfirm = window.confirm.bind(window), nativePrompt = window.prompt.bind(window), nativeAlert = window.alert.bind(window);
 window.confirm = msg => { if (!mcpCall) return nativeConfirm(msg); if (mcpCall.force) return true; throw Error(`Needs a yes first: "${msg}" Ask the user, then repeat the call with force: true.`); };
 window.prompt = (msg, def) => { if (!mcpCall) return nativePrompt(msg, def); throw Error(`This step asks for typed input ("${msg}"). Pass the value in the tool's arguments instead.`); };
@@ -2153,7 +2161,7 @@ const polCtx = () => ({
   h, api, toast, pushUndo, goto, scene: () => scene, project: () => project, frame: () => frame, file: () => filePath, dirty: () => dirty, recentIds, isFav, cmdId, toggleFav, refreshQuickbar,
   changed: () => { dirty = true; drawTracks(); updateHud(); },
   status: t => { const el = $('#status'); if (el) el.textContent = t; },
-  restore: (p, file, f) => { undoStack = []; redoStack = []; filePath = file || null; frame = f | 0; useScene(migrate(p)); dirty = true; updateHud(); },
+  restore: (p, file, f) => { hist.clear(); filePath = file || null; frame = f | 0; useScene(migrate(p)); dirty = true; updateHud(); },
   commands: () => [
     ...menus().flatMap(([group, items]) => items.filter(i => i !== '-').map(([label, run, key]) => ({ group, label, run, key }))),
     ...TABS.map(([id, name]) => ({ group: 'Panel', label: `Open the ${name} tab`, run: () => { tab = id; buildTabs(); buildPanel(); layout(); } })),
@@ -2506,7 +2514,7 @@ async function blocksAct(a = {}) {
       const l = L(), f = a.frame ?? frame;
       pushUndo('Cut block');
       try { if (l.kind === 'bubble') BU.split(l.d.id, f); else if (l.kind === 'char') BK.split(l.owner, len, f); else BK.splitDrawing(project, l.index, f, len, () => 'dr' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36)); }
-      catch (e) { undoStack.pop(); throw e; }
+      catch (e) { hist.pop(); throw e; }
       blocksChanged(); return blocksAct({ action: 'list' });
     }
     case 'move': {
@@ -2670,8 +2678,7 @@ async function transcribeAct(a = {}) {
   if (stt.busy) throw Error('Already transcribing');
   stt.busy = true; stt.status = 'Getting ready…'; audioPanelRefresh();
   try {
-    const d = await decodeChannels(api, path);
-    const r = await STT.transcribe(STT.to16k(d.channels, d.sr), { language: a.language || stt.language, onStatus: t => { stt.status = t; toast(t); const n = document.querySelector('#stt-status'); if (n) n.textContent = t; } });
+    const r = await STT.transcribe(await decode16k(api, path), { language: a.language || stt.language, onStatus: t => { stt.status = t; toast(t); const n = document.querySelector('#stt-status'); if (n) n.textContent = t; } });
     pushUndo('Transcribe'); scene.transcript = r; dirty = true;
     toast(`Transcribed ${r.words.length} words`, 4000);
     return { text: r.text, words: r.words.length };
@@ -2967,7 +2974,7 @@ function bindViewport() {
     if (!drag) return;
     const was = drag;
     drag = null; cv.classList.remove('dragging');
-    if (!was.moved) { undoStack.pop(); if (!cancel && !was.ik) canvasClick(was.x, was.y, e); }
+    if (!was.moved) { hist.pop(); if (!cancel && !was.ik) canvasClick(was.x, was.y, e); }
     drawTracks();
   };
   cv.addEventListener('pointerup', e => end(e, false));
@@ -3240,6 +3247,7 @@ function drawTracks() {
   voiceLane.classList.add('voice-recording-lane');voiceLane.setAttribute('aria-label','Main voice waveform');
   voiceLane.append(h('div',{id:'voice-time-selection',hidden:true,'aria-hidden':'true'}));bindVoiceSelection(voiceLane);
   rows.push(h('div',{class:'trow audio main-voice-row'},h('div',{class:'tname'},'Voice',h('button',{'aria-label':'Microphone input settings',onclick:()=>setTab('audio','record')},'Input…')),voiceLane));
+  rows.push(locationRow(ppf, lane));
   const wantMusic = scene.music?.fromSong ? null : scene.music?.path || null;
   if (wantMusic !== (musicInfo()?.path || null)) loadMusic(api, wantMusic, scene.music?.volume).then(() => drawTracks()).catch(() => {});
   const bed = musicInfo() && waveform(scene.fps, sceneStart(), project.length, ppf, true);
@@ -3329,6 +3337,73 @@ function restoreRows(ids) {
   if (!scene.hiddenTracks.length) delete scene.hiddenTracks;
   dirty = true; drawTracks();
   toast('Back on the timeline: ' + ids.map(id => LABEL[id] || id).join(', '));
+}
+// ---------------------------------------------------------------- the Location row
+// One row under the voice, the same in every workspace: the shot's set over time. Each block is one
+// location; drag the left edge of a block to move its cut, right-click for cut / change / remove, or
+// use + to cut at the playhead. At most MAX_LOCATIONS sets per scene; the 3D view and renders follow it.
+const LOC_TONES = [['#E0A64B', '#1F1F1D'], ['#1F1F1D', '#F3D08E'], ['#F3D08E', '#1F1F1D'], ['#8A6A2E', '#F3D08E']];
+const setRows = () => libraryRows().filter(r => r.category === 'set');
+const roomOfRow = r => r.data?.room || r.id.replace(/^set-/, '');
+const setName = id => (id ? setRows().find(r => roomOfRow(r) === id)?.name || id : 'No set');
+function locationPicker(f, title = 'Cut to a location') {
+  const used = locationsUsed(scene), full = used.length >= MAX_LOCATIONS, rows = setRows();
+  const pick = id => { try { locationAct({ action: 'set', set: id, frame: f }); toast(`${setName(id)} from ${(f / scene.fps).toFixed(2)} s`); } catch (e) { toast(e.message, 6000); } };
+  modal(prodCtx(), title, close => {
+    const q = h('input', { type: 'search', placeholder: 'Find a set, e.g. cafe, kitchen, office', 'aria-label': 'Find a set' });
+    const grid = h('div', { class: 'libx-grid', style: 'grid-template-columns:repeat(auto-fill,minmax(104px,1fr));max-height:52vh;overflow:auto' });
+    const card = (r, on) => h('button', { class: 'libx-card', 'aria-pressed': String(on), disabled: !on && full, title: !on && full ? `This scene already uses ${MAX_LOCATIONS} locations: reuse one of them` : `${r.name}${r.sub ? ' · ' + r.sub : ''}`, onclick: () => { close(); pick(roomOfRow(r)); } },
+      h('span', { class: 'pic' }, libPicture(h, r)), h('span', {}, r.name), h('small', {}, on ? 'in this scene' : r.sub || ''));
+    const fill = () => {
+      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = r => words.every(w => (r.name + ' ' + (r.sub || '') + ' ' + (r.tags || []).join(' ') + ' ' + roomOfRow(r)).toLowerCase().includes(w));
+      const mine = used.map(id => rows.find(r => roomOfRow(r) === id) || { id: 'set-' + id, name: id, data: { room: id } });
+      grid.replaceChildren(...mine.filter(hit).map(r => card(r, true)), ...rows.filter(r => !used.includes(roomOfRow(r)) && hit(r)).map(r => card(r, false)),
+        ...(rows.length ? [] : [h('p', { class: 'hint' }, 'The library is still loading, or no Doodle Library folder is set (Render › Blender, autosave & cache).')]));
+    };
+    q.addEventListener('input', fill); fill(); setTimeout(() => q.focus());
+    return [h('p', { class: 'hint' }, `From ${(f / scene.fps).toFixed(2)} s in ${project.code}. This scene uses ${used.length} of ${MAX_LOCATIONS} locations${used.length ? ': ' + used.map(setName).join(', ') : ''}.`), q, grid,
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: close }, 'Cancel'))];
+  });
+}
+function locationRow(ppf, lane) {
+  const spans = locationSpans(scene, project), used = locationsUsed(scene), cuts = project.locations || [];
+  const tone = id => LOC_TONES[Math.max(0, used.indexOf(id)) % LOC_TONES.length];
+  const ln = lane(spans.map(sp => {
+    const [bg, fg] = tone(sp.set), cut = cuts.find(c => c.f === sp.from && sp.from > 0);
+    const el = h('div', { class: 'loc-span', style: `position:absolute;top:2px;bottom:2px;left:${sp.from * ppf}px;width:${Math.max(2, (sp.to - sp.from) * ppf - 1)}px;background:${sp.set ? bg : 'transparent'};color:${sp.set ? fg : 'inherit'};border:1px ${sp.set ? 'solid' : 'dashed'} #1F1F1D;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:11px;line-height:18px;padding:0 6px;box-sizing:border-box;cursor:pointer`,
+      title: `${setName(sp.set)}: ${(sp.from / scene.fps).toFixed(2)}–${(sp.to / scene.fps).toFixed(2)} s. Click to go there, right-click to change it${cut ? ', drag the left edge to move the cut' : ''}.` }, setName(sp.set));
+    el.addEventListener('pointerdown', e => { if (e.button === 0 && !e.target.classList.contains('loc-edge')) { e.stopPropagation(); goto(sp.from); } });
+    el.addEventListener('contextmenu', e => {
+      e.preventDefault(); e.stopPropagation();
+      const at = Math.max(0, Math.min(project.length - 1, Math.round(sp.from + (e.clientX - el.getBoundingClientRect().left) / ppf)));
+      ctxMenu(e, [[`Cut to a location here (${(at / scene.fps).toFixed(2)} s)…`, () => locationPicker(at)], [`Change this block (${setName(sp.set)})…`, () => locationPicker(sp.from, 'Change this location')],
+        ...(cut ? [['Remove this cut', () => { try { locationAct({ action: 'remove', frame: cut.f }); } catch (er) { toast(er.message, 5000); } }]] : []),
+        ...(cuts.length ? ['-', ['Clear every location cut in this shot', () => locationAct({ action: 'clear' })]] : [])]);
+    });
+    if (cut) {
+      const edge = h('div', { class: 'loc-edge', title: 'Drag to move this cut', style: 'position:absolute;left:0;top:0;bottom:0;width:6px;cursor:ew-resize;background:rgba(31,31,29,.35)' });
+      edge.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        const w = DOCK.winOf(edge), x0 = e.clientX, f0 = cut.f, lo = (cuts.filter(c => c.f < f0).at(-1)?.f ?? 0) + 1, hi = (cuts.find(c => c.f > f0)?.f ?? project.length) - 1;
+        let moved = false;
+        const mv = ev => {
+          if (!ev.buttons) return up();
+          const nf = Math.max(lo, Math.min(hi, Math.round(f0 + (ev.clientX - x0) / ppf)));
+          if (nf === cut.f) return;
+          if (!moved) { pushUndo('Move location cut'); moved = true; }
+          cut.f = nf; el.style.left = nf * ppf + 'px'; dirty = true; goto(nf);
+        };
+        const up = () => { w.removeEventListener('pointermove', mv); w.removeEventListener('pointerup', up); w.removeEventListener('pointercancel', up); if (moved) { apply(); drawTracks(); } };
+        w.addEventListener('pointermove', mv); w.addEventListener('pointerup', up); w.addEventListener('pointercancel', up);
+      });
+      el.append(edge);
+    }
+    return el;
+  }));
+  ln.style.position = 'relative';
+  const add = h('button', { class: 'icon', 'aria-label': 'Cut to a location at the playhead', title: `Cut to another location at the playhead (up to ${MAX_LOCATIONS} per scene)`, style: 'margin-left:6px;padding:0 6px', onclick: e => { e.stopPropagation(); locationPicker(frame); } }, '+');
+  return h('div', { class: 'trow location-row', style: 'height:24px' }, h('div', { class: 'tname', title: 'Where the shot takes place over time. Cut between up to 4 sets in one scene without splitting the voice or the animation.' }, h('span', { class: 'tn' }, 'Location'), add), ln);
 }
 function ctxMenu(e, items) {
   const d = e.target.ownerDocument;
@@ -3481,7 +3556,7 @@ function keyEl(id, k, ppf) {
         if (nf !== k.f && !tr[id].some(o => o !== k && o.f === nf)) { k.f = nf; tr[id].sort((a, b) => a.f - b.f); selected.f = nf; moved = true; el.style.left = `${nf * ppf + 2}px`; }
       } else if (group.some(g => g.k.f !== g.f0 + d)) { for (const g of group) g.k.f = g.f0 + d; moved = true; selected.f = k.f; scheduleTracks(); }
     };
-    const up = () => { w.removeEventListener('pointermove', mv); w.removeEventListener('pointerup', up); if (group.length > 1) settleKeys(group); if (!moved) undoStack.pop(); goto(k.f); drawTracks(); };
+    const up = () => { w.removeEventListener('pointermove', mv); w.removeEventListener('pointerup', up); if (group.length > 1) settleKeys(group); if (!moved) hist.pop(); goto(k.f); drawTracks(); };
     w.addEventListener('pointermove', mv); w.addEventListener('pointerup', up);
   });
   return el;
@@ -3627,7 +3702,7 @@ function tick(t) {
 }
 
 // ---------------------------------------------------------------- files
-function newShot() { if (dirty && !confirm('Discard unsaved changes?')) return; filePath = null; undoStack = []; redoStack = []; dirty = false; frame = 0; useScene(newScene()); }
+function newShot() { if (dirty && !confirm('Discard unsaved changes?')) return; filePath = null; hist.clear(); dirty = false; frame = 0; useScene(newScene()); }
 async function saveShot(as, auto = false) {
   if(timelineTake&&['recording','saving'].includes(timelineTake.phase)){if(!auto)toast('Stop recording and let the take finish saving before saving the scene.',5000);return null;}
   try {
@@ -3641,7 +3716,7 @@ async function openShot() {
   try {
     const r = await api('open', {});
     if (!r.project) return;
-    filePath = r.path; undoStack = []; redoStack = []; dirty = false; frame = 0; useScene(migrate(r.project));
+    filePath = r.path; hist.clear(); dirty = false; frame = 0; useScene(migrate(r.project));
   } catch (e) { toast('Could not open: ' + e.message, 4000); }
 }
 async function exportBridge() {
@@ -3651,6 +3726,46 @@ async function exportBridge() {
 const ALL_IDS = () => BUNNY_IDS.concat(FACE_IDS, CAM_IDS);
 const character = () => scene.character || 'bunny';
 const bridge = s => toBridgeShot(s, ALL_IDS(), data.face.faces, character(), stageOf(scene, s), materialsOf(scene, s));
+// a shot that cuts between locations renders as one part per location: every part carries the whole
+// shot (so keys, items, co-stars and audio stay in step) and Blender renders only its frame range
+function renderParts(s, base, sc = scene) {
+  const spans = locationSpans(sc, s);
+  if (spans.length < 2) return [base];
+  return spans.map((p, k) => ({ ...base, code: k ? `${base.code}-${k + 1}` : base.code, range: [p.from + 1, p.to], shot: { ...base.shot, stage: stageOf(sc, s, p.from) } }));
+}
+// the Location row's MCP tool: list, set, remove, clear, cuts (replace a shot's cuts)
+function locationAct(a = {}) {
+  const row = id => libraryRows().find(r => r.category === 'set' && (r.data?.room === id || r.id === id || r.id === 'set-' + id));
+  const sets = () => libraryRows().filter(r => r.category === 'set').map(r => r.data?.room || r.id.replace(/^set-/, ''));
+  const known = id => { if (!sets().length) return id; const r = row(id); if (!r) throw Error(`No set "${id}" in the library. Sets: ${sets().join(', ')}`); return r.data?.room || r.id.replace(/^set-/, ''); };
+  const at = () => {
+    if (a.seconds != null) {   // scene time, e.g. from the transcript: find the shot it falls in
+      let g = Math.round(Number(a.seconds) * scene.fps), i = 0;
+      while (i < scene.shots.length - 1 && g >= scene.shots[i].length) { g -= scene.shots[i].length; i++; }
+      return { i, f: Math.min(g, scene.shots[i].length - 1) };
+    }
+    return { i: shotIndex(a.shot), f: a.frame ?? frame };
+  };
+  const view = () => ({ max: MAX_LOCATIONS, used: locationsUsed(scene), shots: scene.shots.map((s, i) => ({ shot: i, code: s.code, base: stageOf(scene, s).set || null, cuts: (s.locations || []).map(c => ({ frame: c.f, seconds: +(c.f / scene.fps).toFixed(3), set: c.set })), spans: locationSpans(scene, s) })) });
+  const act = a.action || 'list';
+  if (act === 'list') return view();
+  if (act === 'sets') return { sets: sets(), used: locationsUsed(scene), max: MAX_LOCATIONS };
+  const { i, f } = at(), s = scene.shots[i];
+  if (act === 'set') { const set = known(a.set); pushUndo('Location: ' + set); setLocation(scene, s, f, set); }
+  else if (act === 'remove') { pushUndo('Remove location cut'); removeLocation(s, Math.round(a.frame ?? f)); }
+  else if (act === 'clear') { if (s.locations) { pushUndo('Clear location cuts'); delete s.locations; } }
+  else if (act === 'cuts') {
+    if (!Array.isArray(a.cuts)) throw Error('cuts: [{ frame (or seconds, within the shot), set }]');
+    const was = s.locations;
+    pushUndo('Location cuts');
+    delete s.locations;
+    try { for (const c of a.cuts) setLocation(scene, s, c.frame ?? Math.round(Number(c.seconds) * scene.fps), known(c.set)); }
+    catch (e) { if (was) s.locations = was; else delete s.locations; throw e; }
+  } else throw Error('action must be list, sets, set, remove, clear or cuts');
+  dirty = true;
+  if (i === scene.active) { apply(); drawTracks(); }
+  return view().shots[i];
+}
 const idleNow = () => idleFor(project, data.face.faces, character());
 // a 360 shot renders equirectangular (2:1), so the joined video takes its size
 const frameSize = shots => { const w = shots.map(s => s.powers?.pano360).find(Boolean); return w ? { width: w, height: w / 2, pano360: true } : { width: scene.width, height: scene.height }; };
@@ -3660,7 +3775,12 @@ async function render(still = false, preview = false, stillFrame = null, previz 
   scene.name = $('#shot-name').value || scene.name;
   try {
     const post = still ? null : await buildPost([scene.active], false);
-    const r = await api('render', { name: scene.name, code: project.code, still: still ? (stillFrame ?? frame) + 1 : null, preview, audio: project.audio?.path || null, shot: previz ? { ...bridge(project), previz: true } : bridge(project), fps: scene.fps, ...frameSize([project]), post });
+    const one = previz ? { ...bridge(project), previz: true } : bridge(project);
+    if (still) one.stage = stageOf(scene, project, stillFrame ?? frame);   // a still shows the location of its frame
+    const parts = still ? [] : renderParts(project, { code: project.code, audio: null, shot: one });
+    const r = parts.length > 1
+      ? await api('render-scene', { name: `${scene.name} ${project.code}`, fps: scene.fps, ...frameSize([project]), audio: project.audio?.path || null, preview, shots: parts, post })
+      : await api('render', { name: scene.name, code: project.code, still: still ? (stillFrame ?? frame) + 1 : null, preview, audio: project.audio?.path || null, shot: one, fps: scene.fps, ...frameSize([project]), post });
     toast(r.message || 'Render started');
     pollRender();
     return r;
@@ -3672,7 +3792,7 @@ async function renderScene(preview = false, checked = false, previz = false) {
   if (!preview && !(await diskOk(polCtx(), 10))) return null;
   scene.name = $('#shot-name').value || scene.name;
   try {
-    const shots = scene.shots.map(s => ({ code: s.code, audio: s.audio?.path || null, shot: previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s)) }));
+    const shots = scene.shots.flatMap(s => renderParts(s, { code: s.code, audio: s.audio?.path || null, shot: previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s)) }));
     const post = await buildPost(scene.shots.map((_, i) => i), true);
     const r = await api('render-scene', { name: scene.name, fps: scene.fps, ...frameSize(scene.shots), audio: scene.audio?.path || null, preview, shots, post });
     toast(r.message || 'Scene render started');
@@ -3989,6 +4109,10 @@ function loop() {
       if (tab === 'library') buildPanel();
       return r;
     },
+    location: a => locationAct(a),
+    undoStats: () => ({ ...hist.sizes(), bytes: hist.bytes(), changeLog: claude.list().length }),
+    // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
+    renderPartsPreview: () => renderParts(project, { code: project.code, audio: null, shot: bridge(project) }).map(x => ({ code: x.code, range: x.range || null, set: x.shot.stage?.set || null, frames: x.shot.frames.length })),
     setStage(patch, shotOnly) {
       const bad = Object.keys(patch).filter(k => !['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet'].includes(k));
       if (bad.length) throw Error('Unknown stage keys: ' + bad.join(', '));
@@ -4084,7 +4208,7 @@ function loop() {
       if (a.character) sc.character = String(a.character);
       if (a.width && a.height) { sc.width = Number(a.width); sc.height = Number(a.height); }
       if (a.fps) sc.fps = Number(a.fps);
-      filePath = null; undoStack = []; redoStack = []; dirty = false; frame = 0;
+      filePath = null; hist.clear(); dirty = false; frame = 0;
       useScene(sc);
       return this.state();
     },
@@ -4092,7 +4216,7 @@ function loop() {
       if (!file) throw Error('Give the path of a .ds3d scene inside the renders folder');
       if (dirty && !confirm('Open another scene? Unsaved changes are lost (the autosave keeps a copy).')) return null;
       const r = await api('open-file', { file });
-      filePath = r.path; undoStack = []; redoStack = []; dirty = false; frame = 0;
+      filePath = r.path; hist.clear(); dirty = false; frame = 0;
       useScene(migrate(r.project));
       return { path: filePath, ...this.state() };
     },
@@ -4216,7 +4340,7 @@ function loop() {
       const c = prodCtx();
       const out = {
         history: () => c.history().map((e, i) => ({ index: i, label: e.label, at: new Date(e.at).toISOString() })),
-        undo_to: () => { if (a.index == null) throw Error('index from history'); jumpTo(Number(a.index)); return { undoLeft: undoStack.length }; },
+        undo_to: () => { if (a.index == null) throw Error('index from history'); jumpTo(Number(a.index)); return { undoLeft: hist.length }; },
         presets: () => presets(),
         preset: () => applyPreset(c, a.name),
         preflight: () => { const r = preflight(c, scene, { envelope: envelopeNow(), project2d: projector(c) }); return { ok: r.ok, checks: r.checks }; },

@@ -124,6 +124,9 @@
   ],
   "remove_item": [
    "index"
+  ],
+  "location": [
+   "action"
   ]
  }
 }

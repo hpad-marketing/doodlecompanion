@@ -1,5 +1,5 @@
 // Ripple delete on the scene voice: drag across the Voice row, press Delete, and the stretch is
-// cut out with the gap closed. Keys, markers, items, captions, Babble lines and transcript words
+// cut out with the gap closed (the Ripple delete button beside the voice tools). Keys, markers, items, captions, Babble lines and transcript words
 // after it slide left, the shot gets shorter, the voice file gets shorter, and Ctrl+Z puts it all
 // back. Shift+Delete leaves silence and moves nothing. Run: node tools/test_ripple.cjs
 const { spawn } = require('child_process'), path = require('path'), fs = require('fs');
@@ -48,20 +48,20 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   await p.evaluate(f => ds3d.importAudio(f), wav);
   await p.waitForSelector('#tracks .trow.audio canvas.wave', { timeout: 8000 });
   await p.evaluate(() => { ds3d.setValues({ armL: 10 }, 0, true); ds3d.setValues({ armL: 60 }, 80, true); ds3d.addMarker(84, 'after'); });
-  await p.locator('#tracks .voice-lane').first().scrollIntoViewIfNeeded().catch(() => {});
+  await p.locator('#tracks .voice-recording-lane').first().scrollIntoViewIfNeeded().catch(() => {});
   const st0 = await p.evaluate(() => ds3d.state());
   const len0 = st0.shots[st0.shots.findIndex(s => s.active)].length;
   // drag across 1.5 s .. 2.5 s on the Voice row
-  const lane = p.locator('#tracks .trow.audio .voice-lane').first();
+  const lane = p.locator('#tracks .trow.audio .voice-recording-lane').first();
   // the timeline redraws once the voice has loaded: measure the lane after it settles
   await p.waitForTimeout(800);
   let box = null;
   for (let i = 0; i < 40 && !box; i++) { box = await lane.boundingBox().catch(() => null); if (!box) await p.waitForTimeout(250); }
-  if (!box) { console.log('FAIL the Voice row never showed:', await p.evaluate(() => { const l = document.querySelector('#tracks .voice-lane'); if (!l) return 'no lane'; const r = l.getBoundingClientRect(); return JSON.stringify([r.x, r.y, r.width, r.height, getComputedStyle(l).display, document.querySelector('#tracks')?.getBoundingClientRect().height]); })); throw Error('no Voice row'); }
+  if (!box) { console.log('FAIL the Voice row never showed:', await p.evaluate(() => { const l = document.querySelector('#tracks .voice-recording-lane'); if (!l) return 'no lane'; const r = l.getBoundingClientRect(); return JSON.stringify([r.x, r.y, r.width, r.height, getComputedStyle(l).display, document.querySelector('#tracks')?.getBoundingClientRect().height]); })); throw Error('no Voice row'); }
   const ppf = (await lane.evaluate(el => el.querySelector('canvas.wave').width)) / len0;
   await p.mouse.move(box.x + 36 * ppf + 0.5, box.y + 20); await p.mouse.down(); await p.mouse.move(box.x + 50 * ppf, box.y + 20, { steps: 4 }); await p.mouse.move(box.x + 60 * ppf + 0.5, box.y + 20, { steps: 4 }); await p.mouse.up();
-  ok(await p.locator('#tracks .audio-sel').count() === 1, 'dragging across the voice shows a selection');
-  await p.keyboard.press('Delete');
+  ok(await p.locator('#voice-time-selection:not([hidden])').count() === 1, 'dragging across the voice shows a selection');
+  await p.locator('button[aria-label="Ripple delete voice"]').first().click();
   await p.waitForFunction(n => ds3d.state().shots.find(s => s.active).length === n - 24, len0, { timeout: 15000 }).catch(() => {});
   const st1 = await p.evaluate(() => ds3d.state());
   ok(st1.shots.find(s => s.active).length === len0 - 24, `Delete cuts 24 frames: shot ${len0} -> ${st1.shots.find(s => s.active).length}`);
@@ -77,12 +77,12 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   await p.waitForTimeout(600);
   const st2 = await p.evaluate(() => ds3d.state());
   ok(st2.shots.find(s => s.active).length === len0 && st2.keyed.armL?.some(k => k[0] === 80), 'Ctrl+Z brings the cut back');
-  // Shift+Delete: silence, nothing moves
+  // Delete on the voice tools: silence, nothing moves
   await p.mouse.move(box.x + 10 * ppf + 0.5, box.y + 20); await p.mouse.down(); await p.mouse.move(box.x + 20 * ppf + 0.5, box.y + 20, { steps: 4 }); await p.mouse.up();
-  await p.keyboard.press('Shift+Delete');
+  await p.locator('button[aria-label="Delete voice"]').first().click();
   await p.waitForTimeout(1500);
   const st3 = await p.evaluate(() => ds3d.state());
-  ok(st3.shots.find(s => s.active).length === len0 && st3.keyed.armL?.some(k => k[0] === 80), 'Shift+Delete leaves silence and moves nothing');
+  ok(st3.shots.find(s => s.active).length === len0 && st3.keyed.armL?.some(k => k[0] === 80), 'Delete (the voice tools) leaves silence and moves nothing');
   // MCP route
   const r2 = await p.evaluate(() => ds3d.audioCut({ from: 12, to: 24 }));
   ok(r2.frames === 12 && r2.ripple === true, 'ds3d.audioCut (the MCP audio action cut) ripples by frames');

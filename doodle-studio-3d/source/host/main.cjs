@@ -2,6 +2,9 @@
 // Separate from the 2D Doodle Studio: its own port (54190), its own profile, and it never
 // touches the 2D app's MCP config, ports or Assistant switch.
 const { app, BrowserWindow, dialog, ipcMain, Notification, shell, session, net, screen } = require('electron');
+// more room for the editor page's JavaScript heap (a long webcam take is several MB of keys per shot);
+// V8 caps the page near 4 GB whatever is asked, so this is the most it can have
+try { app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096'); } catch {}
 const fs = require('node:fs'), path = require('node:path');
 const PORT = 54190;
 const appDir = __dirname;

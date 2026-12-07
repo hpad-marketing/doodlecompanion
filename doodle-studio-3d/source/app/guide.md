@@ -334,6 +334,13 @@ Typical flow: block in stepped, spline it, then breakdowns and overlap, then fix
 - Also try: `shotOnly:true` for a dream or flashback shot in a different set inside the same scene. Night plus storm makes instant horror without touching the animation.
 - Watch out: the render check doesn't yet catch props that touch, crowd or tangent him, or that get cropped to slivers. Look at the stills.
 
+**Location row (cut between places inside one shot).** One shot, one voice, one timeline, up to 4 places.
+- What: the Location row sits under the Voice row in every workspace. Each block is one place. The 3D view follows the playhead, and a render splits the shot into one part per place, then joins them back with the voice in sync.
+- How: press + on the row (or right-click a block) and pick a set from the pictures. Drag a block's left edge to move its cut. Right-click a block to change or remove it.
+- MCP: `location {action: "cuts", cuts: [{seconds, set}, …]}` keys all cuts of a shot in one undo step. Also `set {set, frame | seconds}`, `remove {frame}`, `clear`, `list`, `sets`. `seconds` is scene time, so transcript times work as they are.
+- Limit: 4 different sets per scene (the scene stage, shot stages and cuts counted together). A fifth is refused. Reuse one of the four instead.
+- Watch out: pieces moved or hidden in one set don't carry to another set. Each cut keeps its set's own defaults.
+
 **Scenery, scatter and crowds.**
 - 390 scenery pieces: `library_use {id}`.
 - Scatter grass, pebbles, flowers or leaves, never near the feet: `powers action=scatter`.

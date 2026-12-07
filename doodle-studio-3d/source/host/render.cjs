@@ -66,7 +66,9 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     try { dirs = require('./looks.cjs').addonDirs({ appDir, libraryDir: libraryDir() }); } catch {}
     return { ...shot, materials: { ...(shot.materials || {}), addons: dirs } };
   };
-  const shotHash = (s, preview) => crypto.createHash('sha256').update(JSON.stringify([s.shot, s.audio || null, !!preview, fs.statSync(blendFor(s.shot)).mtimeMs, settings.get().libraryDir || ''])).digest('hex').slice(0, 16);
+  const shotHash = (s, preview) => crypto.createHash('sha256').update(JSON.stringify([s.shot, s.audio || null, !!preview, fs.statSync(blendFor(s.shot)).mtimeMs, settings.get().libraryDir || '', ...(s.range ? [s.range] : [])])).digest('hex').slice(0, 16);
+  // a location part renders only its frames of the shot (range is 1-based, inclusive)
+  const framesOf = s => (s.range ? s.range[1] - s.range[0] + 1 : s.shot.frames.length);
 
   // one Blender run; resolves with the step's result
   function runBlender(j, args, logFile) {
@@ -105,6 +107,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     else { out = path.join(f.renders, tag + '.mp4'); args.push('--video', out); }
     if (opts.preview) args.push('--scale', '50', '--no-cloth');
     if (s.audio && fs.existsSync(s.audio)) args.push('--audio', s.audio);
+    if (s.range && !opts.still) args.push('--range', String(s.range[0]), String(s.range[1]));
     j.step = s.code ? `${s.code}` : tag;
     const r = await runBlender(j, args, path.join(check, 'blender.log'));
     if (opts.still && r.code === 0) {
@@ -135,9 +138,9 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       if (j.state === 'cancelled') break;
       const hash = shotHash(s, j.req.preview);
       const hit = !j.req.still && cache[hash] && fs.existsSync(cache[hash]) ? cache[hash] : null;
-      if (hit && j.scene) { done.push({ code: s.code, out: hit, reused: true, rules: 'PASS' }); j.frameBase += s.shot.frames.length; j.frame = j.frameBase; continue; }
+      if (hit && j.scene) { done.push({ code: s.code, out: hit, reused: true, rules: 'PASS' }); j.frameBase += framesOf(s); j.frame = j.frameBase; continue; }
       const r = await renderShot(j, f, s, { still: j.req.still, preview: j.req.preview, check: j.req.check });
-      j.frameBase += s.shot.frames.length; j.frame = j.frameBase;
+      j.frameBase += framesOf(s); j.frame = j.frameBase;
       done.push({ code: s.code, out: r.out, rules: r.rules, check: r.check });
       if (r.code !== 0) { failed = { code: s.code, rules: r.rules, error: r.error, check: r.check }; break; }
       if (r.out && !j.req.still) { cache[hash] = r.out; fs.writeFileSync(cacheFile(f), JSON.stringify(cache, null, 1)); }
@@ -244,7 +247,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     if (j.state !== 'done' || j.req.still) return;
     const rendered = (j.shots || []).filter(s => !s.reused).length;
     if (!rendered) return;
-    const frames = j.req.shots.filter((s, i) => !j.shots[i]?.reused).reduce((n, s) => n + s.shot.frames.length, 0);
+    const frames = j.req.shots.filter((s, i) => !j.shots[i]?.reused).reduce((n, s) => n + framesOf(s), 0);
     if (!frames) return;
     const spf = (j.ended - j.started) / 1000 / frames, key = j.req.preview ? 'preview' : 'full';
     const r = settings.get().renderRate || {};
@@ -264,7 +267,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       return j;
     }
     const shots = req.shots;
-    const j = { id: scene ? `${base(req.name)} scene` : `${base(req.name)}_${shots[0].code || 'shot'}`, name: req.name, req, scene, frames: shots.reduce((n, s) => n + (req.still ? 1 : s.shot.frames.length), 0),
+    const j = { id: scene ? `${base(req.name)} scene` : `${base(req.name)}_${shots[0].code || 'shot'}`, name: req.name, req, scene, frames: shots.reduce((n, s) => n + (req.still ? 1 : framesOf(s)), 0),
       frame: 0, frameBase: 0, state: 'rendering', rules: null, started: Date.now(), shots: [] };
     job = j;
     runJob(j).catch(e => { j.state = 'failed'; j.detail = String(e && e.message || e); }).finally(() => {

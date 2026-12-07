@@ -1,3 +1,4 @@
+import { b64bytes } from './b64.js';
 // Scene audio (voice or music): imported once for the whole scene, played in sync with
 // the timeline, drawn as a waveform under the shot, rendered into the scene video, and
 // able to drive any control (music drives a bounce, the voice drives the ears...).
@@ -14,7 +15,7 @@ export async function loadAudio(api, path) {
   if (!path) { buf = null; bufPath = null; return null; }
   if (bufPath === path && buf) return buf;
   const { data } = await api('read-audio', { path });
-  const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+  const bytes = b64bytes(data);
   const decoded = await ac().decodeAudioData(bytes.buffer);
   if(version!==loadVersion)return buf;
   buf = decoded;
@@ -53,7 +54,7 @@ export async function loadMusic(api, path, level = 0.35) {
   if (!path) { music = null; musicPath = null; musicEnv = null; return null; }
   if (musicPath === path && music) return music;
   const { data } = await api('read-audio', { path });
-  music = await ac().decodeAudioData(Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer);
+  music = await ac().decodeAudioData(b64bytes(data).buffer);
   musicPath = path; musicEnv = null;
   return music;
 }
@@ -176,7 +177,7 @@ export async function loadStem(api, path) {
   if (!path) { stemBuf = null; stemPath = null; return null; }
   if (stemPath === path && stemBuf) return stemBuf;
   const { data } = await api('read-audio', { path });
-  const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+  const bytes = b64bytes(data);
   stemBuf = await ac().decodeAudioData(bytes.buffer);
   stemPath = path;
   return stemBuf;
@@ -216,9 +217,19 @@ export function lipsync(project, from, setKey, opts = {}) {
 // decode any audio file to its channels without replacing the scene audio
 export async function decodeChannels(api, path) {
   const { data } = await api('read-audio', { path });
-  const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+  const bytes = b64bytes(data);
   const b = await ac().decodeAudioData(bytes.buffer);
   return { sr: b.sampleRate, channels: [...Array(Math.min(2, b.numberOfChannels))].map((_, c) => b.getChannelData(c)) };
+}
+// the voice as one 16 kHz channel for the transcriber, decoded straight at 16 kHz: an 11-minute
+// voice is ~40 MB this way instead of ~250 MB of 48 kHz stereo floats
+export async function decode16k(api, path) {
+  const { data } = await api('read-audio', { path });
+  const b = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(b64bytes(data).buffer);
+  if (b.numberOfChannels === 1) return b.getChannelData(0).slice();
+  const out = new Float32Array(b.length), n = b.numberOfChannels;
+  for (let c = 0; c < n; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] / n; }
+  return out;
 }
 export const outputRate = () => ac().sampleRate;
 // play raw samples once (the Babble preview); a new call stops the last one

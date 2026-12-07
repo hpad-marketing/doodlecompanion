@@ -1,6 +1,7 @@
+import { b64bytes } from './b64.js';
 // Sample-accurate, fixed-timing voice edits. No input arrays are modified.
 export async function readTimelineVoice(api,path){
-  const {data}=await api('read-audio',{path}),bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0)),view=new DataView(bytes.buffer);let rate=48000,format=0,bits=0,count=0,align=0,payload=null;
+  const {data}=await api('read-audio',{path}),bytes=b64bytes(data),view=new DataView(bytes.buffer);let rate=48000,format=0,bits=0,count=0,align=0,payload=null;
   const tag=at=>String.fromCharCode(...bytes.subarray(at,at+4));
   if(tag(0)==='RIFF'&&tag(8)==='WAVE')for(let at=12;at+8<=bytes.length;){const size=view.getUint32(at+4,true);if(tag(at)==='fmt '&&size>=16&&at+24<=bytes.length){format=view.getUint16(at+8,true);count=view.getUint16(at+10,true);const sr=view.getUint32(at+12,true);if(sr>=8000&&sr<=192000)rate=sr;align=view.getUint16(at+20,true);bits=view.getUint16(at+22,true);if(format===65534&&size>=40&&at+48<=bytes.length)format=view.getUint16(at+32,true);}if(tag(at)==='data')payload={at:at+8,size:Math.min(size,bytes.length-at-8)};at+=8+size+(size%2);}
   // Decode PCM directly: browser decoders can renormalize integer samples.

@@ -150,10 +150,69 @@ export function idleFor(project, faceNames = [], character = 'bunny') {
 // The stage a shot renders on: the scene's set, light, outfit and so on, with this
 // shot's own overrides on top. Library items placed in the shot ride along.
 export const STAGE_KEYS = ['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet'];
-export function stageOf(scene, shot) {
+export function stageOf(scene, shot, f = null) {
   const st = { ...(scene.stage || {}), ...(shot.stage || {}) };
+  // the Location row: from a cut on, the shot stands in that cut's set (and its own piece choices)
+  const loc = f == null ? null : locationAt(shot, f);
+  if (loc && loc.set !== st.set) {
+    delete st.setProps; delete st.pieces;
+    st.set = loc.set;
+  }
+  if (loc) for (const k of ['setProps', 'pieces', 'time', 'sky']) if (loc[k] != null) st[k] = loc[k];
   for (const k of Object.keys(st)) if (st[k] == null || st[k] === '' || (Array.isArray(st[k]) && !st[k].length)) delete st[k];
   return st;
+}
+
+// ---------------------------------------------------------------- the Location row
+// shot.locations = [{ f, set, setProps?, pieces?, time?, sky? }], sorted by frame: from each cut on,
+// the shot stands in that set. Before the first cut the shot's own stage shows. A scene uses at most
+// MAX_LOCATIONS different sets (its stage and every shot's and cut's set counted together).
+export const MAX_LOCATIONS = 4;
+export function locationAt(shot, f) {
+  const L = shot.locations;
+  if (!L?.length) return null;
+  let at = null;
+  for (const c of L) { if (c.f <= f) at = c; else break; }
+  return at;
+}
+// the shot cut where its set changes: [{ from, to, set }] (to exclusive); one span when nothing changes
+export function locationSpans(scene, shot) {
+  const out = [];
+  let from = 0, cur = stageOf(scene, shot).set || null;
+  for (const c of shot.locations || []) {
+    if (c.f <= 0) { cur = c.set; continue; }
+    if (c.f >= shot.length) break;
+    if (c.set === cur) continue;
+    out.push({ from, to: c.f, set: cur });
+    from = c.f; cur = c.set;
+  }
+  out.push({ from, to: shot.length, set: cur });
+  return out;
+}
+export function locationsUsed(scene) {
+  const u = new Set();
+  if (scene.stage?.set) u.add(scene.stage.set);
+  for (const s of scene.shots || []) { if (s.stage?.set) u.add(s.stage.set); for (const c of s.locations || []) u.add(c.set); }
+  return [...u];
+}
+// add or move a cut; throws past MAX_LOCATIONS
+export function setLocation(scene, shot, f, set, extra = {}) {
+  if (!set || typeof set !== 'string') throw Error('set: the id of a library set (library_list category set), e.g. cafe');
+  f = Math.max(0, Math.min(shot.length - 1, Math.round(f)));
+  const used = locationsUsed(scene);
+  if (!used.includes(set) && used.length >= MAX_LOCATIONS) throw Error(`A scene can use at most ${MAX_LOCATIONS} locations (${used.join(', ')}). Reuse one of them, or remove one first.`);
+  const L = (shot.locations ||= []);
+  const i = L.findIndex(c => c.f === f), c = { f, set, ...extra };
+  if (i >= 0) L[i] = c; else L.push(c);
+  L.sort((a, b) => a.f - b.f);
+  return c;
+}
+export function removeLocation(shot, f) {
+  const L = shot.locations || [];
+  const i = L.findIndex(c => c.f === f);
+  if (i < 0) throw Error('No location cut at frame ' + f + (L.length ? ' (cuts at ' + L.map(c => c.f).join(', ') + ')' : ''));
+  L.splice(i, 1);
+  if (!L.length) delete shot.locations;
 }
 
 // Materials tab: the scene's looks (scene, character, set, props) with this shot's own on top.
