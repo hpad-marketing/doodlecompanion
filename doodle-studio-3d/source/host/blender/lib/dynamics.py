@@ -21,7 +21,14 @@ DEFAULT_CHAINS = [
 ]
 
 
-def bake_springs(arm, frame_start, frame_end, fps=30, chains=None, amount=1.0, substeps=6):
+def ear_parameters(weight):
+    weight = max(0.0, min(100.0, float(weight)))
+    heavy = max(0.0, (weight - 50.0) / 50.0)
+    mass = 0.35 + 0.65 * weight / 50.0 if weight <= 50 else 1.0 + 1.4 * heavy
+    return mass, 1.0 - 0.15 * heavy, min(1.0, weight / 50.0)
+
+
+def bake_springs(arm, frame_start, frame_end, fps=30, chains=None, amount=1.0, substeps=6, ear_weight=50):
     if chains is None:
         chains = list(DEFAULT_CHAINS)
         over = arm.get('spring_overrides')  # species variants (JSON list of [bone, stiffness, damping, max_deg])
@@ -32,6 +39,7 @@ def bake_springs(arm, frame_start, frame_end, fps=30, chains=None, amount=1.0, s
         chains = [c for c in chains if c[3] > 0]  # max angle 0 = no spring (Frog eye bumps)
         if 'DEF-tail' in arm.pose.bones and not bpy.data.objects.get('BUNNY_tail'):
             chains = [c for c in chains if c[0] != 'DEF-tail']
+    mass, damping, ear_gain = ear_parameters(ear_weight)
     sc = bpy.context.scene
     pb = arm.pose.bones
     mw = arm.matrix_world
@@ -48,6 +56,10 @@ def bake_springs(arm, frame_start, frame_end, fps=30, chains=None, amount=1.0, s
     for f in range(frame_start, frame_end + 1):
         sc.frame_set(f)
         for name, k, c, max_deg in chains:
+            is_ear = name.startswith('DEF-ear')
+            gain = amount * (ear_gain if is_ear else 1.0)
+            if is_ear:
+                k, c = k / mass, c / math.sqrt(mass) * damping
             b = pb[name]
             b.rotation_quaternion = (1, 0, 0, 0)
             bpy.context.view_layer.update()
@@ -72,7 +84,7 @@ def bake_springs(arm, frame_start, frame_end, fps=30, chains=None, amount=1.0, s
             lim = math.radians(max_deg)
             if ang > lim:
                 q = Quaternion(q.axis, lim)
-            q = Quaternion(q.axis, q.angle * amount) if q.angle > 1e-9 else Quaternion()
+            q = Quaternion(q.axis, q.angle * gain) if q.angle > 1e-9 else Quaternion()
             W0 = (mw @ b.matrix).to_quaternion()
             local = W0.inverted() @ q @ W0
             b.rotation_quaternion = local

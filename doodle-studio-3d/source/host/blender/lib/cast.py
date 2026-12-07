@@ -119,7 +119,7 @@ def pose_frame(c, i, f, lead_settings, collide=True, floor=True):
         b.keyframe_insert('scale', frame=f, group=b.name)
     fb = rig.pose.bones.get('face')
     if fb is not None:
-        for k in ('expression', 'gaze', 'speech_mouth', 'blink'):
+        for k in ('expression', 'gaze', 'speech_mouth', 'blink', 'mouth_teeth', 'mouth_open', 'mouth_width', 'brow_l', 'brow_r'):
             if k in fb.keys():
                 fb.keyframe_insert(f'["{k}"]', frame=f, group='face')
 

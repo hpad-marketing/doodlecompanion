@@ -242,7 +242,7 @@ for i, vals in enumerate(frames):
         b.keyframe_insert('location', frame=f, group=b.name)
         b.keyframe_insert('scale', frame=f, group=b.name)
     fb = arm.pose.bones['face']
-    for k in ('expression', 'gaze', 'speech_mouth', 'blink'):
+    for k in ('expression', 'gaze', 'speech_mouth', 'blink', 'mouth_teeth', 'mouth_open', 'mouth_width', 'brow_l', 'brow_r'):
         fb.keyframe_insert(f'["{k}"]', frame=f, group='face')
     if 'leg_reach' in arm:
         arm.keyframe_insert('["leg_reach"]', frame=f)
@@ -374,16 +374,17 @@ for idb in (arm, cam, cam.data):
             if int(kp.co.x) + 1 in cut_frames:
                 kp.interpolation = 'CONSTANT'
 
-# stepped face states (no in-betweens between drawings)
+# Authored drawings are stepped; webcam aperture and width interpolate.
 for fc in compat.fcurves(arm):
     if fc.data_path.startswith('pose.bones["face"]'):
+        continuous = any(p in fc.data_path for p in ('mouth_open', 'mouth_width', 'brow_l', 'brow_r'))
         for kp in fc.keyframe_points:
-            kp.interpolation = 'CONSTANT'
+            kp.interpolation = 'LINEAR' if continuous else 'CONSTANT'
 
 if not flag('--no-springs') and n > 1:
-    dynamics.bake_springs(arm, 1, n, fps=fps)
+    dynamics.bake_springs(arm, 1, n, fps=fps, ear_weight=shot.get('earWeight', 50))
     for c in cast:
-        dynamics.bake_springs(c['rig'], 1, n, fps=fps)
+        dynamics.bake_springs(c['rig'], 1, n, fps=fps, ear_weight=shot.get('earWeight', 50))
 
 if FLOOR:
     # one last look at every frame as it will render: no stroke under the floor

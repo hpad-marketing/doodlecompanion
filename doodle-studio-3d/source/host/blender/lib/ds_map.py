@@ -114,9 +114,26 @@ def apply_pose(arm, controls, values, S, settings=None, face_bone='face'):
     pb = arm.pose.bones
     for ds_bone, ctrl in BONE_MAP.items():
         M = ds_world_rotation(controls, values, ds_bone)
+        if ds_bone in ('FOREARM.L','FOREARM.R'):
+            forward = max(0.0,min(120.0,float(values.get('elbow'+ds_bone[-1]+'Forward',0))))
+            M = Matrix.Rotation(-math.radians(forward),3,'X') @ M
+            if forward > 0:
+                limit=pb[ctrl].constraints.get('Joint limit')
+                if limit and limit.type=='LIMIT_ROTATION':
+                    limit.min_x=min(limit.min_x,-math.radians(120))
+                    limit.max_x=max(limit.max_x,math.radians(120))
         set_rotation(pb[ctrl], to_local(pb[ctrl], M))
         if 'hinge_r' in pb[ctrl]:
             pb[ctrl].location = hinge_location(pb[ctrl], M)
+    for side in ('L','R'):
+        hand = pb['hand_fk.'+side]
+        hand.scale = (max(1.0,min(2.0,float(values.get('hand'+side+'Scale',1)))),)*3
+        deform=pb['DEF-hand.'+side]
+        if not deform.constraints.get('DS Hand Depth Scale'):
+            copy=deform.constraints.new('COPY_SCALE');copy.name='DS Hand Depth Scale'
+            copy.target=arm;copy.subtarget=hand.name;copy.owner_space='LOCAL';copy.target_space='LOCAL'
+    head = pb['head']
+    head.location = head.bone.matrix_local.to_3x3().inverted() @ Vector((0, -max(-5.0,min(8.0,float(values.get('headForward',0))))/100.0, 0))
     # app body motion: rotation about the hoodie base (Doodle Studio bodyRot)
     br = float(values.get('bodyRot', 0.0))
     pb['body_rot'].rotation_quaternion = to_local(pb['body_rot'], Matrix.Rotation(math.radians(br), 3, 'Y'))
@@ -167,8 +184,19 @@ def apply_pose(arm, controls, values, S, settings=None, face_bone='face'):
     # face states
     f = pb.get(face_bone)
     if f is not None:
+        import face_layout
+        face_layout.ensure(arm, S)
         for k, tid in (('expression', 'expression'), ('gaze', 'gaze'), ('speech_mouth', 'mouth'), ('blink', 'blink')):
             f[k] = int(round(float(values.get(tid, 0))))
+        for side in ('l', 'r'):
+            f['brow_'+side] = face_layout.brow_value(float(values.get('brow'+side.upper(), 2)), f['expression'], arm)
+        f['mouth_open'] = max(-1.0, min(1.0, float(values.get('mouthOpen', -1))))
+        f['mouth_teeth'] = int(float(values.get('mouthTeeth', 0)) >= .5)
+        f['mouth_width'] = max(.45, min(1.65, float(values.get('mouthWidth', 1))))
+        if f['mouth_open'] >= 0:
+            import continuous_mouth
+            continuous_mouth.ensure(arm)
+            f['speech_mouth'] = 2
     if settings is not None:
         if 'lineBoil' in values:
             settings['boil'] = max(0.0, min(1.0, float(values['lineBoil']) / 90.0))

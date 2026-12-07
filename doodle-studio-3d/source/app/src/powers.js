@@ -86,6 +86,33 @@ export function drawPaper(g, W, H, amount = 0.5, seed = 7) {
   g.globalAlpha = 1;
 }
 
+// Neutral, deterministic film grain. Each timeline frame has its own texture;
+// a paused frame stays still. The same painter is used for preview and export.
+export const GRAIN_FRAMES = 24;
+let grainCanvas, grainKey;
+export function drawGrain(g, W, H, amount = 0.25, frame = 0) {
+  const k = Number.isFinite(+amount) ? Math.max(0, Math.min(1, +amount)) : 0;
+  if (!k || !W || !H) return;
+  const f = ((Math.floor(frame) % GRAIN_FRAMES) + GRAIN_FRAMES) % GRAIN_FRAMES;
+  const key = `${W}:${H}:${k}:${f}`;
+  if (key !== grainKey) {
+    grainCanvas ||= document.createElement('canvas');
+    grainCanvas.width = W; grainCanvas.height = H;
+    const ctx = grainCanvas.getContext('2d'), im = ctx.createImageData(W, H), d = im.data;
+    let seed = (0x9e3779b9 ^ Math.imul(f + 1, 0x85ebca6b)) >>> 0;
+    for (let i = 0; i < d.length; i += 4) {
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      const n = (seed >>> 0) / 4294967296 * 2 - 1;
+      const v = n < 0 ? 0 : 255;
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = Math.round(Math.abs(n) * k * 90);
+    }
+    ctx.putImageData(im, 0, 0); grainKey = key;
+  }
+  g.save(); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  g.drawImage(grainCanvas, 0, 0); g.restore();
+}
+
 // transitions into each shot, in scene frames: the cut sits in the middle of the transition
 export function transitionsOf(shots) {
   const out = [];

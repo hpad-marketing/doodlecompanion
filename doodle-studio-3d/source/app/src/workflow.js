@@ -149,7 +149,7 @@ export function quickbar(ctx) {
 // ---------------------------------------------------------------- snapping
 export const snap = { on: false };
 export function snapValue(id, v, lenses) {
-  if (!snap.on) return v;
+  if (!snap.on || id === 'mouthOpen' || id === 'mouthWidth' || id === 'browL' || id === 'browR') return v;
   if (id === 'cam.lens') return lenses.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
   if (/^cam\.(dist|tx|ty|tz|focus)$/.test(id)) return Math.round(v / 0.05) * 0.05;
   if (id === 'cam.fstop') return Math.round(v * 2) / 2;
