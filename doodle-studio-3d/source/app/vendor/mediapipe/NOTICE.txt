@@ -1,0 +1,7 @@
+MediaPipe Tasks Vision 0.10.32
+Copyright The MediaPipe Authors. Licensed under Apache License 2.0; see LICENSE.
+https://github.com/google-ai-edge/mediapipe/tree/v0.10.32
+Gesture Recognizer model: Google MediaPipe Gesture Recognizer float16, version 1.
+Source and SHA-256 hashes are recorded in PROVENANCE.json.
+Face Landmarker model: Google MediaPipe Face Landmarker float16, version 1.
+Pose Landmarker model: Google MediaPipe Pose Landmarker Lite float16, version 1.

@@ -1,3 +1,7 @@
+import { EarDynamics } from './ear-dynamics.js';
+import { browPoint, browValue } from './eyebrows.js';
+import { mouthPoint, mouthMood, toothBand } from './continuous-mouth.js';
+import { anchoredFace } from './face-layout.js';
 // Live 3D viewport: Bunny in the Doodle Studio look (flat mustard and ink,
 // screen-constant outline, the face drawn on the head) with a real camera.
 // Final frames come from Blender; this is the fast, interactive preview.
@@ -91,7 +95,7 @@ export class Viewport {
     this.cam = { yaw: 0, pitch: 4, dist: 3.0, lens: 50, roll: 0, tx: 0, ty: 0, tz: 0.52 };
     this.aspect = 9 / 16;
     this.inkScale = 1;
-    this.faceState = { expression: 0, gaze: 0, mouth: 0, blink: 0 };
+    this.faceState = { expression: 0, gaze: 0, mouth: 0, blink: 0, mouthOpen: -1, mouthWidth: 1, mouthTeeth: 0, browL: 2, browR: 2 };
     this.meshes = data.meshes.map(decodeMesh);
     this.objects = [];
     this.outlineUniforms = { inkPx: { value: 8 }, res: { value: new THREE.Vector2(1, 1) }, bias: { value: DEPTH_BIAS },
@@ -135,7 +139,12 @@ export class Viewport {
         }
         const sub = subdivide(m, cageMask);
         const mask = new Float32Array(m.count);
-        for (let i = 0; i < m.count; i++) mask[i] = sub[3 * i] > 0.98 ? 1 : 0;
+        // Forehead vertices blend slightly into ear weights. Requiring 98% head
+        // ownership cut raised eyebrows into little fragments. Use skull
+        // coverage through the ear-root blend, with a geometric cap to keep ink off the ears.
+        const skullTop = this.rig.bones.get('head')?.tailV.z ?? Infinity;
+        for (let i = 0; i < m.count; i++) mask[i] = sub[3 * i] > 0.2 &&
+          (this.data.ear_width_lock || pos[3 * i + 2] <= skullTop + 0.001) ? 1 : 0;
         g.setAttribute('faceMask', new THREE.BufferAttribute(mask, 1));
         mat = new THREE.ShaderMaterial({ vertexShader: headVS, fragmentShader: headFS,
           uniforms: { ...LIT, face: { value: this.faceTex }, box: { value: this.faceBox }, base: { value: MUSTARD.clone() }, ink: { value: INK.clone() } } });
@@ -186,7 +195,7 @@ export class Viewport {
     this.meshes = data.meshes.map(decodeMesh);
     this.objects = [];
     this._faceInk = 0; this.colKey = null;
-    this.faceState = { expression: 0, gaze: 0, mouth: 0, blink: 0 };
+    this.faceState = { expression: 0, gaze: 0, mouth: 0, blink: 0, mouthOpen: -1, mouthWidth: 1, mouthTeeth: 0, browL: 2, browR: 2 };
     this.buildFace();
     this.buildBunny();
     this.grid.position.z = data.floor_z || 0;
@@ -202,6 +211,7 @@ export class Viewport {
       if (!a || a.data !== c.data) { if (a) this._dropActor(a); a = this.actors[i] = this._actor(c.data); }
       a.group.position.set(c.x, c.y, 0);
       a.group.rotation.set(0, 0, (c.turn || 0) * Math.PI / 180);
+      if (this.earMotion) a.setEarMotion(...this.earMotion);
       a.pose(c.values || {});
     });
   }
@@ -225,7 +235,7 @@ export class Viewport {
   _actor(data) {
     const a = Object.create(Viewport.prototype);
     Object.assign(a, { data, lead: this, scene: this.scene, outlineUniforms: this.outlineUniforms, rig: new BunnyRig(data), meshes: data.meshes.map(decodeMesh), objects: [],
-      faceState: { expression: 0, gaze: 0, mouth: 0, blink: 0 }, _faceInk: this._faceInk });
+      faceState: { expression: 0, gaze: 0, mouth: 0, blink: 0, mouthOpen: -1, mouthWidth: 1, mouthTeeth: 0, browL: 2, browR: 2 }, _faceInk: this._faceInk });
     a.buildFace();
     a.buildBunny();
     return a;
@@ -237,17 +247,20 @@ export class Viewport {
   }
 
   // the pose key: the values plus everything else that moves the drawn body (floor lift follows the ink width)
+  setEarMotion(weight, time, epoch) { this.earMotion = [weight, time, epoch]; }
+  earsMoving() { return !!(this.earDynamics?.active || this.actors?.some(a => a.earDynamics?.active)); }
   poseKey(values) {
     const g = this.group?.position;
-    return JSON.stringify(values) + '|' + (this.floorCollision !== false) + '|' + this.inkWorld().toFixed(5) + '|' + (g ? g.x + ',' + g.y : '');
+    return JSON.stringify(values) + '|' + (this.earMotion?.[0] ?? 0) + '|' + (this.floorCollision !== false) + '|' + this.inkWorld().toFixed(5) + '|' + (g ? g.x + ',' + g.y : '');
   }
 
   pose(values) {
     // same pose as last time and nobody else posed the rig since: the buffers are already right
     const key = this.poseKey(values);
-    if (key === this._poseKey && this.rig.serial === this._poseSerial) { this.values = values; return; }
+    if (!this.earDynamics?.active && key === this._poseKey && this.rig.serial === this._poseSerial) { this.values = values; return; }
     this.values = values;
-    this.rig.pose(values);
+    if (!this.earDynamics || this.earDynamics.rig !== this.rig) this.earDynamics = new EarDynamics(this.rig);
+    this.earDynamics.pose(values, ...(this.earMotion || [0, 0, 'still']));
     for (const o of this.objects) this.rig.deform(o.m, o.buf);
     // floor collision, as in the render: nothing drawn, its ink stroke included, goes under the
     // floor (z = 0); the body is raised just enough, the keyed values stay as they are
@@ -266,18 +279,21 @@ export class Viewport {
       if (o.outline || !o.g.attributes.normal) fastNormals(o.g);
     }
     this._poseKey = key; this._poseSerial = this.rig.serial;
-    const fs = { expression: values.expression ?? 0, gaze: values.gaze ?? 0, mouth: values.mouth ?? 0, blink: values.blink ?? 0 };
-    if (Object.keys(fs).some(k => Math.round(fs[k]) !== this.faceState[k])) {
-      for (const k in fs) this.faceState[k] = Math.round(fs[k]);
+    const fs = { expression: values.expression ?? 0, gaze: values.gaze ?? 0, mouth: values.mouth ?? 0, blink: values.blink ?? 0, mouthOpen: values.mouthOpen ?? -1, mouthWidth: values.mouthWidth ?? 1, mouthTeeth: values.mouthTeeth ?? 0, browL: values.browL ?? 2, browR: values.browR ?? 2 };
+    for (const k in fs) fs[k] = k === 'mouthOpen' || k === 'mouthWidth' || k === 'browL' || k === 'browR' ? Math.round(fs[k]*1000)/1000 : Math.round(fs[k]);
+    if (Object.keys(fs).some(k => fs[k] !== this.faceState[k])) {
+      Object.assign(this.faceState,fs);
       this.drawFace();
     }
   }
 
   // ---------- face: Doodle Studio's own drawings, in the head's front plane
   buildFace() {
-    const F = this.data.face, S = this.data.S;
+    const F = this.faceLayout = anchoredFace(this.data.face), S = this.data.S;
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (const it of F.items) for (const p of (it.pts || it.outer)) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+    const mouthPts=F.items.filter(it=>it.role==='speech'&&it.speech===2).flatMap(it=>it.pts||it.outer);
+    this.mouthBox=[Math.min(...mouthPts.map(p=>p[0])),Math.min(...mouthPts.map(p=>p[1])),Math.max(...mouthPts.map(p=>p[0])),Math.max(...mouthPts.map(p=>p[1]))];
     const pad = 0.6;
     x0 -= pad; x1 += pad; z0 -= pad; z1 += pad;
     this.faceBoxDS = [x0, z0, x1, z1];
@@ -291,7 +307,7 @@ export class Viewport {
   }
 
   drawFace() {
-    const F = this.data.face, c = this.faceCanvas, ctx = c.getContext('2d');
+    const F = this.faceLayout, c = this.faceCanvas, ctx = c.getContext('2d');
     const [x0, z0, x1, z1] = this.faceBoxDS;
     const sx = c.width / (x1 - x0), sz = c.height / (z1 - z0);
     const X = x => (x - x0) * sx, Z = z => c.height - (z - z0) * sz;   // canvas y runs down; the texture is flipped back by the sampler
@@ -299,7 +315,8 @@ export class Viewport {
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.fillStyle = ctx.strokeStyle = '#1F1F1D';
     ctx.lineCap = ctx.lineJoin = 'round';
-    const { expression: e, gaze, mouth, blink } = this.faceState;
+    const { expression: e, gaze, mouth: authoredMouth, blink, mouthOpen=-1, mouthWidth=1, mouthTeeth=0 } = this.faceState;
+    const mouth = mouthOpen >= 0 ? 2 : authoredMouth;
     const eyesFace = blink > 0 ? 32 + blink : e;
     const off = F.speech_offsets_px[e] || [0, 0];
     const dx = off[0] * 0.01, dz = -off[1] * 0.01;
@@ -307,14 +324,23 @@ export class Viewport {
       const role = it.role;
       let keep = false, sp = false;
       if (role === 'eyes') keep = it.face === eyesFace && (it.gaze === -1 || it.gaze === gaze);
+      else if (role === 'brow') keep = true;
       else if (role === 'mouth') keep = mouth === 0 && it.face === e;
       else if (role === 'speech') { keep = mouth > 0 && it.speech === mouth; sp = true; }
       if (!keep) continue;
       const ox = sp ? dx : 0, oz = sp ? dz : 0;
       const path = new Path2D();
-      const loop = (pts, close) => { pts.forEach((p, i) => (i ? path.lineTo : path.moveTo).call(path, X(p[0] + ox), Z(p[1] + oz))); if (close) path.closePath(); };
+      const loop = (pts, close) => { pts.forEach((point, i) => { const p = role === 'brow' ? browPoint(point,it.side,F.anchors.eyes[it.side],browValue(this.faceState['brow'+it.side],F.faces[e])) : sp && mouthOpen >= 0 ? mouthPoint(point,this.mouthBox,mouthOpen,mouthWidth,mouthMood(e)) : point; (i ? path.lineTo : path.moveTo).call(path, X(p[0] + ox), Z(p[1] + oz)); }); if (close) path.closePath(); };
       if (it.kind === 'fill') { loop(it.outer, true); for (const h of it.holes || []) loop(h, true); ctx.fill(path, 'evenodd'); }
       else { loop(it.pts, it.closed); ctx.lineWidth = (it.width || 11.32) * 0.01 * sx * this.faceInkScale(); ctx.stroke(path); }
+    }
+    if (mouthOpen > .08 && mouthTeeth >= .5) {
+      const teeth = new Path2D();
+      toothBand(this.mouthBox).forEach((point,i) => {
+        const p = mouthPoint(point,this.mouthBox,mouthOpen,mouthWidth,mouthMood(e));
+        (i ? teeth.lineTo : teeth.moveTo).call(teeth,X(p[0]+dx),Z(p[1]+dz));
+      });
+      teeth.closePath(); ctx.fillStyle = '#fff5df'; ctx.fill(teeth);
     }
     this.faceTex.needsUpdate = true;
   }

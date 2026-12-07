@@ -5,16 +5,19 @@
 import { mouthsFor, VISEME } from './vocals.js';
 export { VISEME };
 
-let ctxA = null, buf = null, bufPath = null, src = null, env = null, envKey = '';
+let ctxA = null, buf = null, bufPath = null, src = null, env = null, envKey = '',loadVersion=0;
 let music = null, musicPath = null, musicSrc = null, musicLevel = 0.35, musicEnv = null, lastScrub = 0;
 const ac = () => (ctxA ||= new AudioContext());
 
 export async function loadAudio(api, path) {
+  const version=++loadVersion;
   if (!path) { buf = null; bufPath = null; return null; }
   if (bufPath === path && buf) return buf;
   const { data } = await api('read-audio', { path });
   const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-  buf = await ac().decodeAudioData(bytes.buffer);
+  const decoded = await ac().decodeAudioData(bytes.buffer);
+  if(version!==loadVersion)return buf;
+  buf = decoded;
   bufPath = path;
   env = null;
   return buf;

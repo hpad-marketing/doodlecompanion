@@ -153,6 +153,20 @@ for t in post.get('transitions', []):
 pp = post.get('paper')
 if pp and pp.get('path'):
     image(pp['path'], 1, start - 1, 40, 'ALPHA_OVER', float(pp.get('alpha', 0.6)))
+# Short deterministic sequence, looped in strips rather than one strip per frame.
+grain = post.get('grain') or {}
+paths = grain.get('paths') or []
+if paths:
+    if not all(os.path.exists(p) for p in paths):
+        raise RuntimeError('Missing cinematic grain texture')
+    offset = int(grain.get('offset', 0)) % len(paths)
+    paths = paths[offset:] + paths[:offset]
+    for a in range(1, start, len(paths)):
+        count = min(len(paths), start - a)
+        st = image(paths[0], a, count, 41)
+        for p in paths[1:count]:
+            st.elements.append(os.path.basename(p))
+        st.frame_final_duration = count
 if post.get('music', {}).get('path') and os.path.exists(post['music']['path']):
     bed = strips.new_sound('music_bed', post['music']['path'], lane(30, 1, start), 1)
     if bed.frame_final_end > start:

@@ -214,6 +214,13 @@ const api = {
     if (!/[.](webm|mp4|png|json|txt|wav|srt|csv|mid|mp3|ogg|flac|m4a|aac)$/i.test(String(p))) throw Error('Only video, image, sound and text files');
     const f = insideRenders(p, ['.webm', '.mp4', '.png', '.json', '.txt', '.wav', '.srt', '.csv', '.mid', '.mp3', '.ogg', '.flac', '.m4a', '.aac']); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Buffer.from(String(data), 'base64')); return { path: f };
   },
+  async 'append-audio'({ path: p, data }) {
+    const f = insideRenders(p, ['.wav']);
+    if (!fs.existsSync(f)) throw Error('Start the WAV before appending audio');
+    const bytes = Buffer.from(String(data), 'base64');
+    if (bytes.length > 4 * 1024 * 1024) throw Error('Audio chunk is too large');
+    fs.appendFileSync(f, bytes); return { path: f };
+  },
   // scene audio: any voice or music file the user picks
   async 'pick-audio'() {
     const r = await dialog.showOpenDialog(main, { title: 'Import audio for this scene', defaultPath: path.join(settings.get().rendersRoot, 'Audio'), filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'flac'] }], properties: ['openFile'] });
@@ -267,6 +274,19 @@ const api = {
     return { data: fs.readFileSync(p).toString('base64') };
   },
   async 'render-status'() { return renders.status(); },
+  async 'export-gif'(request = {}) {
+    let source = request.path || renders.status().last?.output;
+    if (!source || !/\.(mp4|mov|mkv|webm|avi)$/i.test(source) || !fs.existsSync(source)) {
+      const picked = await dialog.showOpenDialog(main, { title: 'Choose a rendered video for GIF export',
+        defaultPath: settings.get().rendersRoot, filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi'] }], properties: ['openFile'] });
+      if (picked.canceled || !picked.filePaths[0]) return { cancelled: true }; source = picked.filePaths[0];
+    }
+    const picked = await dialog.showSaveDialog(main, { title: 'Export looping GIF', defaultPath: source.replace(/\.[^.]+$/, '.gif'),
+      filters: [{ name: 'Animated GIF', extensions: ['gif'] }] });
+    if (picked.canceled || !picked.filePath) return { cancelled: true };
+    return require('./gif.cjs').exportGif({ source, destination: picked.filePath, fps: request.fps, width: request.width,
+      start: request.start ?? 0, end: request.end ?? null, ffmpeg: settings.get().ffmpeg || 'ffmpeg' });
+  },
   async 'render-estimate'() { return renders.rate(); },
   async 'sleep-when-done'({ on }) { sleepWhenDone = !!on; if (!on) { clearTimeout(sleepTimer); sleepTimer = null; } return { on: sleepWhenDone }; },
   async 'pick-scenes'() {

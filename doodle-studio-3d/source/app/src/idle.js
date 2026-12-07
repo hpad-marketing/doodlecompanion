@@ -10,8 +10,8 @@
 //  - Blender's ear springs and collision solver still run on top, so a twitch gets
 //    real follow-through and can never cut into the head
 
-export const IDLE_DEFAULT = { blink: false, blinkEvery: 4, twitch: false, twitchEvery: 7, seed: 1 };
-export const IDLE_RANGE = { blinkEvery: [1.5, 12], twitchEvery: [2, 30], seed: [1, 9999] };
+export const IDLE_DEFAULT = { blink: false, blinkEvery: 4, twitch: false, twitchEvery: 7, seed: 1, earWeight: 50 };
+export const IDLE_RANGE = { blinkEvery: [1.5, 12], twitchEvery: [2, 30], seed: [1, 9999], earWeight: [0, 100] };
 
 // How each character twitches. Bunny and the Koala flick an ear outward; the Frog has
 // eye bumps instead of ears, so its bump pops up and settles (scale + squash tracks).
@@ -51,6 +51,51 @@ export function idleOf(shot) {
   return { ...IDLE_DEFAULT, ...(shot.idle || {}) };
 }
 export const idleOn = shot => !!(shot.idle && (shot.idle.blink || shot.idle.twitch));
+
+// A paused viewport has its own clock. These overrides never enter the shot or
+// its keys; playback and exports continue to use the seeded timeline layer.
+export class IdlePreview {
+  reset() { this.signature = ''; }
+  sample(shot, faceNames, character, values, now, trackedBlink = false) {
+    if (!idleOn(shot)) { this.reset(); return {}; }
+    const { earWeight, ...timing } = idleOf(shot);
+    const signature = JSON.stringify([shot.uid, timing, character]);
+    if (signature !== this.signature) {
+      this.signature = signature; this.start = now; this.previous = {}; this.busy = {};
+      this.layer = idleLayer({ uid: shot.uid, idle: shot.idle, length: 3600, tracks: {} }, 60, () => 0, [], character);
+      this.lastBlink = -1; this.blinkStage = -1;
+    }
+    const absolute = Math.floor(Math.max(0, now - this.start) * .06), f = absolute % this.layer.frames.length;
+    const result = {}, idle = { ...this.layer.frames[f] };
+    // Inference can block a frame longer than a blink's closed drawing. Advance
+    // one visible stage at a time so even a slower webcam cannot skip it entirely.
+    const event = this.layer.events.filter(e => e.kind === 'blink' && e.f <= f).at(-1);
+    const eventId = event ? absolute - f + event.f : -1;
+    if (eventId > this.lastBlink) {
+      this.lastBlink = eventId; this.blinkStage = 0; this.blinkAt = now;
+    }
+    const shape = [[1, 30], [3, 80], [2, 30], [1, 30]];
+    if (this.blinkStage >= 0 && now - this.blinkAt >= shape[this.blinkStage][1]) {
+      this.blinkStage++; this.blinkAt = now;
+      if (this.blinkStage >= shape.length) this.blinkStage = -1;
+    }
+    delete idle.blink;
+    if (this.blinkStage >= 0) idle.blink = shape[this.blinkStage][0];
+    for (const [id, v] of Object.entries(values)) if (/^ear/.test(id)) {
+      if (this.previous[id] != null && Math.abs(v - this.previous[id]) > .25) this.busy[id] = now + 350;
+      this.previous[id] = v;
+    }
+    for (const [id, v] of Object.entries(idle)) {
+      if (id === 'blink') {
+        if ((!Number(values.blink) || trackedBlink) && !NO_BLINK.test(faceNames[Math.round(values.expression)] || '')) result.blink = Math.max(v, Number(values.blink) || 0);
+      } else if (!(this.busy[id] > now)) {
+        const base = TRACK_DEFAULT[id] ?? 0, [lo, hi] = LIMIT[id];
+        result[id] = Math.max(lo, Math.min(hi, (values[id] ?? base) + v - base));
+      }
+    }
+    return result;
+  }
+}
 
 // Per-frame overrides for one shot: an array (one entry per frame) of
 // { id: value } to lay over the keyed values, plus the event list for the timeline.

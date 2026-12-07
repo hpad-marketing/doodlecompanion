@@ -1,4 +1,7 @@
 // Doodle Studio 3D: editor shell. Same look as Doodle Studio; 3D-specific workflow.
+import { LiveVoiceWaveform } from './live-voice-waveform.js';
+import { timelineVoiceEdit, voiceWav24, resampleVoiceClipboard, readTimelineVoice } from './voice-timeline-edit.js';
+import { createVoiceRecorder, base64Of } from './voice-recorder.js';
 import * as THREE from 'three';
 import { Viewport } from './viewport.js';
 import { cameraPresetsPanel, bindCameraPresets } from './camera-presets.js';
@@ -10,10 +13,13 @@ import { breakdown, overlap, simplify, loopCheck, makeLoop, retime, view3, drawO
 import { loadAudio, loadMusic, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, playSamples } from './audio.js';
 import { retention, chapters, loopBack, gags, bibleDialog } from './storytime.js';
 import { libraryRows, libraryInfo, loadLibrary, useItem, setStage, removeItem, CHARACTERS, CATEGORIES, EXTRA } from './library.js';
-import { idleOf, IDLE_DEFAULT, IDLE_RANGE } from './idle.js';
+import { idleOf, IdlePreview, IDLE_DEFAULT, IDLE_RANGE } from './idle.js';
 import { modal, historyDialog, claude, changeLogDialog, presets, presetsDialog, applyPreset, estimate, preflight, recordModeratorPass, projector, preflightDialog, batchDialog, runBatch, health, fix as healthFix, healthDialog, pack, cacheDialog } from './production.js';
 import { keys as myKeys, comboOf, cmdId, hotkeyDialog, layouts, saveLayout, useLayout, restoreLastLayout, bindResizers, popOut, popOpen, popDraw, popSizeNow, noteRun, toggleFav, recentIds, isFav, quickbar, snap, snapValue, perf, heavy, STATUS, statusOf, setStatus, nextStatus, TEMPLATES, fromTemplate, templateDialog, drawNote, showNotes, detectBeats, splitShotAt, splitBySentences } from './workflow.js';
 import * as A2 from './animtools2.js';
+import { openWebcam, stopWebcam, webcamSession } from './webcam.js';
+import { motionClip } from './webcam-motion.js';
+import { HandHeadLimit } from './hand-head-limit.js';
 import * as S2 from './storytime2.js';
 import * as P from './post.js';
 import * as F2 from './features2.js';
@@ -72,55 +78,62 @@ const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/s
 let data, view, scene = newScene(), project = bindShot(scene, scene.shots[0]), frame = 0, playing = false, tab = 'pose', part = 'whole';
 let autoKey = true, selected = null, undoStack = [], redoStack = [], filePath = null, dirty = false;
 const preview = {};   // unkeyed changes while Auto is off
+let webcamMotionOverlay = null;
+let webcamAudioRecording = false;
+let webcamRecording = false;
+let performanceLoop = null;
+let webcamTimelineExtras = null;
+let timelineTake=null, recordingBusy=false, liveVoice=null;
+let voiceSelection=null,voiceCursor=null,voiceClipboard=null,voiceFocus=false,voiceEditBusy=false,voiceEditNotice='';
 let carouselSel = null, overlayDraw = null;
 const thumbs = new Map();   // slide id -> small picture (not saved)
 
 const PARTS = [
   ['whole', 'Whole', ['bodyX', 'bodyY', 'depth', 's', 'turn', 'bodyRot', 'breath', 'legReach']],
   ['body', 'Body', ['bodyTilt', 'torsoBow', 'torsoTwist', 'squashBody']],
-  ['head', 'Head', ['headYaw', 'headNod', 'rot']],
+  ['head', 'Head', ['headYaw', 'headNod', 'rot', 'headForward']],
   ['ears', 'Ears', ['earLFold', 'earLForward', 'earLScale', 'earLSquash', 'earRFold', 'earRForward', 'earRScale', 'earRSquash']],
   ['nose', 'Nose', ['noseWiggle', 'noseSniff']],
-  ['armL', 'Left arm', ['armL', 'armLForward', 'elbowL', 'wristL']],
-  ['armR', 'Right arm', ['armR', 'armRForward', 'elbowR', 'wristR']],
+  ['armL', 'Left arm', ['armL', 'armLForward', 'elbowL', 'elbowLForward', 'handLScale', 'wristL']],
+  ['armR', 'Right arm', ['armR', 'armRForward', 'elbowR', 'elbowRForward', 'handRScale', 'wristR']],
   ['legL', 'Left leg', ['legL', 'legLOut', 'kneeL', 'footL']],
   ['legR', 'Right leg', ['legR', 'legROut', 'kneeR', 'footR']],
 ];
 const LABEL = {
   bodyX: 'Left / right', bodyY: 'Up / down', depth: 'Near / far', s: 'Size', turn: 'Turn around', bodyRot: 'Rotate whole figure', breath: 'Breath',
-  bodyTilt: 'Body tilt', torsoBow: 'Bow', torsoTwist: 'Twist', headYaw: 'Turn', headNod: 'Nod', rot: 'Tilt',
+  bodyTilt: 'Body tilt', torsoBow: 'Bow', torsoTwist: 'Twist', headYaw: 'Turn', headNod: 'Nod', rot: 'Tilt', headForward: 'Head forward (cm)',
   earLFold: 'Left ear fold', earLForward: 'Left ear forward', earRFold: 'Right ear fold', earRForward: 'Right ear forward',
   earLScale: 'Left ear size %', earRScale: 'Right ear size %', earLSquash: 'Left ear squash', earRSquash: 'Right ear squash',
   legReach: 'Sitting leg reach', noseWiggle: 'Nose wiggle', noseSniff: 'Nose sniff',
-  armL: 'Raise', armLForward: 'Forward', elbowL: 'Elbow bend', wristL: 'Wrist roll', armR: 'Raise', armRForward: 'Forward', elbowR: 'Elbow bend', wristR: 'Wrist roll',
+  armL: 'Raise', armLForward: 'Forward', elbowL: 'Elbow bend', elbowLForward: 'Elbow toward camera', handLScale: 'Hand depth size', wristL: 'Wrist roll', armR: 'Raise', armRForward: 'Forward', elbowR: 'Elbow bend', elbowRForward: 'Elbow toward camera', handRScale: 'Hand depth size', wristR: 'Wrist roll',
   legL: 'Lift', legLOut: 'Out', kneeL: 'Knee bend', footL: 'Foot roll', legR: 'Lift', legROut: 'Out', kneeR: 'Knee bend', footR: 'Foot roll',
   'cam.yaw': 'Orbit', 'cam.pitch': 'Height angle', 'cam.dist': 'Distance', 'cam.lens': 'Lens (mm)', 'cam.roll': 'Roll (Dutch)',
   'cam.tx': 'Aim left / right', 'cam.ty': 'Aim near / far', 'cam.tz': 'Aim height', 'cam.focus': 'Focus distance', 'cam.fstop': 'Aperture (f-stop)', squash: 'Squash / stretch', squashBody: 'Squash / stretch',
-  expression: 'Expression', gaze: 'Gaze', mouth: 'Speech mouth', blink: 'Blink',
+  expression: 'Expression', gaze: 'Gaze', mouth: 'Speech mouth', mouthOpen: 'Mouth opening', mouthWidth: 'Mouth width', mouthTeeth: 'Show teeth', browL: 'Left eyebrow', browR: 'Right eyebrow', blink: 'Blink',
 };
 const TIPS = {
   'cam.yaw': 'Swing the camera around Bunny. Positive moves it to screen right.',
   'cam.pitch': 'Positive looks down from above (high angle). Negative looks up from below (low angle). The whole set moves with the camera.',
   'cam.dist': 'How far the camera is from what it aims at, in metres.',
-  'cam.lens': 'Focal length. 15–24 mm is wide and distorts; 85–135 mm is long and flattens.',
+  'cam.lens': 'Focal length. 2–10 mm gives extreme perspective; 85–400 mm flattens depth. Use Keep framing to move the camera with the lens.',
   'cam.roll': 'Tilts the frame for a Dutch angle. Horizon lock keeps it level.',
   'cam.focus': 'Rack focus: metres from the camera to the sharp plane. 0 keeps everything sharp. Key it to pull focus between two things.',
   'cam.fstop': 'Lower is a shallower focus (more blur). Only used when Focus distance is above 0.',
   squash: 'Plus squashes down and out, minus stretches up and thin. Volume stays the same and the feet stay planted.',
   squashBody: 'The belly: plus squashes down and out, minus stretches up and thin. Volume stays the same, the feet stay planted and the face never changes size. Animate › Squash and stretch keys a whole hit for you.',
 };
-const EXTRA_RANGE = { legReach: [0, 100, 1], earLScale: [50, 150, 1], earRScale: [50, 150, 1], earLSquash: [-50, 30, 1], earRSquash: [-50, 30, 1], noseWiggle: [-100, 100, 1], noseSniff: [0, 100, 1],
+const EXTRA_RANGE = { handLScale: [1,2,.01], handRScale: [1,2,.01], elbowLForward: [0,120,.01], elbowRForward: [0,120,.01], headForward: [-5, 8, .01], browL: [-1, 2, .001], browR: [-1, 2, .001], mouthOpen: [-1, 1, .001], mouthWidth: [.45, 1.65, .001], mouthTeeth: [0, 1, 1], legReach: [0, 100, 1], earLScale: [50, 150, 1], earRScale: [50, 150, 1], earLSquash: [-50, 30, 1], earRSquash: [-50, 30, 1], noseWiggle: [-100, 100, 1], noseSniff: [0, 100, 1],
   bodyX: [-400, 400, 1], bodyY: [-200, 200, 1], depth: [-4, 4, 0.05], s: [0.3, 2, 0.01], bodyRot: [-45, 45, 1], breath: [0, 90, 1],
-  'cam.yaw': [-180, 180, 1], 'cam.pitch': [-60, 89, 1], 'cam.dist': [0.2, 60, 0.05], 'cam.lens': [12, 200, 1], 'cam.roll': [-45, 45, 1],
+  'cam.yaw': [-180, 180, 1], 'cam.pitch': [-60, 89, 1], 'cam.dist': [0.03, 120, 0.01], 'cam.lens': [2, 400, 0.1], 'cam.roll': [-45, 45, 1],
   'cam.tx': [-10, 10, 0.01], 'cam.ty': [-10, 10, 0.01], 'cam.tz': [-0.5, 10, 0.01], 'cam.focus': [0, 60, 0.05], 'cam.fstop': [0.7, 22, 0.1], squash: [-30, 30, 1], squashBody: [-30, 30, 1] };
-const LENSES = [15, 24, 35, 50, 85, 135];
+const LENSES = [2, 6, 10, 15, 24, 35, 50, 85, 135, 200, 400];
 const VIEWS = [['Front', { yaw: 0, pitch: 4 }], ['¾ left', { yaw: -40, pitch: 6 }], ['¾ right', { yaw: 40, pitch: 6 }], ['Side', { yaw: 90, pitch: 2 }],
   ['Back', { yaw: 180, pitch: 4 }], ['Low angle', { pitch: -25, tz: 0.45 }], ['High angle', { pitch: 45 }], ['Top down', { pitch: 85 }]];
 const GAZE_ORDER = [5, 3, 6, 1, 0, 2, 7, 4, 8];   // Up Left, Up, Up Right / Left, Center, Right / Down...
 
 let BUNNY_IDS = [];
 const CAM_IDS = Object.keys(CAM_DEFAULT).map(k => 'cam.' + k);
-const FACE_IDS = ['expression', 'gaze', 'mouth', 'blink'];
+const FACE_IDS = ['expression', 'gaze', 'mouth', 'blink', 'mouthOpen', 'mouthWidth', 'mouthTeeth', 'browL', 'browR'];
 
 function range(id) {
   if (EXTRA_RANGE[id]) return EXTRA_RANGE[id];
@@ -154,12 +167,16 @@ function jumpTo(i) { while (undoStack.length > i) undo(); }
 
 // ---------------------------------------------------------------- scene and shots (same model as the 2D app)
 function useScene(sc) {
+  stopWebcam();
   scene = sc;
   project = bindShot(scene, scene.shots[scene.active]);
   frame = Math.max(0, Math.min(project.length - 1, frame));
   selected = null;
+  timelineTake=null;liveVoice=null;recordingBusy=false;voiceSelection=null;voiceCursor=null;voiceFocus=false;
+  const pending=scene.pendingTimelineTake;if(pending?.version===1&&pending.shotUid===project.uid)timelineTake={...pending,owner:scene,shot:project,before:takeSnapshot(),wasDirty:dirty,phase:'review',audition:true,voice:pending.voicePath?{path:pending.voicePath}:null};
   refreshAll();
-  if ((scene.audio?.path || null) !== (audioInfo()?.path || null)) loadAudio(api, scene.audio?.path).then(drawTracks).catch(e => toast('Audio: ' + e.message, 5000));
+  const voicePath=timelineTake?.voice?.path||scene.audio?.path;
+  if ((voicePath || null) !== (audioInfo()?.path || null)) loadAudio(api, voicePath).then(drawTracks).catch(e => toast('Audio: ' + e.message, 5000));
   if (character() !== loadedChar) ensureCharacter().then(refreshAll).catch(e => toast(e.message, 5000));
   syncReferenceFile();
   if (musicReady) MUS.sceneChanged();
@@ -182,6 +199,7 @@ async function ensureCharacter() {
 async function setCharacter(c) {
   if (!CHARACTERS.some(x => x[0] === c)) throw Error('character must be one of ' + CHARACTERS.map(x => x[0]).join(', '));
   if (c === character()) return;
+  stopWebcam();
   pushUndo();
   scene.character = c;
   await ensureCharacter();
@@ -401,7 +419,11 @@ const shotName = s => s.code + (s.label ? ' · ' + s.label : '');
 const sceneFrames = () => scene.shots.reduce((n, s) => n + s.length, 0);
 
 // ---------------------------------------------------------------- values
-function current(id) { return id in preview ? preview[id] : valueAt(project, id, frame); }
+function current(id) {
+  if(timelineTake?.phase==='review' && timelineTake.shot===project && timelineTake.audition) return valueAt({...project,...timelineTake.after},id,frame);
+  if (playing && !webcamRecording) return valueAt(project, id, frame);
+  return webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : id in preview ? preview[id] : valueAt(project, id, frame);
+}
 
 function setValue(id, v, { record = true, now = true } = {}) {
   const [lo, hi] = range(id);
@@ -420,17 +442,54 @@ function keyAt(id, v) {
 let tracksQueued = false;
 function scheduleTracks() { if (tracksQueued) return; tracksQueued = true; requestAnimationFrame(() => { tracksQueued = false; drawTracks(); }); }
 
-function apply() {
+const previewIdle = new IdlePreview();
+let previewIdleSignature = '';
+let webcamTracking = false;
+let webcamArms = null;
+let previewMouth = null;
+const handLimits = new WeakMap();
+let handClearance = null;
+function limitHands(values) {
+  if (!scene.webcamHandHeadLimit) return { values, changed: {}, limited: [], unresolved: [] };
+  let guard = handLimits.get(view);
+  if (!guard) { guard = new HandHeadLimit(view); handLimits.set(view, guard); }
+  return guard.limit(values);
+}
+function viewportValues() {
   const vals = {};
   for (const id of BUNNY_IDS.concat(FACE_IDS)) vals[id] = current(id);
-  // idle life plays in the viewport too, except on a value being tried out unkeyed
-  const idle = idleNow()?.frames[frame];
-  if (idle) for (const [id, v] of Object.entries(idle)) if (!(id in preview)) vals[id] = v;
   if (libPrev) Object.assign(vals, libPrev.values());
+  if (playing) {
+    previewIdle.reset();
+    const idle = idleNow()?.frames[frame];
+    if (idle) for (const [id, v] of Object.entries(idle)) if (!(id in preview)) vals[id] = v;
+    previewIdleSignature = '';
+  } else {
+    const idle = previewIdle.sample(project, data.face.faces, character(), vals, performance.now(), webcamTracking);
+    Object.assign(vals, idle); previewIdleSignature = JSON.stringify(idle);
+    if (webcamTracking && vals.mouthOpen >= 0) {
+      const now = performance.now();
+      previewMouth ||= { open: Math.max(0,view.faceState.mouthOpen ?? 0), width: view.faceState.mouthWidth ?? 1, browL: 0, browR: 0, at: now };
+      const alpha = 1-Math.exp(-Math.max(0,now-previewMouth.at)/40);
+      previewMouth.open += (vals.mouthOpen-previewMouth.open)*alpha;
+      previewMouth.width += (vals.mouthWidth-previewMouth.width)*alpha; previewMouth.at = now;
+      for (const id of ['browL','browR']) { previewMouth[id] += ((vals[id]>1?0:vals[id])-previewMouth[id])*alpha; vals[id] = Math.round(previewMouth[id]*1000)/1000; }
+      vals.mouthOpen = Math.round(previewMouth.open*1000)/1000;
+      vals.mouthWidth = Math.round(previewMouth.width*1000)/1000;
+      previewIdleSignature += `|${vals.mouthOpen}|${vals.mouthWidth}|${vals.browL}|${vals.browR}`;
+    } else previewMouth = null;
+  }
+  if (playing) previewMouth = null;
+  handClearance = limitHands(vals);
+  return handClearance.values;
+}
+function apply() {
+  const vals = viewportValues();
   if (pathWhat && !playing) {
     const sig = JSON.stringify([project.tracks, project.layers, project.length, loadedChar]);
     if (sig !== pathSig) { const t = performance.now(); pathPts = A2.pathOf(anim2Ctx(), pathWhat); pathPops = A2.arcCheck(pathPts); pathSig = sig; perf('motion path', performance.now() - t); }
   }
+  view.setEarMotion(idleOf(project).earWeight, playing ? frame / project.fps : performance.now() / 1000, project.uid + (playing ? ':play' : ':live'));
   view.pose(vals);
   view.group.visible = !isolated('lead') && BK.visibleAt(project, frame, project.length);
   syncCostars();
@@ -686,7 +745,7 @@ function drawingsPanel() {
 function drawPost() {
   const fr = $('#frame'), s = project, cap = P.captionAt(scene, s, frame), cuts = cutsAt(s, frame), head = P.headlineAt(scene, s, frame);
   let c = document.getElementById('post-layer');
-  if (!s.look && !cuts.length && !cap && !head) { c?.remove(); return; }
+  if (!s.look && !cuts.length && !cap && !head && !scene.grain) { c?.remove(); return; }
   if (!c) { c = h('canvas', { id: 'post-layer' }); fr.insertBefore(c, $('#hud')); }
   const W = c.width = fr.clientWidth, H = c.height = fr.clientHeight, g = c.getContext('2d');
   if (s.look) P.drawLook(g, W, H, s.look);
@@ -699,6 +758,7 @@ function drawPost() {
   }
   if (head) P.drawHeadline(g, W, H, head.text);
   if (cap) P.drawCaption(g, W, H, cap.text, P.captionY(scene, cap.text, liveHeadY()), scene.captions.highlight ? captionWord(cap, frame) : -1, scene.captions.snap !== false);
+  if (scene.grain) PW.drawGrain(g, W, H, scene.grain, frame + shotStarts()[scene.active]);
 }
 let BU = null;
 const buCtx = () => ({ h, $, toast, pushUndo, headRadius: 0.2, scene: () => scene, project: () => project, frame: () => frame, view: () => view, goto, showFrame, isolated,
@@ -715,7 +775,7 @@ async function buildPost(indices, full) {
   const markers = full ? (() => { const st = shotStarts(); return scene.shots.flatMap((s, i) => (s.markers || []).map(m => ({ F: st[i] + m.f, note: String(m.note || '') }))).sort((a, b) => a.F - b.F); })() : [];
   const spans = P.markerSpans(markers, scene.fps);
   const trans = full ? PW.transitionsOf(scene.shots) : [];
-  const any = shots.some(s => s.look || s.cuts?.length || s.bubbles?.length || s.drawings?.some(d => d.layer === 'screen') || caps.some(l => l.shot === s.uid) || (scene.headlines || []).some(l => l.shot === s.uid)) || (full && (scene.music?.path || spans.bleeps.length || spans.voices.length || scene.paper || trans.length));
+  const any = !!scene.grain || shots.some(s => s.look || s.cuts?.length || s.bubbles?.length || s.drawings?.some(d => d.layer === 'screen') || caps.some(l => l.shot === s.uid) || (scene.headlines || []).some(l => l.shot === s.uid)) || (full && (scene.music?.path || spans.bleeps.length || spans.voices.length || scene.paper || trans.length));
   if (!any) return null;
   await P.loadFont();
   const W = scene.width, H = scene.height, safe = safeName(scene.name), dir = `${(await api('settings', {})).rendersRoot}/${safe}/work/post`;
@@ -759,6 +819,11 @@ async function buildPost(indices, full) {
       }
     }
     at += s.length;
+  }
+  if (scene.grain) {
+    const paths = [];
+    for (let f = 0; f < PW.GRAIN_FRAMES; f++) paths.push(await write(g => PW.drawGrain(g, W, H, scene.grain, f), 'grain'));
+    post.grain = { paths, offset: full ? 0 : shotStarts()[indices[0]] };
   }
   if (full) {
     if (scene.paper) post.paper = { path: await write(g => PW.drawPaper(g, W, H, scene.paper), 'paper'), alpha: +Math.min(1, 0.35 + scene.paper * 0.65).toFixed(2) };
@@ -1085,7 +1150,7 @@ async function pw(a) {
   const changed = (label) => { dirty = true; apply(); drawTracks(); updateHud(); return label; };
   const unproject = (x, y, d) => view.unproject(x, y, d);
   switch (a.action) {
-    case 'info': return { powers: project.powers || {}, paper: scene.paper || 0, transition: project.transition || null, links: project.links || [], macros: Object.keys(PW.macros.all()), master: (await api('settings', {})).masterBlend || null };
+    case 'info': return { powers: project.powers || {}, paper: scene.paper || 0, grain: scene.grain || 0, transition: project.transition || null, links: project.links || [], macros: Object.keys(PW.macros.all()), master: (await api('settings', {})).masterBlend || null };
     case 'doodle': { pushUndo('3D doodle'); const r = PW.addDoodles(project, a.strokes, unproject, { frame: F, draw: a.draw ?? 12, depth: a.depth ?? 0 }); changed(); return done(r, `${r.added} ink doodle${r.added > 1 ? 's' : ''} drawn on from frame ${F}`); }
     case 'clear_doodles': { pushUndo('Clear doodles'); changed(PW.setPower(project, 'doodles', null)); return done({}, '3D doodles cleared'); }
     case 'scatter': { pushUndo('Scatter'); const r = PW.addScatter(project, a.kind || 'grass', a); changed(); return done(r, `${PW.SCATTER[a.kind || 'grass']} scattered (Blender render)`); }
@@ -1101,6 +1166,15 @@ async function pw(a) {
       if (!it) throw Error('Add a prop from the Library first');
       pushUndo('Jelly prop'); it.jelly = a.on ?? !it.jelly; if (!it.jelly) delete it.jelly; changed();
       return done({ item: it.id, jelly: !!it.jelly }, it.jelly ? `${it.id.replace(/^prop-/, '')} wobbles like jelly from its frame` : 'Jelly off');
+    }
+    case 'grain': {
+      const n = Number(a.amount ?? 0.25);
+      if (!Number.isFinite(n)) throw Error('Grain amount must be a number from 0 to 1');
+      const v = Math.max(0, Math.min(1, n));
+      pushUndo('Cinematic grain');
+      if (v) scene.grain = v; else delete scene.grain;
+      dirty = true; apply();
+      return done({ grain: v }, v ? `Cinematic grain ${Math.round(v * 100)}%` : 'Cinematic grain off');
     }
     case 'paper': { pushUndo('Paper finish'); const v = Math.max(0, Math.min(1, +(a.amount ?? 0.5))); scene.paper = v || undefined; if (!v) delete scene.paper; dirty = true; return done({ paper: v }, v ? `Paper finish ${Math.round(v * 100)}% on the joined scene` : 'Paper finish off'); }
     case 'transition': {
@@ -1132,7 +1206,7 @@ async function pw(a) {
       return done({ name: a.name, ran }, `Played "${a.name}": ${ran} of ${steps.length} steps`);
     }
     case 'macro_delete': { PW.macros.remove(a.name); return { macros: Object.keys(PW.macros.all()) }; }
-    default: throw Error('action must be info, doodle, clear_doodles, scatter, clear_scatter, crowd, liquid, clear_liquids, fisheye, pano360, autoink, jelly, paper, transition, link, unlink, links, master, open_master, macro_start, macro_stop, macros, macro_play or macro_delete');
+    default: throw Error('action must be info, doodle, clear_doodles, scatter, clear_scatter, crowd, liquid, clear_liquids, fisheye, pano360, autoink, jelly, grain, paper, transition, link, unlink, links, master, open_master, macro_start, macro_stop, macros, macro_play or macro_delete');
   }
 }
 function doodleMode() {
@@ -1178,6 +1252,21 @@ function powersDialog() {
 }
 function transitionDialog() {
   pick2(`Transition into ${shotName(project)}`, [...Object.entries(PW.TRANSITIONS), ['', 'Hard cut']], k => pwRun({ action: 'transition', kind: k || null }));
+}
+function grainDialog() {
+  modal({ h }, 'Cinematic grain', close => {
+    const amount = h('input', { type: 'range', min: 0, max: 100, step: 1,
+      value: Math.round((scene.grain || 0) * 100), 'aria-label': 'Grain intensity' });
+    const label = h('output', {}, `${amount.value}%`);
+    const update = () => { label.textContent = `${amount.value}%`; };
+    amount.addEventListener('input', update);
+    return [h('p', { class: 'hint' }, 'Fine animated monochrome grain over the whole scene. Included in the preview and video exports. Try 25% for a subtle finish; 0% turns it off.'),
+      h('div', { class: 'row' }, h('label', {}, 'Intensity ', amount), label),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: () => { pwRun({ action: 'grain', amount: Number(amount.value) / 100 }); close(); } }, 'Apply'),
+        h('button', { onclick: () => { pwRun({ action: 'grain', amount: 0 }); close(); } }, 'Off'),
+        h('button', { onclick: close }, 'Cancel'))];
+  });
 }
 function linkDialog() {
   const ids = BUNNY_IDS.concat(FACE_IDS, CAM_IDS).filter(id => !DISCRETE.has(id));
@@ -1335,7 +1424,7 @@ const anim2Ctx = () => ({
   putPose: v => putPose(Object.fromEntries(Object.entries(v).filter(([id]) => BUNNY_IDS.includes(id) || FACE_IDS.includes(id)))),
   popUndo: () => undoStack.pop(), selectKey: (id, f) => { selected = { id, f }; },
 });
-const pathKeys = () => new Set((pathWhat === 'head' ? ['headYaw', 'headNod', 'rot'] : A2.LIMB[pathWhat].ids).flatMap(id => (project.tracks[id] || []).map(k => k.f)));
+const pathKeys = () => new Set((pathWhat === 'head' ? ['headYaw', 'headNod', 'rot', 'headForward'] : A2.LIMB[pathWhat].ids).flatMap(id => (project.tracks[id] || []).map(k => k.f)));
 function showPath(what) {
   pathWhat = what || null; pathSig = ''; pathPts = null; pathPops = [];
   if (!pathWhat) A2.drawPath(anim2Ctx(), null);
@@ -1435,12 +1524,139 @@ function holdPrompt() {
   const r = A2.movingHold(anim2Ctx(), frame, Math.min(project.length - 1, frame + Math.max(2, Number(n) || 12)));
   toast(r.drifting ? `Moving hold on ${r.drifting} controls` : 'Nothing was moving into this frame, so nothing drifts', 4000);
 }
-function poseLibraryPanel() {
-  const name = h('input', { type: 'text', placeholder: 'Pose name', style: 'width:9em', 'aria-label': 'Pose name', maxlength: 40 });
-  const pp = h('select', { 'aria-label': 'Which part to save' }, ...Object.entries(POSE_PART_NAMES).map(([k, n]) => h('option', { value: k }, n)));
+function webcamDialog(initialMode, cameraTemplate = null) {
+  if (playing) togglePlay();
+  if (!scene.webcamHandHeadLimit) { scene.webcamHandHeadLimit = true; dirty = true; }
+  if (['both', 'face', 'body', 'follow', 'tabletop', 'mimic'].includes(initialMode) && scene.webcamMode !== initialMode) {
+    pushUndo('Webcam mode'); scene.webcamMode = initialMode; dirty = true;
+  }
+  const ids = () => BUNNY_IDS.concat(FACE_IDS).filter(id => !['bodyX', 'bodyY', 'depth', 's'].includes(id));
+  const capture = () => Object.fromEntries(ids().map(id => [id, round(current(id))]));
+  const owner = { scene, uid: project.uid, character: character() };
+  const same = () => scene === owner.scene && project.uid === owner.uid && character() === owner.character;
+  return openWebcam({ h, scene: () => scene, shot: () => project.uid, character,
+    frame: () => frame, length: () => project.length, playing: () => playing, fps: () => scene.fps,
+    faces: () => data.face.faces, rewind: () => goto(0),
+    recordVoice: () => setTab('audio','record'), view: () => view, rigValues: valuesNow, range, perspectiveControl: () => perspectivePanel(true),
+    trackingActive: active => { const changed=webcamTracking!==active;webcamTracking = active; if (!active) webcamArms = null;if(changed)buildTimelineTools(); },
+    trackingSample: sample => { webcamArms = { values: sample.values, status: sample.armStatus, joints: sample.joints }; },
+    handClearance: () => handClearance?.unresolved.length ? 'Head clearance needs a less extreme pose' : handClearance?.limited.length ? 'Hands kept clear of head' : '',
+    cameraTemplate, reopen: template => webcamDialog(template.setup.webcamMode || template.calibration?.mode || 'follow', template), seek: goto,
+    poses: A2.poses, pushUndo, capturePose: capture,
+    motionCount: () => libraryRows().filter(r => r.category === 'motion' && r.kind === 'ds').length,
+    pickMotion: async chosen => {
+      await loadLibrary(api); if (!same()) return;
+      const rows = libraryRows().filter(r => r.category === 'motion' && r.kind === 'ds');
+      if (!rows.length) return toast('No DS3D motions found. Check the library folder in Settings.', 5000);
+      modal({ h }, 'Choose library motion', close => {
+        const picker = motionPicker(h, rows, { page: 12, onUse: row => { close(); if (same()) chosen(row); } });
+        return [h('p', { class: 'hint' }, `${rows.length} DS3D motions. Pick a card, then assign it to this gesture.`), picker.el,
+          h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => { const row = rows.find(r => r.id === picker.value()); if (!row) return toast('Choose a motion card first'); close(); if (same()) chosen(row); } }, 'Assign motion'), h('button', { onclick: close }, 'Cancel'))];
+      });
+    },
+    prepareMotion: async (id, mirror) => {
+      const m = await api('library-motion', { id }); if (!same()) throw Error('The scene or character changed.');
+      return motionClip(m, valuesNow(), BUNNY_IDS.concat(FACE_IDS), !!mirror, data.face.gazes);
+    },
+    motionOverlay: values => { webcamMotionOverlay = values; if (!playing || webcamRecording) apply(); },
+    writeMotion: (clip, at, selection, loop, allowed) => {
+      if (!same()) return;
+      const end = Math.min(project.length - 1, performanceLoop?.out ?? project.length - 1);
+      const count = selection.out - selection.in + 1, span = loop ? end - at + 1 : Math.min(count, end - at + 1);
+      for (let f = 0; f < span; f++) {
+        const atFrame = at + f;
+        const requested = Object.fromEntries(Object.entries(clip.valuesAt(selection.in + f % count)).filter(([id]) => allowed(id)));
+        const safe = limitHands({ ...frameValues(project, atFrame, BUNNY_IDS.concat(FACE_IDS)), ...requested });
+        for (const [id, v] of Object.entries({ ...requested, ...safe.changed })) {
+          const target = DISCRETE.has(id) ? project : T();
+          setKey(target, id, atFrame, project.layers?.length ? A2.keyValue(project, target, id, atFrame, v) : v, 'linear');
+        }
+      }
+      dirty = true; scheduleTracks();
+    },
+    mountTimeline: el => { webcamTimelineExtras = el; buildTimelineTools(); return () => { if (webcamTimelineExtras === el) { webcamTimelineExtras = null; buildTimelineTools(); } }; },
+    loopRange: timelineRange,
+    stopTimeline: () => { if (playing) togglePlay(); },
+    clearLoopRange: () => { pushUndo('Full shot playback'); project.loopRangeOn = false; performanceLoop = null; dirty = true; },
+    saveLoopRange: bounds => { pushUndo('Performance loop range'); project.webcamLoop = bounds; dirty = true; },
+    playLoop: bounds => { playTimelineRange(bounds); return () => { if (playing) togglePlay(); }; },
+    previewSnapshot: () => ({ ...preview }),
+    restorePreview: saved => { for (const id of Object.keys(preview)) delete preview[id]; Object.assign(preview, saved); apply(); },
+    changed: () => { dirty = true; }, refresh: () => { apply(); drawTracks(); updateHud(); },
+    applyPose: (values, record) => {
+      if (playing && !webcamRecording) return;
+      const known = new Set(ids());
+      const safe = limitHands({ ...valuesNow(), ...values, ...webcamMotionOverlay });
+      for (const [id, v] of Object.entries({ ...values, ...safe.changed })) {
+        if (!known.has(id) || !Number.isFinite(v)) continue;
+        setValue(id, v, { record: false, now: false });
+        if (record && (!(webcamMotionOverlay && id in webcamMotionOverlay) || id in safe.changed)) { keyAt(id, v); delete preview[id]; dirty = true; }
+      }
+      apply(); if (record) scheduleTracks();
+    },
+    beginTake: (controls=ids(),bounds=null,withAudio=false)=>beginTimelineTake(controls,bounds,withAudio),
+  });
+}
+function gifDialog() {
+  modal({ h }, 'Export looping GIF', close => {
+    const marked = project.webcamLoop || { in: 0, out: project.length - 1 };
+    const start = h('input', { type: 'number', min: 0, step: 0.01, value: +(marked.in / scene.fps).toFixed(2), 'aria-label': 'GIF In seconds' });
+    const end = h('input', { type: 'number', min: 0, step: 0.01, value: +((marked.out + 1) / scene.fps).toFixed(2), 'aria-label': 'GIF Out seconds' });
+    const width = h('input', { type: 'number', min: 64, max: 1920, value: 640, 'aria-label': 'GIF width' });
+    const fps = h('input', { type: 'number', min: 1, max: 30, value: 15, 'aria-label': 'GIF frame rate' });
+    const status = h('p', { role: 'status' });
+    const exportButton = h('button', { class: 'primary', onclick: async () => {
+      if (!(Number(end.value) > Number(start.value))) { status.textContent = 'Out time must be after In time.'; return; }
+      exportButton.disabled = true; status.textContent = 'Exporting… Choose your video and GIF location if prompted.';
+      try {
+        const result = await api('export-gif', { start: +start.value, end: +end.value, width: +width.value, fps: +fps.value });
+        if (result.cancelled) status.textContent = 'Export cancelled.';
+        else { close(); toast(`GIF saved: ${result.path}`, 10000); }
+      } catch (e) { status.textContent = e.message; }
+      finally { exportButton.disabled = false; }
+    } }, 'Export GIF…');
+    return [h('p', {}, 'Convert a rendered video to a silent, looping GIF. The latest render is used when available; otherwise choose a video.'),
+      h('p', { class: 'hint' }, 'The current marked In/Out range is filled in as seconds relative to the selected video. Render the shot first, or choose an existing render.'),
+      h('label', { class: 'ctl' }, 'In (seconds)', start), h('label', { class: 'ctl' }, 'Out (seconds)', end),
+      h('label', { class: 'ctl' }, 'Width (pixels)', width), h('label', { class: 'ctl' }, 'Frames / second', fps), status,
+      h('div', { class: 'row' }, exportButton, h('button', { onclick: close }, 'Close'))];
+  });
+}
+function saveCurrentPoseDialog(initialPart = 'whole') {
+  if (!POSE_PART_NAMES[initialPart]) initialPart = 'whole';
+  const c = anim2Ctx(), snapshot = Object.fromEntries(c.poseIds().map(id => [id, current(id)]));
   const list = A2.poses();
-  return h('div', {}, h('h3', {}, 'Pose library'),
-    h('div', { class: 'row' }, name, pp, h('button', { onclick: () => { if (!name.value.trim()) return toast('Name the pose first'); const r = A2.savePose(anim2Ctx(), name.value.trim(), pp.value); buildPanel(); toast(`Saved ${r.name} (${POSE_PART_NAMES[r.part]}, ${Object.keys(r.values).length} controls)`); } }, 'Save pose')),
+  modal({ h }, 'Save current pose', close => {
+    const name = h('input', { type: 'text', value: `${charName()} pose ${list.length + 1}`, maxlength: 40, 'aria-label': 'Pose name', style: 'width:100%;font-size:16px' });
+    const part = h('select', { 'aria-label': 'What to save' }, ...Object.entries(POSE_PART_NAMES).map(([k, n]) => h('option', { value: k, selected: k === initialPart }, n)));
+    const detail = h('p', { class: 'hint' });
+    const replace = h('input', { type: 'checkbox', 'aria-label': 'Replace existing pose' });
+    const duplicate = h('label', { hidden: true }, replace, ' Replace existing pose with this name');
+    const message = h('p', { role: 'status', style: 'min-height:1em' });
+    const update = () => {
+      const n = A2.partIds(part.value, c.poseIds().filter(id => !['bodyX', 'bodyY', 'depth', 's'].includes(id))).length;
+      detail.textContent = `${n} controls from ${charName()} at frame ${frame}. Camera and character position are excluded.`;
+      duplicate.hidden = !list.some(p => p.name === name.value.trim());
+    };
+    name.addEventListener('input', update); part.addEventListener('change', update); update();
+    const save = () => {
+      const label = name.value.trim();
+      if (!label) { message.textContent = 'Give this pose a name.'; name.focus(); return; }
+      if (list.some(p => p.name === label) && !replace.checked) { message.textContent = 'Choose a different name, or tick Replace existing pose.'; return; }
+      const pose = A2.savePose({ ...c, current: id => snapshot[id] }, label, part.value);
+      close(); if (tab === 'pose') buildPanel(); toast(`Saved “${pose.name}” in Saved poses. Click its card to apply it.`, 5000);
+    };
+    name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+    requestAnimationFrame(() => { name.focus(); name.select(); });
+    return [h('p', {}, 'Keep the current pose so you can use it again or assign it to a webcam gesture.'),
+      h('label', { class: 'ctl' }, 'Pose name', name), h('label', { class: 'ctl' }, 'What to save', part), detail, duplicate, message,
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: save }, 'Save pose'), h('button', { onclick: close }, 'Cancel'))];
+  });
+}
+function poseLibraryPanel() {
+  const list = A2.poses();
+  return h('div', {}, h('h3', {}, 'Saved poses'),
+    h('p', { class: 'hint' }, '1. Pose the character.  2. Save current pose.  3. Click a saved card to apply it, or choose it in Performance.'),
     list.length ? h('div', { class: 'chips pose-lib' }, ...list.map(p => h('button', { title: `${POSE_PART_NAMES[p.part]}, saved on the ${p.character}. Click to key it at the playhead (only those controls); right-click to delete.`,
       onclick: () => { A2.applyPose(anim2Ctx(), p.name); toast(`${p.name} keyed`); }, oncontextmenu: e => { e.preventDefault(); if (confirm(`Delete the pose "${p.name}"?`)) { A2.deletePose(p.name); buildPanel(); } } }, p.name, h('small', {}, ' · ' + POSE_PART_NAMES[p.part]))))
       : h('p', { class: 'hint' }, 'Save just the face, hands, ears, upper body or the whole pose, then key it in any shot, on any character.'));
@@ -1480,8 +1696,8 @@ const carCtx = () => ({
 
 // ---------------------------------------------------------------- menu bar
 const MENUS = [
-  ['File', [['New scene', newShot, 'Ctrl+N'], ['New from template…', () => templateDialog(wfCtx())], ['New reel from a template…', () => reelPickerDialog()], ['Script to scene…', () => reelScriptDialog()], ['Open…', openShot, 'Ctrl+O'], ['Save', () => saveShot(false), 'Ctrl+S'], ['Save as…', () => saveShot(true), 'Ctrl+Shift+S'], ['Save version…', () => saveVersion(polCtx())], ['Versions…', () => versionsDialog(polCtx())], '-', ['Import audio for the scene…', () => importAudio()], ['Remove scene audio', () => importAudio(null)], ['Babble voice (type a line)…', () => openBabble()], ['Import SVG drawing…', () => importSvg()], '-',
-    ['Render scene (all shots)', () => renderScene(), 'Ctrl+Shift+E'], ['Render this shot', () => render(), 'Ctrl+R'], ['Render this frame', () => render(true), 'Ctrl+Shift+R'], '-', ['Export Blender shot file…', exportBridge]]],
+  ['File', [['New scene', newShot, 'Ctrl+N'], ['New from template…', () => templateDialog(wfCtx())], ['New reel from a template…', () => reelPickerDialog()], ['Script to scene…', () => reelScriptDialog()], ['Open…', openShot, 'Ctrl+O'], ['Save', () => saveShot(false), 'Ctrl+S'], ['Save as…', () => saveShot(true), 'Ctrl+Shift+S'], ['Save version…', () => saveVersion(polCtx())], ['Versions…', () => versionsDialog(polCtx())], '-', ['Microphone settings…', () => setTab('audio','record')], ['Import audio for the scene…', () => importAudio()], ['Remove scene audio', () => importAudio(null)], ['Babble voice (type a line)…', () => openBabble()], ['Import SVG drawing…', () => importSvg()], '-',
+    ['Render scene (all shots)', () => renderScene(), 'Ctrl+Shift+E'], ['Render this shot', () => render(), 'Ctrl+R'], ['Render this frame', () => render(true), 'Ctrl+Shift+R'], '-', ['Export GIF…', () => gifDialog()], ['Export Blender shot file…', exportBridge]]],
   ['Shot', [['Storyboard sheet (PNG)', () => storyboard()], '-', ...STATUS.map(([id, n]) => [`Status: ${n}`, () => shotStatus(id)]), ['Split shot at the playhead', () => splitHere()], '-', ['Add shot after this one', () => addShot(false), 'Ctrl+T'], ['Duplicate this shot', () => addShot(true), 'Ctrl+Shift+T'], ['Name this shot…', () => labelShot()], ['Co-stars (more characters)…', () => castDialog()],
     '-', ['Move earlier', () => moveShot(-1), 'Alt+←'], ['Move later', () => moveShot(1), 'Alt+→'], '-', ['Previous shot', () => selectShot(Math.max(0, scene.active - 1)), 'PgUp'],
     ['Next shot', () => selectShot(Math.min(scene.shots.length - 1, scene.active + 1)), 'PgDn'], '-', ['Delete this shot', () => deleteShot()]]],
@@ -1495,7 +1711,7 @@ const MENUS = [
     ['Multi-cam angles…', () => angleDialog()], ['Beat-synced camera…', () => pick2('Beat-synced camera', Object.entries(F2.BEAT_STYLES), st => featRun({ action: 'beat_cam', style: st }))],
     ['Floor-plan camera path…', () => F2.planDialog(f2Ctx(), { h, modal }, (pts, a, b) => featRun({ action: 'plan_path', points: pts, from: a, to: b }))], '-',
     ['Previz grey on / off', () => featRun({ action: 'previz' })], ['Render a previz of this shot', () => featRun({ action: 'render_previz' })]]],
-  ['Animate', [['Breakdown halfway (tween)', () => breakdown(animCtx(), 50)], ['Stepped blocking on / off', () => toggleStepped()], '-',
+  ['Animate', [['Save current pose…', () => saveCurrentPoseDialog()], ['Performance…', () => webcamDialog()], ['Breakdown halfway (tween)', () => breakdown(animCtx(), 50)], ['Stepped blocking on / off', () => toggleStepped()], '-',
     ['Simplify keys', () => toast(`Removed ${simplify(animCtx()).removed} keys the curves did not need`, 4000)],
     ['Loop check', () => { const r = loopCheck(animCtx()); toast(r.seamless ? 'Seamless: the last frame matches the first' : `Not seamless: ${r.mismatched.map(m => LABEL[m.id] || m.id).slice(0, 4).join(', ')}${r.mismatched.length > 4 ? '…' : ''}`, 5000); }],
     ['Make seamless loop', () => { makeLoop(animCtx()); toast('Last frame keyed to match the first'); }],
@@ -1510,7 +1726,7 @@ const MENUS = [
     ['Reference video…', () => referenceVideo().catch(e => toast(e.message, 5000))], ['Remove reference video', () => clearReference()], '-',
     ['Squash and stretch at the playhead…', () => pick2('Squash and stretch', Object.entries(F2.SQUASH_MOVES), k => featRun({ action: 'squash', kind: k }))], ['Hand contact (hip, belly, chest)…', () => contactDialog()], ['Pose from a stick figure (draw it)', () => stickMode()]]],
   // Story tab and its storytime workflow removed (user, 2026-10-31). The voice and finishing tools it held stay, in Post.
-  ['Post', [['Captions…', () => captionsDialog()], ['Music bed…', () => musicDialog()], '-', ['Shot look…', () => pick2('Shot look', [...Object.entries(P.LOOKS), ['', 'None']], l => postRun({ action: 'look', look: l || null }))], ['Cut-ins: photo, narrator PiP, bubble…', () => cutsDialog()], '-',
+  ['Post', [['Cinematic grain…', () => grainDialog()], ['Captions…', () => captionsDialog()], ['Music bed…', () => musicDialog()], '-', ['Shot look…', () => pick2('Shot look', [...Object.entries(P.LOOKS), ['', 'None']], l => postRun({ action: 'look', look: l || null }))], ['Cut-ins: photo, narrator PiP, bubble…', () => cutsDialog()], '-',
     ['Import SVG drawing…', () => importSvg()], ['Draw on the screen…', () => drawOnScreen()], ['Drawings on this shot…', () => setTab('draw')], '-',
     ['Gestures from the voice', () => storyRun('gestures')], ['Eye darts', () => storyRun('eye_darts')], ['Auto foley (sound effects)', () => storyRun('foley')], ['Split the voice into sentences…', () => sentenceDialog()], ['Voice effects…', () => setTab('audio', 'effects')], ['Transcribe the voice…', () => setTab('audio', 'transcribe')]]],
   ['Blender', [['Open in Blender (live)', () => openInBlender(), 'Ctrl+B'], ['Stop the live Blender link', () => MR.close()], '-', ['Powers on this shot (doodles, scatter, crowd, liquids, lens, 360)…', () => powersDialog()], ['Draw ink doodles in 3D', () => doodleMode()], '-',
@@ -1577,7 +1793,7 @@ const SUBS = {
   library: () => CATEGORIES.filter(c => !['motion', 'outfit', 'accessory'].includes(c[0])),
   carousel: () => [],
   materials: () => [],
-  audio: () => [['babble', 'Babble voice'], ['effects', 'Voice effects'], ['transcribe', 'Transcribe'], ['voice', 'Voice & lip sync'], ['music', 'Music & beats']],
+  audio: () => [['record', 'Microphone & editing'], ['babble', 'Babble voice'], ['effects', 'Voice effects'], ['transcribe', 'Transcribe'], ['voice', 'Voice & lip sync'], ['music', 'Music & beats']],
   draw: () => [],
   music: () => MUS.VIEWS,
   render: () => [['output', 'Shot & output'], ['post', 'Look & finish'], ['blender', 'Blender, autosave & cache']],
@@ -1593,7 +1809,7 @@ const SHELVES = {
   'animate:reference': [['Reference video', 'Animate', ['Reference video…', 'Remove reference video']]],
   'camera:moves': [['Dolly', 'Camera', ['Dolly zoom: wide, keep size', 'Dolly zoom: long, keep size']], ['Moves', 'Camera', ['Multi-cam angles…', 'Beat-synced camera…', 'Floor-plan camera path…']], ['Previz', 'Camera', ['Previz grey on / off', 'Render a previz of this shot']]],
   'camera:view': [['View', 'View', ['Floor grid', 'Frame Bunny', 'Mirror view', 'Silhouette check', 'Onion skin', 'Snapping on / off', 'Show fps', 'Dark mode']], ['Checks', 'View', ['Rule lights on / off', 'Balance marker on / off']], ['Second screen', 'View', ['Pop out the viewport (second screen)']]],
-  'render:post': [['Look', 'Post', ['Shot look…', 'Cut-ins: photo, narrator PiP, bubble…']], ['Finish', 'Blender', ['Transition into this shot…', 'Paper finish…']]],
+  'render:post': [['Look', 'Post', ['Shot look…', 'Cut-ins: photo, narrator PiP, bubble…']], ['Grain', 'Post', ['Cinematic grain…']], ['Finish', 'Blender', ['Transition into this shot…', 'Paper finish…']]],
   'render:blender': [['Production', 'Tools', ['Check before export (preflight)', 'Health check…', 'Overnight batch…', 'Cancel sleep after renders', 'Render presets…', 'Pack project…', 'Clean up cache…', 'Claude change log…']], ['Files', 'File', ['Save version…', 'Versions…', 'Export Blender shot file…']]],
 };
 function shelf(group, menu, labels) {
@@ -1605,6 +1821,7 @@ function shelf(group, menu, labels) {
 const shelves = key => (SHELVES[key] || []).map(([g, m, l]) => shelf(g, m, l));
 const subOf = t => (t === 'pose' ? part : sub[t]);
 function setTab(id, s) {
+  DOCK.focusPane('tools');
   tab = id;
   if (s != null) { if (id === 'pose') part = s; else sub[id] = s; }
   buildTabs(); buildPanel(); layout(); overlayDraw?.();
@@ -1648,6 +1865,8 @@ function buildPanel() {
   c.dataset.view = tab + ':' + subOf(tab);
   const s = subOf(tab);
   if (tab === 'pose') {
+    c.append(h('div', { class: 'row', style: 'flex-wrap:wrap;margin-bottom:12px' },
+      h('button', { class: 'primary', onclick: () => saveCurrentPoseDialog() }, '＋ Save current pose…'), h('button', { onclick: () => webcamDialog() }, 'Performance…')));
     const ids = PARTS.find(p => p[0] === part)[2];
     c.append(cols('two', [h('h3', {}, PARTS.find(p => p[0] === part)[1]), h('div', { class: 'ctl-grid' }, ...ids.map(control)),
       h('div', { class: 'row', style: 'margin-top:10px' },
@@ -1660,6 +1879,8 @@ function buildPanel() {
       h('p', { class: 'hint' }, `Every joint stops at the ${charName()}'s limits. Click a part of the character in the 3D view to jump to it. Left and right follow Doodle Studio.${part === 'ears' && data.ear_width_lock ? ' The Frog\'s eye bumps are rigid, so they grow and squash only a little.' : ''}`)],
       [posePanel(), poseLibraryPanel()]));
   } else if (tab === 'face') {
+    c.append(h('div', { class: 'row', style: 'flex-wrap:wrap;margin-bottom:12px' },
+      h('button', { class: 'primary', onclick: () => saveCurrentPoseDialog('face') }, '＋ Save expression…'), h('button', { onclick: () => webcamDialog() }, 'Performance…')));
     const F = data.face;
     const sel = (id, names) => {
       const el = h('select', { 'aria-label': LABEL[id] }, ...names.map((n, i) => h('option', { value: i }, n)));
@@ -1670,14 +1891,15 @@ function buildPanel() {
     if (s === 'expressions') {
       c.append(cols('two', [h('h3', {}, 'Expression'), faceGrid(libCtx(), Math.round(current('expression')), i => { pushUndo('Expression'); setValue('expression', i); drawTracks(); buildPanel(); })],
         [h('h3', {}, 'Now'), sel('expression', F.faces), sel('blink', ['Open', 'Half', 'Closed', 'Squeeze', 'Wink']),
-          h('h3', {}, 'Mouth'), mouthGrid(libCtx(), Math.round(current('mouth')), i => { pushUndo('Mouth'); setValue('mouth', i); drawTracks(); buildPanel(); }),
+          h('h3', {}, 'Mouth'), mouthGrid(libCtx(), Math.round(current('mouth')), i => { pushUndo('Mouth'); setValue('mouthOpen', -1, {now:false}); setValue('mouth', i); drawTracks(); buildPanel(); }),
           h('h3', {}, 'Gaze'), gazePad(), h('p', { class: 'hint' }, 'Point at a face to see it on the character; click to key it at the playhead. Faces are Doodle Studio\'s own drawings; eyes and mouth keep a constant size. Look at the camera with the middle gaze for direct address.')]));
     } else if (s === 'eyes') {
-      c.append(cols('two', [h('h3', {}, 'Gaze'), gazePad(), h('h3', {}, 'Blink'), sel('blink', ['Open', 'Half', 'Closed', 'Squeeze', 'Wink']), h('h3', {}, 'Mouth'), mouthGrid(libCtx(), Math.round(current('mouth')), i => { pushUndo('Mouth'); setValue('mouth', i); drawTracks(); buildPanel(); })],
+      c.append(cols('two', [h('h3', {}, 'Gaze'), gazePad(), h('h3', {}, 'Blink'), sel('blink', ['Open', 'Half', 'Closed', 'Squeeze', 'Wink']), h('h3', {}, 'Mouth'), mouthGrid(libCtx(), Math.round(current('mouth')), i => { pushUndo('Mouth'); setValue('mouthOpen', -1, {now:false}); setValue('mouth', i); drawTracks(); buildPanel(); })],
         [h('h3', {}, 'Expression'), sel('expression', F.faces), h('p', { class: 'hint' }, 'Gaze keys hold until the next one. Middle = straight at the camera.')]));
     } else if (s === 'idle') c.append(cols('two', idlePanel(), h('p', { class: 'hint' }, 'Idle life keeps him alive between your keys: natural blinks and ear flicks, the same in the 3D view and the Blender render.')));
   } else if (tab === 'audio') {
-    if (s === 'babble') c.append(babblePanel());
+    if (s === 'record') c.append(voicePanel());
+    else if (s === 'babble') c.append(babblePanel());
     else if (s === 'effects') c.append(voiceFxPanel());
     else if (s === 'transcribe') c.append(transcribePanel());
     else c.append(h('div', { class: 'ws three' }, ...shelves('audio:' + s).map(x => h('div', { class: 'col' }, x))));
@@ -1695,7 +1917,7 @@ function buildPanel() {
           h('button', { onclick: () => { pushUndo(); setValue('cam.focus', round(current('cam.dist'))); drawTracks(); }, title: 'Rack focus: put the sharp plane on what the camera aims at. Key it at two frames to pull focus.' }, 'Focus on aim'),
           h('button', { onclick: () => window.ds3d.turntable(), title: '360° turntable: the camera circles once over the whole shot' }, 'Turntable'),
           h('button', { 'aria-pressed': String(!!project.horizonLock), onclick: () => { pushUndo(); project.horizonLock = !project.horizonLock; apply(); buildPanel(); }, title: 'Keep the horizon level in this shot: roll and Dutch presets are ignored' }, 'Horizon lock'))],
-        [h('h3', {}, 'Lens'), h('div', { class: 'chips' }, ...LENSES.map(l => h('button', { 'aria-pressed': String(Math.round(current('cam.lens')) === l), onclick: () => camSet({ lens: l }) }, `${l} mm`)),
+        [h('h3', {}, 'Foreshortening & FOV'), perspectivePanel(), h('h3', {}, 'Lens'), h('div', { class: 'chips' }, ...LENSES.map(l => h('button', { 'aria-pressed': String(Math.round(current('cam.lens')) === l), onclick: () => camSet({ lens: l }) }, `${l} mm`)),
           h('button', { onclick: () => dollyTo(18), title: 'Dolly zoom: go wide while moving in, so Bunny keeps his size and the room stretches' }, 'Dolly wide'),
           h('button', { onclick: () => dollyTo(100), title: 'Dolly zoom: go long while moving out, so Bunny keeps his size and the room flattens' }, 'Dolly long')),
           h('p', { class: 'hint' }, 'In the 3D view: drag to orbit, Shift+drag or the Pan tool to move the aim, wheel to move in and out, Alt+wheel for the lens. The set moves with the camera, so angles stay physically true.')]));
@@ -1738,7 +1960,7 @@ function buildPanel() {
           h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => renderScene() }, 'Render scene'), h('button', { onclick: () => render() }, `Render ${project.code}`), h('button', { onclick: () => render(true) }, 'This frame')),
           h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { onclick: () => renderScene(true), title: 'Every shot at half size without cloth: a fast check of timing and cuts' }, 'Quick preview scene'),
             h('button', { onclick: () => render(false, true), title: 'This shot at half size without cloth' }, 'Quick preview shot'), h('button', { onclick: () => render(false, true, null, true), title: 'Grey clay blocking pass: fastest, no cloth, no springs' }, 'Previz (grey)'), h('button', { onclick: cancelRender }, 'Cancel')),
-          h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { onclick: () => runPreflight(false), title: 'Audio, lip sync and captions, before the final export' }, 'Check before export')),
+          h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { onclick: gifDialog }, 'Export GIF…'), h('button', { onclick: () => runPreflight(false), title: 'Audio, lip sync and captions, before the final export' }, 'Check before export')),
           h('div', { id: 'render-estimate', class: 'hint' }, ''), h('div', { id: 'render-status', class: 'hint' }, ''),
           h('p', { class: 'hint' }, 'Renders run in the background in Blender: hoodie cloth, ear and tail springs, the collision solver, then the 3D rule checks. Render scene renders every shot in order and joins them into one video; unchanged shots are reused. Everything goes to DeepInDoodles\\<scene>\\work: videos in renders, logs and rule reports in checks.')]));
       pollRender();
@@ -1753,6 +1975,7 @@ function gazePad() {
 }
 
 function syncPanel() {
+  document.querySelectorAll('.camera-perspective').forEach(el=>el._sync?.());
   for (const row of document.querySelectorAll('#panel-content .ctl[data-id]')) {
     const id = row.dataset.id, v = current(id);
     const slider = row.querySelector('input[type=range]'), num = row.querySelector('input[type=number]'), s = row.querySelector('select');
@@ -1937,17 +2160,128 @@ function autosavePanel() {
 }
 
 // ---------------------------------------------------------------- audio.js: scene audio, waveform, audio-driven controls
+const recordingMode=()=>scene.recordingMode||(webcamTracking?(scene.webcamTakeMode||'audio'):'voice');
+const takeSnapshot=()=>({tracks:structuredClone(project.tracks),layers:structuredClone(project.layers||[])});
+function restoreTakeSnapshot(snapshot){project.tracks=structuredClone(snapshot.tracks);if(snapshot.layers.length)project.layers=structuredClone(snapshot.layers);else delete project.layers;for(const key of Object.keys(preview))delete preview[key];}
+function drawLiveVoice(){const canvas=$('#timeline-live-wave');if(canvas&&liveVoice&&timelineTake?.phase!=='review')liveVoice.draw(canvas,{shotStart:sceneStart()/scene.fps,fps:scene.fps,ppf:pxPerFrame()});}
+function refreshRecordingUI(){buildTimelineTools();drawTracks();}
+function timelineRecordingTools(){
+  const r=timelineTake,busy=!!r&&r.phase!=='review'&&r.phase!=='error';
+  const mode=h('select',{'aria-label':'Record inputs',disabled:!!r,onchange:()=>{scene.recordingMode=mode.value;dirty=true;buildTimelineTools();}},...[["voice","Microphone"],["audio","Camera + microphone"],["camera","Camera only · keep voice"]].map(([value,label])=>h('option',{value,selected:recordingMode()===value},label)));
+  const scope=h('select',{'aria-label':'Recording range',disabled:!!r,onchange:()=>{scene.recordMarkedRange=scope.value==='range';dirty=true;}},h('option',{value:'playhead',selected:!scene.recordMarkedRange},'From playhead'),h('option',{value:'range',selected:!!scene.recordMarkedRange},'Marked In → Out'));
+  let countdown=true;try{countdown=localStorage.getItem('ds3d.record.countdown')!=='off';}catch{}
+  const wait=h('input',{type:'checkbox',checked:countdown,disabled:!!r,'aria-label':'Three second recording countdown',onchange:()=>{try{localStorage.setItem('ds3d.record.countdown',wait.checked?'on':'off');}catch{}}});
+  const label=r?.phase==='recording'?'■ Stop recording':r?.phase==='preparing'||r?.phase==='countdown'?'Cancel recording':r?.phase==='saving'?'Saving…':'● Record';
+  const record=h('button',{id:'timeline-record',class:'timeline-record-button',disabled:r?.phase==='saving'||r?.phase==='review'||r?.phase==='error','aria-label':r?.phase==='recording'?'Stop recording':r?.phase==='preparing'||r?.phase==='countdown'?'Cancel recording':'Record',onclick:()=>{if(r?.phase==='recording')finishTimelineTake().catch(showRecordingError);else if(r){timelineTake=null;recordingBusy=false;liveVoice=null;refreshRecordingUI();}else startTimelineRecording().catch(showRecordingError);}},label);
+  const message=r?.phase==='countdown'?`Starting in ${r.countdown}…`:r?.phase==='preparing'?'Checking inputs…':r?.phase==='recording'?r.withAudio?r.controls?.length?'Recording camera + microphone':'Recording microphone into Voice':'Recording camera · existing voice kept':r?.phase==='saving'?'Saving take…':r?.phase==='review'?r.audition?'Reviewing new take · not applied':'Comparing original · new take kept':r?.phase==='error'?r.error:'Ready · position the playhead and press Record';
+  const review=r?.phase==='review'?[h('button',{class:'primary',onclick:()=>applyTimelineTake().catch(showRecordingError)},'Use this take'),h('button',{onclick:()=>auditionTimelineTake(!r.audition).catch(showRecordingError)},r.audition?'Compare original':'Preview new take'),h('button',{onclick:()=>discardTimelineTake().catch(showRecordingError)},'Discard take')]:r?.phase==='error'?[h('button',{onclick:()=>saveTimelineTake(r).catch(showRecordingError)},'Retry saving take'),h('button',{onclick:()=>discardTimelineTake().catch(showRecordingError)},'Discard take')]:[];
+  return h('div',{class:'timeline-recording-bar','data-record-state':r?.phase||'ready',role:'group','aria-label':'Timeline recording'},record,h('label',{},'Record ',mode),h('label',{},scope),h('label',{},wait,' 3s countdown'),h('button',{disabled:busy,onclick:()=>setTab('audio','record')},'Input settings…'),...review,h('span',{role:'status',class:'timeline-record-status'},message));
+}
+function showRecordingError(e){recordingBusy=false;toast('Recording: '+e.message,7000);if(timelineTake&&['preparing','countdown'].includes(timelineTake.phase)){timelineTake=null;liveVoice=null;}refreshRecordingUI();}
+async function startTimelineRecording(){
+  if(timelineTake||recordingBusy)return;recordingBusy=true;if(playing)togglePlay();
+  const mode=recordingMode(),bounds=scene.recordMarkedRange?timelineRange():null;if(bounds)goto(bounds.in);if(frame>=project.length-1)goto(0);
+  const r=timelineTake={phase:'preparing',owner:scene,shot:project,before:takeSnapshot(),wasDirty:dirty,start:frame,end:bounds?.out??project.length-1,withAudio:mode!=='camera',mode,audition:false};refreshRecordingUI();
+  try{let camera=null;if(mode!=='voice'){camera=webcamDialog();await camera.prepare();if(timelineTake!==r)return;}if(r.withAudio){voicePanel();await voiceRecorder.prepare();if(timelineTake!==r)return;}
+    let countdown=true;try{countdown=localStorage.getItem('ds3d.record.countdown')!=='off';}catch{}
+    if(countdown)for(let n=3;n>0;n--){if(timelineTake!==r)return;r.phase='countdown';r.countdown=n;buildTimelineTools();await new Promise(resolve=>setTimeout(resolve,1000));}
+    if(timelineTake!==r)return;if(scene!==r.owner||project!==r.shot)throw Error('The active shot changed. Choose the shot and record again.');
+    goto(r.start);if(camera)await camera.startTake({withAudio:r.withAudio,bounds:{in:r.start,out:r.end}});else await beginTimelineTake([],{in:r.start,out:r.end},true);
+  }finally{recordingBusy=false;}
+}
+async function beginTimelineTake(controls,bounds,withAudio){
+  const r=timelineTake|| (timelineTake={phase:'preparing',owner:scene,shot:project,before:takeSnapshot(),wasDirty:dirty,start:frame,end:bounds?.out??project.length-1,withAudio,audition:false});
+  r.controls=controls;r.withAudio=withAudio;r.loopWas=loopPlay;r.rangeWas=performanceLoop;r.offset=(sceneStart()+r.start)/scene.fps;
+  liveVoice=withAudio?new LiveVoiceWaveform(r.offset):null;
+  if(withAudio){voicePanel();await voiceRecorder.begin({offsetSeconds:r.offset,maxSeconds:(r.end-r.start+1)/scene.fps,baseVoicePath:scene.audio?.stem||scene.audio?.dry||scene.audio?.path||null});}
+  if(scene!==r.owner||project!==r.shot){if(withAudio)await voiceRecorder.finish();throw Error('The active shot changed while preparing the microphone.');}
+  const initial=Object.fromEntries(controls.map(id=>[id,current(id)]));r.layerWas=editLayer;
+  if(controls.length){r.recordLayer=editLayer=A2.addLayer(project,'Recorded performance');const layer=project.layers[editLayer];for(const id of controls){if(DISCRETE.has(id)){const original={...project,...r.before};const guards=[r.start-1,r.end+1].filter(f=>f>=0&&f<project.length).map(f=>[f,valueAt(original,id,f)]);project.tracks[id]=(project.tracks[id]||[]).filter(k=>k.f<r.start||k.f>r.end);for(const [f,v]of guards)setKey(project,id,f,v,'linear');}else{if(r.start>0)setKey(layer,id,r.start-1,0,'linear');if(r.end<project.length-1)setKey(layer,id,r.end+1,0,'linear');}}}
+  r.phase='recording';webcamRecording=controls.length>0;webcamAudioRecording=withAudio;
+  for(const [id,v]of Object.entries(initial)){keyAt(id,v);delete preview[id];}
+  loopPlay=false;performanceLoop={in:r.start,out:r.end};apply();refreshRecordingUI();if(!playing)togglePlay();
+  return ()=>finishTimelineTake().catch(showRecordingError);
+}
+async function finishTimelineTake(){
+  const r=timelineTake;if(!r||r.phase!=='recording')return;r.phase='saving';
+  webcamSession()?.stopTake();if(playing)togglePlay();webcamRecording=false;webcamAudioRecording=false;loopPlay=r.loopWas;performanceLoop=r.rangeWas;
+  if(project!==r.shot||scene!==r.owner){throw Error('Return to the original shot to review this recording.');}
+  r.after=takeSnapshot();editLayer=r.layerWas;restoreTakeSnapshot(r.before);dirty=r.wasDirty;refreshRecordingUI();await saveTimelineTake(r);
+}
+async function saveTimelineTake(r){
+  if(timelineTake!==r)return;r.phase='saving';buildTimelineTools();
+  try{if(r.withAudio){const saved=r.savedVoice||await voiceRecorder.finish();if(saved)r.savedVoice=saved;if(!saved)throw Error('The microphone take was too short. Discard it and record again.');r.voice=await voiceRecorder.prepareTake({merge:true});}r.phase='review';r.audition=true;scene.pendingTimelineTake={version:1,shotUid:project.uid,start:r.start,end:r.end,after:r.after,voicePath:r.voice?.path||null,withAudio:r.withAudio,recordLayer:r.recordLayer,layerWas:r.layerWas};dirty=true;if(r.voice)await loadAudio(api,r.voice.path);goto(r.start);refreshRecordingUI();toast('Take saved. Review in the main timeline, then Use this take.',6000);}
+  catch(e){r.phase='error';r.error=e.message;refreshRecordingUI();throw e;}
+}
+async function auditionTimelineTake(useDraft){const r=timelineTake;if(r?.phase!=='review')return;if(playing)togglePlay();r.audition=useDraft;await loadAudio(api,useDraft&&r.voice?r.voice.path:scene.audio?.path);goto(r.start);refreshRecordingUI();togglePlay();}
+async function applyTimelineTake(){const r=timelineTake;if(r?.phase!=='review')return;if(playing)togglePlay();if(r.owner!==scene||r.shot!==project)throw Error('Return to the recorded shot before applying.');pushUndo('Use recorded take');restoreTakeSnapshot(r.after);editLayer=r.recordLayer??r.layerWas??-1;delete scene.pendingTimelineTake;timelineTake=null;liveVoice=null;if(r.voice)await importAudio(r.voice.path,{undo:false});dirty=true;refreshRecordingUI();apply();toast('✓ Applied to scene. Original audio files are kept.',6000);}
+async function discardTimelineTake(){const r=timelineTake;if(!r)return;if(playing)togglePlay();timelineTake=null;liveVoice=null;delete scene.pendingTimelineTake;dirty=true;if(project===r.shot)restoreTakeSnapshot(r.before);await loadAudio(api,scene.audio?.path);refreshRecordingUI();apply();toast('Take discarded. Existing performance and voice kept.',5000);}
+
+
+const voiceSourcePath=()=>timelineTake?.phase==='review'&&timelineTake.audition&&timelineTake.voice?.path||scene.audio?.dry||scene.audio?.path||null;
+const voiceEditLocked=()=>voiceEditBusy||!!timelineTake&&!['review'].includes(timelineTake.phase);
+const selectedVoiceRange=()=>voiceSelection?.shotUid===project.uid?voiceSelection:null;
+const voiceCursorTime=()=>voiceCursor?.shotUid===project.uid&&voiceCursor.frame===frame?voiceCursor.seconds:frame/scene.fps;
+function voiceSelectionText(){const s=selectedVoiceRange();return s?`${s.from.toFixed(3)} – ${s.to.toFixed(3)} s · ${(s.to-s.from).toFixed(3)} s selected`:'Drag across Voice to select · Alt-drag scrubs';}
+function voiceTimelineTools(){
+  const range=selectedVoiceRange(),locked=voiceEditLocked(),source=!!voiceSourcePath(),comparing=timelineTake?.phase==='review'&&!timelineTake.audition;
+  const button=(action,label,title,disabled)=>h('button',{disabled:locked||disabled,title,'aria-label':label+' voice',onclick:()=>voiceEditAction(action).catch(e=>toast('Voice edit: '+e.message,6000))},label);
+  return h('div',{class:'timeline-audio-tools',role:'group','aria-label':'Voice timeline editing'},h('b',{},'Voice'),
+    button('cut','Cut','Ctrl+X · Copy selection, then silence it. Timing stays fixed.',!source||!range||comparing),
+    button('copy','Copy','Ctrl+C · Copy selected voice audio.',!source||!range),
+    button('paste','Paste','Ctrl+V · Overwrite from the playhead. Later timing stays fixed.',!voiceClipboard||comparing),
+    button('delete','Delete','Delete · Silence selection without moving animation.',!source||!range||comparing),
+    button('trim','Trim','Keep selected voice in this shot; silence the rest of this shot.',!source||!range||comparing),
+    h('button',{disabled:locked||!source,'aria-label':'Select all voice',onclick:()=>{voiceFocus=true;voiceSelection={shotUid:project.uid,from:0,to:project.length/scene.fps};syncVoiceRange();updateVoiceSelection();buildTimelineTools();}},'Select all'),
+    h('button',{disabled:locked||!range,'aria-label':'Clear voice selection',onclick:()=>{voiceSelection=null;updateVoiceSelection();buildTimelineTools();}},'Clear'),
+    h('output',{'aria-label':'Voice selection',class:'voice-selection-readout'},voiceSelectionText()),h('span',{class:'voice-edit-timing'},voiceEditBusy?'Saving edit…':voiceEditNotice||'Timing locked · edits leave silence'));
+}
+function syncVoiceRange(){const s=selectedVoiceRange();if(s){project.webcamLoop={in:Math.max(0,Math.floor(s.from*scene.fps)),out:Math.min(project.length-1,Math.max(0,Math.ceil(s.to*scene.fps)-1))};scene.recordMarkedRange=true;dirty=true;}}
+function updateVoiceSelection(){const s=selectedVoiceRange(),el=$('#voice-time-selection'),ppf=pxPerFrame();if(el){el.hidden=!s;if(s){el.style.left=s.from*scene.fps*ppf+'px';el.style.width=Math.max(1,(s.to-s.from)*scene.fps*ppf)+'px';}}for(const d of DOCK.docs())for(const output of d.querySelectorAll('.voice-selection-readout'))output.textContent=voiceSelectionText();}
+function bindVoiceSelection(lane){
+  lane.tabIndex=0;lane.setAttribute('role','region');lane.setAttribute('aria-description','Drag to select voice. Alt-drag to scrub. Ctrl X, C, V edit selected audio.');
+  lane.addEventListener('pointerdown',e=>{if(e.button!==0||voiceEditLocked())return;e.preventDefault();e.stopImmediatePropagation();voiceFocus=true;lastZone='timeline';selected=null;multi=[];lane.focus({preventScroll:true});if(playing)togglePlay();
+    const w=DOCK.winOf(lane),tracks=$('#tracks'),shot=project.uid,startX=e.clientX,rate=scene.fps,ppf=pxPerFrame(),end=project.length/rate;
+    const time=ev=>Math.max(0,Math.min(end,(ev.clientX-tracks.getBoundingClientRect().left-NAME_W+tracks.scrollLeft)/(rate*ppf))),initial=time(e),anchor=e.shiftKey&&selectedVoiceRange()?voiceSelection.from:initial;
+    const seek=seconds=>{goto(Math.min(project.length-1,Math.round(seconds*rate)));voiceCursor={shotUid:shot,seconds,frame};drawPlayhead();};
+    let moved=!!e.shiftKey,last=e,scrollRAF=0,done=false;
+    const select=ev=>{const at=time(ev);if(e.altKey){voiceSelection=null;seek(at);scrubAudio(sceneStart()/rate+at);}else{moved=moved||Math.abs(ev.clientX-startX)>=4;if(moved){voiceSelection={shotUid:shot,from:Math.min(anchor,at),to:Math.max(anchor,at)};if(voiceSelection.to-voiceSelection.from<1/48000)voiceSelection=null;seek(Math.min(anchor,at));}else{voiceSelection=null;seek(at);}}updateVoiceSelection();};
+    const autoScroll=()=>{if(done)return;const r=tracks.getBoundingClientRect(),dx=last.clientX>r.right-20?16:last.clientX<r.left+NAME_W+16?-16:0;if(dx&&moved){tracks.scrollLeft+=dx;select(last);}scrollRAF=requestAnimationFrame(autoScroll);};
+    const move=ev=>{last=ev;if(!ev.buttons){up();return;}select(ev);};
+    const up=()=>{if(done)return;done=true;cancelAnimationFrame(scrollRAF);w.removeEventListener('pointermove',move);w.removeEventListener('pointerup',up);w.removeEventListener('pointercancel',up);w.removeEventListener('blur',up);if(project.uid!==shot)return;if(selectedVoiceRange())syncVoiceRange();else if(!e.altKey)scene.recordMarkedRange=false;updateVoiceSelection();buildTimelineTools();};
+    select(e);w.addEventListener('pointermove',move);w.addEventListener('pointerup',up);w.addEventListener('pointercancel',up);w.addEventListener('blur',up);scrollRAF=requestAnimationFrame(autoScroll);
+  });
+}
+async function writeTimelineVoice(channels,rate,action){const bytes=voiceWav24(channels,rate),root=(await api('settings',{})).rendersRoot,name=(scene.name||'Untitled scene').replace(/[\\/:*?"<>|]/g,'_'),stamp=Date.now()+'_'+Math.random().toString(36).slice(2,7),path=`${root}/${name}/work/audio/${name.replace(/ /g,'_')}_timeline_${action}_${stamp}.wav`,saved=await api('write-file',{path,data:base64Of(bytes.subarray(0,44))});for(let i=44;i<bytes.length;i+=2*1024*1024)await api('append-audio',{path:saved.path,data:base64Of(bytes.subarray(i,i+2*1024*1024))});return saved.path;}
+async function voiceEditAction(action){
+  if(voiceEditLocked())throw Error('Finish recording or saving the current edit first.');if(action!=='copy'&&timelineTake?.phase==='review'&&!timelineTake.audition)throw Error('Choose Preview new take before editing the pending recording.');
+  const range=selectedVoiceRange();if(action!=='paste'&&!range)throw Error('Drag across the Voice waveform to select a section first.');if(playing)togglePlay();
+  const owner=scene,shot=project,r=timelineTake,path=voiceSourcePath(),start=sceneStart()/scene.fps,end=start+project.length/scene.fps,cursor=start+voiceCursorTime();voiceEditBusy=true;buildTimelineTools();
+  try{let data;if(path)data=await readTimelineVoice(api,path);else if(action==='paste'&&voiceClipboard)data={sr:voiceClipboard.rate,channels:voiceClipboard.channels.map(()=>new Float32Array(Math.ceil(sceneFrames()/scene.fps*voiceClipboard.rate)))};else throw Error('Record or import voice first.');
+    const clipboard=action==='paste'&&voiceClipboard?await resampleVoiceClipboard(voiceClipboard,data.sr):null,result=timelineVoiceEdit(data.channels,data.sr,{action,from:start+(range?.from||0),to:start+(range?.to||0),at:cursor,scopeFrom:start,scopeTo:end,clipboard});
+    if(scene!==owner||project!==shot||timelineTake!==r)throw Error('The active scene or take changed. The edit was not applied.');
+    if(action==='copy'){voiceClipboard=result.clipboard;lastCopy='voice';voiceEditNotice=`Copied ${(voiceClipboard.channels[0].length/voiceClipboard.rate).toFixed(3)} s · click a destination and Paste`;return;}
+    const saved=await writeTimelineVoice(result.channels,data.sr,action);if(scene!==owner||project!==shot||timelineTake!==r||voiceSourcePath()!==path)throw Error('The active voice changed. The original is kept; the edit was not applied.');
+    pushUndo('Voice '+action);if(r?.phase==='review'){r.voice={...r.voice,path:saved};r.audition=true;scene.pendingTimelineTake.voicePath=saved;await loadAudio(api,saved);dirty=true;}else await importAudio(saved,{undo:false,quiet:true});
+    if(result.clipboard){voiceClipboard=result.clipboard;lastCopy='voice';}if(action==='paste')voiceSelection={shotUid:project.uid,from:result.from-start,to:result.to-start};
+    voiceEditNotice=`${action==='cut'?'Cut':action==='delete'?'Delete':action==='trim'?'Trim':'Paste'} saved · timing kept · Ctrl+Z to undo`;updateVoiceSelection();drawTracks();
+  }finally{voiceEditBusy=false;buildTimelineTools();}
+}
+
+
+let voiceRecorder = null;
+function voicePanel() { voiceRecorder ||= createVoiceRecorder({h,api,scene:()=>scene,playing:()=>playing,offsetSeconds:()=>(sceneStart()+frame)/scene.fps,seekSeconds:seconds=>goto(Math.round(seconds*scene.fps)-sceneStart()),showTimeline:()=>{$('#dock-timeline').scrollIntoView({block:'nearest'});$('#timeline-record')?.focus();},samples:(chunk,rate)=>{liveVoice?.append(chunk,rate);drawLiveVoice();},use:(path,options)=>{if(timelineTake?.phase==='review'){timelineTake.voice={...timelineTake.voice,path};return applyTimelineTake();}return importAudio(path,options);}});return voiceRecorder.el; }
 const sceneStart = () => scene.shots.slice(0, scene.active).reduce((n, s) => n + s.length, 0);
-async function importAudio(pick) {
+async function importAudio(pick, {undo=true,quiet=false} = {}) {
   const p = pick === null ? null : pick ?? (await api('pick-audio', {})).path;
   if (p === undefined || (pick !== null && !p)) return null;
-  pushUndo();
+  if(undo)pushUndo();
   scene.audio = p ? { path: p } : null;
   await loadAudio(api, p);
   // babble lines stay: they are mixed over the new voice (or play alone when it is removed)
   if (BB.linesOf(scene).length) await rebuildBabble({ quiet: true }); else await buildVoiceFx();
   drawTracks(); audioPanelRefresh();
-  if (p) toast(`Audio: ${p.split(/[\\/]/).pop()} (${audioInfo().seconds} s). It plays with the timeline and goes into scene renders.`, 5000);
+  if (p&&!quiet) toast(`Audio: ${p.split(/[\\/]/).pop()} (${audioInfo().seconds} s). It plays with the timeline and goes into scene renders.`, 5000);
   return audioInfo();
 }
 // ---------------------------------------------------------------- babble.js: typed lines spoken as cute gibberish
@@ -2405,7 +2739,7 @@ function setIdle(patch, all = false) {
   pushUndo();
   for (const s of all ? scene.shots : [project]) {
     const o = { ...idleOf(s), ...patch };
-    for (const [k, [lo, hi]] of Object.entries(IDLE_RANGE)) o[k] = Math.max(lo, Math.min(hi, Number(o[k]) || IDLE_DEFAULT[k]));
+    for (const [k, [lo, hi]] of Object.entries(IDLE_RANGE)) o[k] = Math.max(lo, Math.min(hi, Number.isFinite(Number(o[k])) ? Number(o[k]) : IDLE_DEFAULT[k]));
     o.seed = Math.round(o.seed);
     s.idle = o;
   }
@@ -2424,18 +2758,30 @@ function idlePanel() {
   const toggle = (key, label, tip) => h('button', { 'aria-pressed': String(!!o[key]), title: tip, style: 'min-width:10.5em', onclick: () => setIdle({ [key]: !o[key] }) }, label);
   const seed = h('input', { type: 'number', min: 1, max: 9999, step: 1, value: o.seed, style: 'width:64px', 'aria-label': 'Seed' });
   seed.addEventListener('change', () => setIdle({ seed: Number(seed.value) }));
+  let weightEditing = false;
+  const weightText = v => `${v}% · ${v === 0 ? 'Off' : v < 35 ? 'Light' : v > 70 ? 'Heavy' : 'Natural'}`;
+  const weightOut = h('output', {}, weightText(o.earWeight));
+  const weight = h('input', { type: 'range', min: 0, max: 100, step: 1, value: o.earWeight, 'aria-label': 'Ear weight and follow-through', style: 'width:180px', disabled: frog });
+  weight.addEventListener('input', () => {
+    if (!weightEditing) { pushUndo(); weightEditing = true; }
+    const v = Number(weight.value); project.idle = { ...idleOf(project), earWeight: v };
+    weightOut.textContent = weightText(v); dirty = true; apply();
+  });
+  weight.addEventListener('change', () => { weightEditing = false; drawTracks(); });
   const n = idleNow()?.events || [];
   const count = k => n.filter(e => e.kind === k).length;
   return h('div', {},
     h('h3', {}, 'Idle life'),
+    h('label', { class: 'row' }, 'Ear weight & follow-through', weight, weightOut),
+    h('p', { class: 'hint' }, frog ? 'Frog’s eye bumps stay firm.' : 'Higher weight makes the ears lag, swing and settle after head moves and twitches. 0 turns the extra motion off. Saved with this shot.'),
     h('div', { class: 'row' }, toggle('blink', 'Auto blink', 'Blinks on his own at natural, random moments for the whole shot. Keyed blinks always win.'),
       every('blinkEvery', 'Average time between blinks. Each gap is randomised around it, with the odd double blink and a blink on big head turns.')),
     h('div', { class: 'row', style: 'margin-top:4px' }, toggle('twitch', twitchName, frog ? 'The eye bumps pop up and settle now and then. Adds to any keyed bump moves.' : 'An ear flicks outward and springs back now and then, one ear or both. Adds to the keyed ear angles and never pulls the ears together.'),
       every('twitchEvery', 'Average time between twitches. Each gap is randomised around it.')),
     h('div', { class: 'row', style: 'margin-top:4px' }, h('span', { title: 'Same seed, same blinks: every render of this shot repeats exactly. Change it to reshuffle the timing.' }, 'Seed'), seed,
       h('button', { title: 'Reshuffle when the blinks and twitches happen', onclick: () => setIdle({ seed: 1 + Math.floor(Math.random() * 9999) }) }, 'New seed'),
-      h('button', { title: 'Copy these idle settings to every shot of the scene (each shot still gets its own timing)', onclick: () => { setIdle({ ...o }, true); toast(`Idle life set on all ${scene.shots.length} shots`); } }, 'Use on every shot')),
-    h('p', { class: 'hint' }, (o.blink || o.twitch) ? `This shot: ${count('blink')} blink${count('blink') === 1 ? '' : 's'}, ${count('twitch')} twitch${count('twitch') === 1 ? '' : 'es'}. They show on the Idle life row of the timeline and in the viewport, and render exactly the same in Blender. No blinks on faces with closed or special eyes.` : 'Off. Turn one on and it keeps happening through the whole shot.'));
+      h('button', { title: 'Copy these idle settings to every shot of the scene (each shot still gets its own timing)', onclick: () => { setIdle({ ...idleOf(project) }, true); toast(`Idle life set on all ${scene.shots.length} shots`); } }, 'Use on every shot')),
+    h('p', { class: 'hint' }, (o.blink || o.twitch) ? `This shot: ${count('blink')} blink${count('blink') === 1 ? '' : 's'}, ${count('twitch')} twitch${count('twitch') === 1 ? '' : 'es'}. Both keep moving in the paused camera preview. Playback and renders use the timeline timing. No blinks on faces with closed or special eyes.` : 'Off. Turn one on to keep Bunny moving, including in the paused camera preview.'));
 }
 
 // ---------------------------------------------------------------- camera helpers
@@ -2443,10 +2789,50 @@ function camSet(c) { pushUndo(); for (const [k, v] of Object.entries(c)) setValu
 function dollyTo(lens) {
   // keep Bunny's size on screen: distance scales with focal length
   const l0 = current('cam.lens'), d0 = current('cam.dist');
-  camSet({ lens, dist: Math.max(0.4, d0 * lens / l0) });
+  camSet({ lens, dist: Math.max(0.03, Math.min(120, d0 * lens / l0)) });
 }
 // camera-presets.js reaches the active shot through this
 const presetCtx = () => ({ view, project: () => project, frame: () => frame, current, setValue, pushUndo, toast, refresh: () => { apply(); drawTracks(); }, costarFraming: () => { apply(); return view.costarFraming(); } });
+let keepPerspectiveFraming = true;
+function perspectivePanel(compact = false) {
+  const keep = h('input', { type: 'checkbox', checked: keepPerspectiveFraming, 'aria-label': 'Keep framing while changing FOV' });
+  keep.addEventListener('change', () => { keepPerspectiveFraming = keep.checked; });
+  const fovFor = lens => 2 * Math.atan(18 / lens) * 180 / Math.PI;
+  const lensFor = fov => 18 / Math.tan(fov * Math.PI / 360);
+  const fov = h('input', { type: 'range', min: 5, max: 168, step: 0.1, value: fovFor(current('cam.lens')), 'aria-label': 'Field of view' });
+  const number = h('input', { type: 'number', min: 5.15, max: 167.32, step: 0.1, value: +fov.value, 'aria-label': 'Field of view degrees' });
+  const readout = h('span', { class: 'hint' });
+  const push = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'FOV push' });
+  const pushLabel = h('output', {});
+  const pushForLens = lens => Math.max(0,Math.min(100,Math.log(50/lens)/Math.log(50/14)*100));
+  let editing = false;
+  const update = (force = false) => { const amount = pushForLens(current('cam.lens')); if (force || document.activeElement !== push) push.value = amount; pushLabel.textContent = `${Math.round(amount)}% · nearby head & hands grow more`; const angle = fovFor(current('cam.lens')); if (force || document.activeElement !== fov) fov.value = angle; if (force || document.activeElement !== number) number.value = angle.toFixed(1); readout.textContent = `${current('cam.lens').toFixed(1)} mm · distance ${current('cam.dist').toFixed(2)} m`; };
+  const change = value => {
+    if (!Number.isFinite(value)) return;
+    if (!editing) { pushUndo('Camera perspective'); editing = true; }
+    const lens = Math.max(2, Math.min(400, lensFor(Math.max(fovFor(400), Math.min(fovFor(2), value)))));
+    const distance = current('cam.dist') * lens / current('cam.lens');
+    setValue('cam.lens', lens);
+    if (keep.checked) setValue('cam.dist', Math.max(0.03, Math.min(120, distance)));
+    update(true); drawTracks();
+  };
+  fov.addEventListener('input', () => change(+fov.value)); fov.addEventListener('change', () => { editing = false; });
+  number.addEventListener('change', () => { change(+number.value); editing = false; });
+  push.addEventListener('input', () => { const amount = +push.value; keep.checked = keepPerspectiveFraming = true; change(fovFor(50*Math.pow(14/50,amount/100))); });
+  push.addEventListener('change', () => { editing = false; });
+  update();
+  if (compact) {
+    const compactPanel=h('div',{class:'camera-perspective wc-depth-control'},h('label',{class:'row'},'FOV push',push,pushLabel),h('p',{class:'wc-note'},'More perspective for head and hands reaching toward the camera. Keeps your resting framing.'));
+    compactPanel._sync=update;return compactPanel;
+  }
+  const panel = h('div', { class: 'camera-perspective' },
+    h('label', { class: 'row' }, 'FOV push', push, pushLabel),
+    h('p', { class: 'hint' }, 'Stronger depth perspective for your head and hands as they approach the camera. Keeps resting framing. Forward head movement and tracked arm depth use real 3D positions.'), h('label', { class: 'ctl' }, 'Field of view (long side, degrees)', fov, number), readout,
+    h('label', { class: 'row' }, keep, 'Keep framing'),
+    h('div', { class: 'chips' }, ...[[6, 'Extreme stretch'], [14, 'Strong depth'], [24, 'Wide'], [50, 'Natural'], [135, 'Flat'], [400, 'Extreme flat']].map(([lens, label]) => h('button', { onclick: () => { keep.checked ? dollyTo(lens) : camSet({ lens }); } }, label))),
+    h('p', { class: 'hint' }, 'Wide FOV plus a close camera enlarges near limbs and shrinks distant ones. Keep framing moves the camera as the lens changes. Turn it off to zoom from a fixed position. These controls use the camera tracks and render in Blender.'));
+  panel._sync = update; return panel;
+}
 function frameBunny() { camSet({ tx: 0, ty: 0, tz: 0.52, dist: 3.0 * current('cam.lens') / 50 }); }
 
 // ---------------------------------------------------------------- viewport interaction
@@ -2600,7 +2986,7 @@ function mirrorButton() {
 
 function layout() {
   const wrap = $('#canvas-wrap'), fr = $('#frame');
-  const W = wrap.clientWidth - 24, H = wrap.clientHeight - 24;
+  const W = Math.max(32,wrap.clientWidth - 24), H = Math.max(32,wrap.clientHeight - 24);
   const [aw, ah] = tab === 'carousel' ? SIZES[carouselOf(scene).size] : [scene.width, scene.height];
   const ar = aw / ah;
   let w = W, hh = W / ar;
@@ -2635,7 +3021,8 @@ let rowSel = new Set(), keyClip = null, lastCopy = null, lastZone = 'canvas';
 const NAME_W = 170;   // the name column: #tracks .ruler, .trow in ui.css
 const hiddenRows = () => new Set(scene.hiddenTracks || []);
 const folded = g => !!scene.folded?.[g];
-function setZoom(z) { tlZoom = Math.max(1, Math.min(40, z)); try { localStorage.setItem('ds3d.tlzoom', String(tlZoom)); } catch {} const zs = $('#tl-zoom'); if (zs) zs.value = String(Math.log2(tlZoom)); drawTracks(); centreOn(frame); return tlZoom; }
+function setZoom(z,anchorX=null) {const box=$('#tracks'),relative=box&&anchorX!=null?anchorX-box.getBoundingClientRect().left-NAME_W:null,anchor=relative!=null?(box.scrollLeft+relative)/pxPerFrame():null;tlZoom=Math.max(1,Math.min(40,z));try{localStorage.setItem('ds3d.tlzoom',String(tlZoom));}catch{}const slider=$('#tl-zoom');if(slider)slider.value=Math.log2(tlZoom);drawTracks();if(box){if(tlZoom===1)box.scrollLeft=0;else if(anchor!=null)box.scrollLeft=Math.max(0,anchor*pxPerFrame()-relative);else centreOn(frame);}return tlZoom;}
+
 function centreOn(f) { const box = $('#tracks'); if (!box) return; const x = NAME_W + f * pxPerFrame(); if (x < box.scrollLeft + NAME_W || x > box.scrollLeft + box.clientWidth - 30) box.scrollLeft = Math.max(0, x - NAME_W - (box.clientWidth - NAME_W) / 2); }
 function fitKeys() {
   const sel = multi.length ? multi.map(m => m.k.f) : null;
@@ -2661,6 +3048,26 @@ function rowIdsOf(group) {
 }
 const visibleRowIds = () => ['Bunny', 'Camera'].flatMap(g => folded(g.toLowerCase()) ? [] : rowIdsOf(g));
 
+function timelineRange() {
+  const range = project.webcamLoop || { in: 0, out: project.length - 1 };
+  const start = Math.max(0, Math.min(project.length - 1, Math.round(range.in) || 0));
+  return { in: start, out: Math.max(start, Math.min(project.length - 1, Math.round(range.out) || 0)) };
+}
+function playTimelineRange(bounds = timelineRange()) {
+  if (playing) togglePlay(); project.loopRangeOn = true; project.webcamLoop = { ...bounds }; dirty = true;
+  loopPlay = true; goto(bounds.in); togglePlay();
+}
+function timelineRangeTools() {
+  const range = timelineRange(), start = h('input', { type: 'number', min: 0, max: project.length - 1, value: range.in, 'aria-label': 'Loop In frame', style: 'width:65px' });
+  const end = h('input', { type: 'number', min: 0, max: project.length - 1, value: range.out, 'aria-label': 'Loop Out frame', style: 'width:65px' });
+  const save = () => { pushUndo('Timeline In / Out'); project.webcamLoop = { in: +start.value, out: +end.value }; project.webcamLoop = timelineRange(); dirty = true; start.value = project.webcamLoop.in; end.value = project.webcamLoop.out; };
+  start.addEventListener('change', save); end.addEventListener('change', save);
+  return h('div', { class: 'tl-row', 'aria-label': 'Timeline In and Out' }, h('b', {}, 'Loop range'), h('label', {}, 'In ', start), h('label', {}, 'Out ', end),
+    h('button', { onclick: () => { start.value = frame; end.value = Math.max(+end.value, frame); save(); } }, 'Set In'),
+    h('button', { onclick: () => { end.value = frame; start.value = Math.min(+start.value, frame); save(); } }, 'Set Out'),
+    h('button', { onclick: () => playTimelineRange() }, 'Loop section'), h('button', { onclick: () => { if (playing) togglePlay(); } }, 'Stop loop'),
+    h('button', { onclick: () => { pushUndo('Full shot playback'); project.loopRangeOn = false; performanceLoop = null; dirty = true; buildTimelineTools(); } }, 'Use full shot'));
+}
 function buildTimelineTools() {
   if (!project.layers?.[editLayer]) editLayer = -1;
   const g = (name, ...kids) => h('div', { class: 'ux-group' }, h('span', { class: 'ux-group-name' }, name), ...kids);
@@ -2678,7 +3085,7 @@ function buildTimelineTools() {
     if (!list.length) return toast('Select a key first');
     pushUndo(list.length > 1 ? `Ease on ${list.length} keys` : 'Ease'); for (const k of list) k.ease = ease.value; apply();
   });
-  const zoom = h('input', { id: 'tl-zoom', class: 'zoom', type: 'range', min: 0, max: 5.3, step: 0.1, value: Math.log2(tlZoom), title: 'Timeline zoom (Ctrl+wheel over the timeline, = and - while the pointer is on it)', 'aria-label': 'Timeline zoom' });
+  const zoom = h('input', { id: 'tl-zoom', class: 'zoom', type: 'range', min: 0, max: 5.3, step: 0.1, value: Math.log2(tlZoom), title: 'Timeline zoom: Ctrl+wheel; Ctrl+Alt+wheel zooms faster down to Fit all. = / - also zoom.', 'aria-label': 'Timeline zoom' });
   zoom.addEventListener('input', () => setZoom(2 ** Number(zoom.value)));
   const rows = h('select', { title: 'Which property rows the timeline shows', 'aria-label': 'Rows' }, h('option', { value: 'keyed' }, 'Keyed rows'), h('option', { value: 'part' }, 'Selected part'), h('option', { value: 'all' }, 'All rows'));
   rows.value = rowsMode;
@@ -2694,7 +3101,7 @@ function buildTimelineTools() {
   const lw = L && (() => { const w = h('input', { type: 'number', min: 0, max: 200, step: 5, value: Math.round((L.weight ?? 1) * 100), style: 'width:56px', title: 'How strongly this layer adds on top, in percent', 'aria-label': 'Layer weight percent' }); w.addEventListener('change', () => { pushUndo('Layer weight'); L.weight = Math.max(0, Math.min(2, Number(w.value) / 100)); dirty = true; apply(); }); return w; })();
   $('#timeline-tools').replaceChildren(
     h('div', { class: 'tl-row' },
-      g('Play', ib('start', 'First frame (Home)', () => goto(0)), ib('prevkey', 'Previous key (↑ or ;)', () => stepKey(-1)), ib('prev', 'Previous frame (← or ,)', () => goto(frame - 1)), ib('play', 'Play / pause (Space)', togglePlay, 'play-btn'),
+      g('Play', ib('start', 'First frame (Home)', () => goto(0)), ib('prevkey', 'Previous key (↑ or ;)', () => stepKey(-1)), ib('prev', 'Previous frame (← or ,)', () => goto(frame - 1)), ib(playing ? 'pause' : 'play', 'Play / pause (Space)', togglePlay, 'play-btn'),
         ib('next', 'Next frame (→ or .)', () => goto(frame + 1)), ib('nextkey', 'Next key (↓ or \')', () => stepKey(1)), ib('end', 'Last frame (End)', () => goto(project.length - 1)),
         ib('loop', 'Loop playback (L)', () => { loopPlay = !loopPlay; buildTimelineTools(); toast(loopPlay ? 'Playback loops' : 'Playback stops at the end'); }, 'loop-btn', loopPlay)),
       g('Frame', box, h('span', { class: 'of', id: 'clock' })),
@@ -2708,10 +3115,18 @@ function buildTimelineTools() {
       g('Shots', ...chips, h('button', { onclick: () => addShot(false), title: 'Add a shot after this one (Ctrl+T)' }, '+ Shot')),
       g('Keys go to', layer, h('button', { onclick: () => newLayer(), title: 'Add an animation layer: its keys add on top of the base, so you can push a whole move without touching its keys' }, '+ Layer'),
         ...(L ? [h('button', { 'aria-pressed': String(L.on === false), onclick: () => { pushUndo('Mute layer'); L.on = L.on === false; dirty = true; buildTimelineTools(); apply(); }, title: 'Mute this layer to compare with the base' }, 'Mute'), lw, h('span', {}, '%')] : []))));
+  const host=$('#timeline-tools'),advancedRow=host.firstElementChild,primary=h('div',{class:'tl-row timeline-primary'});
+  for(const group of [...advancedRow.children])if(['Play','Frame','Zoom'].includes(group.querySelector('.ux-group-name')?.textContent))primary.append(group);
+  const mark=which=>{const old=timelineRange();pushUndo('Mark recording '+which);project.webcamLoop=which==='In'?{in:frame,out:Math.max(frame,old.out)}:{in:Math.min(old.in,frame),out:frame};scene.recordMarkedRange=true;dirty=true;buildTimelineTools();drawTracks();};
+  primary.append(h('button',{onclick:()=>mark('In')},'Mark In'),h('button',{onclick:()=>mark('Out')},'Mark Out'));
+  let expanded=false;try{expanded=localStorage.getItem('ds3d.timeline.tools')==='open';}catch{}
+  const timing=webcamTimelineExtras||timelineRangeTools();for(const button of timing.querySelectorAll('button'))if(['Mark In','Mark Out'].includes(button.textContent))button.textContent=button.textContent.replace('Mark','Set');
+  const more=h('details',{class:'timeline-advanced',open:expanded},h('summary',{},'Timeline tools & range'),advancedRow,timing);more.addEventListener('toggle',()=>{try{localStorage.setItem('ds3d.timeline.tools',more.open?'open':'closed');}catch{}});
+  host.replaceChildren(timelineRecordingTools(),primary,voiceTimelineTools(),more);
 }
 
 function toggleCurves(on = !curves) { curves = on; buildTimelineTools(); drawTracks(); return { curves }; }
-const pxPerFrame = () => Math.max(3, (($('#tracks')?.clientWidth || 900) - NAME_W - 14) / Math.max(1, project.length)) * tlZoom;
+const pxPerFrame = () => Math.max(.001, (($('#tracks')?.clientWidth || 900) - NAME_W - 14) / Math.max(1, project.length)) * tlZoom;
 
 function drawTracks() {
   const box = $('#tracks');
@@ -2719,7 +3134,8 @@ function drawTracks() {
   const ppf = pxPerFrame(), W = Math.ceil(project.length * ppf) + 24;
   const lane = (kids = []) => h('div', { class: 'lane' }, ...kids);
   const ruler = lane();
-  const step = project.fps * (ppf * project.fps < 50 ? 2 : 1), fine = ppf * project.fps > 260 ? Math.max(1, Math.round(project.fps / Math.floor(ppf * project.fps / 50))) : 0;
+  const wanted=Math.max(1,75/(ppf*project.fps)),magnitude=10**Math.floor(Math.log10(wanted)),nice=[1,2,5,10].find(n=>n*magnitude>=wanted)||10;
+  const step = project.fps*nice*magnitude, fine = ppf * project.fps > 260 ? Math.max(1, Math.round(project.fps / Math.floor(ppf * project.fps / 50))) : 0;
   for (let f = 0; f <= project.length; f += step) ruler.append(h('div', { class: 'tick', style: `left:${f * ppf}px` }, `${f / project.fps}s`));
   if (fine) for (let f = 0; f <= project.length; f += fine) if (f % project.fps) ruler.append(h('div', { class: 'tick', style: `left:${f * ppf}px;opacity:.3;font-size:9px` }, String(f)));
   ruler.addEventListener('pointerdown', e => {
@@ -2736,7 +3152,10 @@ function drawTracks() {
   const rows = [h('div', { class: 'ruler' }, h('div', { class: 'tname' }, 'TIME'), ruler)];
   const wave = audioInfo() && waveform(scene.fps, sceneStart(), project.length, ppf);
   const fileName = p => String(p).split(/[\\/]/).pop();
-  if (wave) rows.push(h('div', { class: 'trow audio' }, h('div', { class: 'tname', title: audioInfo().path }, 'Voice'), lane([wave, h('span', { class: 'wave-name' }, fileName(audioInfo().path))])));
+  const voiceLane=lane([...(wave?[wave]:[]),h('canvas',{id:'timeline-live-wave',width:Math.max(1,Math.ceil(project.length*ppf)),height:72,'aria-label':'Live recording waveform'}),h('span',{class:'wave-name',id:'timeline-voice-label'},timelineTake?timelineTake.phase==='review'?'New take · review before applying':timelineTake.phase==='recording'?timelineTake.withAudio?'● Recording microphone…':'Camera recording · voice kept':'Preparing recording…':wave?audioInfo().path.includes('_timeline_')?'Edited voice':fileName(audioInfo().path):'Click here to position the playhead, then press Record')]);
+  voiceLane.classList.add('voice-recording-lane');voiceLane.setAttribute('aria-label','Main voice waveform');
+  voiceLane.append(h('div',{id:'voice-time-selection',hidden:true,'aria-hidden':'true'}));bindVoiceSelection(voiceLane);
+  rows.push(h('div',{class:'trow audio main-voice-row'},h('div',{class:'tname'},'Voice',h('button',{'aria-label':'Microphone input settings',onclick:()=>setTab('audio','record')},'Input…')),voiceLane));
   const wantMusic = scene.music?.fromSong ? null : scene.music?.path || null;
   if (wantMusic !== (musicInfo()?.path || null)) loadMusic(api, wantMusic, scene.music?.volume).then(() => drawTracks()).catch(() => {});
   const bed = musicInfo() && waveform(scene.fps, sceneStart(), project.length, ppf, true);
@@ -2806,7 +3225,7 @@ function drawTracks() {
   box.replaceChildren(inner);
   box.scrollLeft = sx;
   for (const r of inner.querySelectorAll('.trow:not(.graph-row) .lane')) r.addEventListener('pointerdown', laneDown);
-  drawPlayhead();
+  drawPlayhead();drawLiveVoice();updateVoiceSelection();
 }
 function rowLabel(id) { const nm = PARTS.find(p => p[2].includes(id) && p[0] !== 'whole')?.[1]; return (nm ? nm + ' · ' : '') + (LABEL[id] || id); }
 function toggleFold(key) { scene.folded = { ...(scene.folded || {}), [key]: !folded(key) }; if (!scene.folded[key]) delete scene.folded[key]; dirty = true; drawTracks(); }
@@ -2986,12 +3405,12 @@ function keyEl(id, k, ppf) {
 
 function drawPlayhead() {
   const ph = $('#playhead');
-  if (ph) ph.style.left = `${NAME_W + frame * pxPerFrame()}px`;
+  if (ph) ph.style.left = `${NAME_W + voiceCursorTime()*scene.fps * pxPerFrame()}px`;
   const box = $('#frame-box');
   if (box && box.ownerDocument.activeElement !== box) box.value = frame;
   const clk = $('#clock');
   for (const [id, v] of [['#len-frames', project.length], ['#len-secs', +(project.length / project.fps).toFixed(2)]]) { const e = $(id); if (e && document.activeElement !== e) e.value = v; }
-  if (clk) clk.textContent = `· ${(frame / project.fps).toFixed(2)} s`;
+  if (clk) clk.textContent = `· ${voiceCursorTime().toFixed(3)} s`;
   if (playing) centreOn(frame);
 }
 
@@ -3006,6 +3425,7 @@ function setLength(n) {
   apply(); drawTracks(); buildTimelineTools(); updateHud();
 }
 function goto(f) {
+  voiceCursor=null;
   frame = Math.max(0, Math.min(project.length - 1, Math.round(f)));
   for (const k of Object.keys(preview)) delete preview[k];
   apply();
@@ -3097,21 +3517,35 @@ function musicLane(ppf) {
 
 let last = 0, loopPlay = true;
 function togglePlay() {
+  if(playing && timelineTake?.phase==='recording'){finishTimelineTake().catch(e=>toast(e.message,6000));return;}
   playing = !playing;
   $('#play-btn').replaceChildren(icon(playing ? 'pause' : 'play'));
-  if (playing) { last = performance.now(); playAudio(sceneStart() / scene.fps + frame / project.fps); songFollow(); requestAnimationFrame(tick); }
+  apply();
+  if (playing) { last = performance.now(); if(!webcamAudioRecording)playAudio(sceneStart() / scene.fps + frame / project.fps); songFollow(); requestAnimationFrame(tick); }
   else { stopAudio(); MUSE.followStop(); }
 }
 function tick(t) {
   if (!playing) return;
   const adv = (t - last) * project.fps / 1000;
-  if (adv >= 1) { last += Math.floor(adv) * 1000 / project.fps; const nf = frame + Math.floor(adv); if (nf >= project.length && !loopPlay) { frame = project.length - 1; apply(); togglePlay(); return; } if (nf >= project.length) { playAudio(sceneStart() / scene.fps); frame = 0; songFollow(); } frame = nf % project.length; for (const k of Object.keys(preview)) delete preview[k]; apply(); }
+  if (adv >= 1) {
+    voiceCursor=null;
+    last += Math.floor(adv) * 1000 / project.fps;
+    const playRange = performanceLoop || (project.loopRangeOn ? timelineRange() : null);
+    const low = Math.max(0, Math.min(project.length - 1, playRange?.in ?? 0));
+    const high = Math.max(low, Math.min(project.length - 1, playRange?.out ?? project.length - 1));
+    const nf = timelineTake?.phase==='recording'&&timelineTake.withAudio?timelineTake.start+Math.floor(voiceRecorder.clock()*project.fps):frame+Math.floor(adv);
+    if (nf > high && !loopPlay) { frame = high; apply(); togglePlay();if(timelineTake?.phase==='recording')finishTimelineTake().catch(e=>toast(e.message,6000)); return; }
+    if (nf > high) { playAudio(sceneStart() / scene.fps + low / project.fps); songFollow(); }
+    frame = low + ((nf - low) % (high - low + 1) + high - low + 1) % (high - low + 1);
+    for (const k of Object.keys(preview)) delete preview[k]; apply();
+  }
   requestAnimationFrame(tick);
 }
 
 // ---------------------------------------------------------------- files
 function newShot() { if (dirty && !confirm('Discard unsaved changes?')) return; filePath = null; undoStack = []; redoStack = []; dirty = false; frame = 0; useScene(newScene()); }
 async function saveShot(as, auto = false) {
+  if(timelineTake&&['recording','saving'].includes(timelineTake.phase)){if(!auto)toast('Stop recording and let the take finish saving before saving the scene.',5000);return null;}
   try {
     scene.name = $('#shot-name').value || scene.name;
     const r = await api('save', { project: scene, path: as ? null : filePath, auto });
@@ -3137,6 +3571,7 @@ const idleNow = () => idleFor(project, data.face.faces, character());
 // a 360 shot renders equirectangular (2:1), so the joined video takes its size
 const frameSize = shots => { const w = shots.map(s => s.powers?.pano360).find(Boolean); return w ? { width: w, height: w / 2, pano360: true } : { width: scene.width, height: scene.height }; };
 async function render(still = false, preview = false, stillFrame = null, previz = false) {
+  if(timelineTake)return toast('Apply or discard the pending take before exporting.',5000);
   if (!still && !preview && !(await diskOk(polCtx()))) return null;
   scene.name = $('#shot-name').value || scene.name;
   try {
@@ -3148,6 +3583,7 @@ async function render(still = false, preview = false, stillFrame = null, previz 
   } catch (e) { toast('Render failed to start: ' + e.message, 5000); throw e; }
 }
 async function renderScene(preview = false, checked = false, previz = false) {
+  if(timelineTake)return toast('Apply or discard the pending take before exporting.',5000);
   if (!preview && !checked) return runPreflight(true);
   if (!preview && !(await diskOk(polCtx(), 10))) return null;
   scene.name = $('#shot-name').value || scene.name;
@@ -3243,13 +3679,12 @@ function showHelp() {
 }
 
 function zoneOf(t) { return t?.closest?.('#dock-timeline,#timeline') ? 'timeline' : t?.closest?.('#dock-tools,#panel') ? 'tools' : 'canvas'; }
-function pointerdownIn(e) { lastZone = zoneOf(e.target); }
+function pointerdownIn(e) { lastZone = zoneOf(e.target);voiceFocus=!!e.target?.closest?.('.voice-recording-lane,.timeline-audio-tools'); }
 function bindTimelineWheel() {
-  const tr = $('#tracks');
-  if (!tr || tr.dataset.wheel) return;
-  tr.dataset.wheel = '1';
-  tr.addEventListener('wheel', e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); setZoom(tlZoom * Math.exp(-e.deltaY * 0.002)); }, { passive: false });
+  const panel=$('#dock-timeline')||$('#tracks');if(!panel||panel.dataset.wheel)return;panel.dataset.wheel='1';
+  panel.addEventListener('wheel',e=>{if(!(e.ctrlKey||e.metaKey))return;e.preventDefault();e.stopPropagation();setZoom(tlZoom*Math.exp(-e.deltaY*(e.altKey?.007:.002)),e.clientX);},{passive:false});
 }
+
 function onKey(e) { return keyHandler(e); }
 function bindKeys() {
   addEventListener('pointerdown', pointerdownIn, true);
@@ -3263,6 +3698,12 @@ function keyHandler(e) {
     const mine = myKeys.get()[comboOf(e)];
     if (mine) { const cmd = polCtx().commands().find(x => cmdId(x) === mine); if (cmd) { e.preventDefault(); runCommand(cmd); return; } }
     const lk = k.toLowerCase(), inTl = lastZone === 'timeline';
+    if(inTl&&(voiceFocus||c&&lk==='v'&&lastCopy==='voice'&&!multi.length&&!selected)){
+      const action=c&&!e.shiftKey?({x:'cut',c:'copy',v:'paste'}[lk]):!c&&(k==='Delete'||k==='Backspace')?'delete':null;
+      if(action){e.preventDefault();voiceEditAction(action).catch(error=>toast('Voice edit: '+error.message,6000));return;}
+      if(c&&lk==='a'){e.preventDefault();voiceSelection={shotUid:project.uid,from:0,to:project.length/scene.fps};syncVoiceRange();updateVoiceSelection();buildTimelineTools();return;}
+      if(k==='Escape'){e.preventDefault();voiceSelection=null;voiceFocus=false;updateVoiceSelection();buildTimelineTools();return;}
+    }
     // the 2D app's keys: Ctrl+Shift+H hides the side panel, Ctrl+A / C / V on timeline keys, ; ' and ↑ ↓ step keys, , . step frames, \ fits
     if (c && e.shiftKey && lk === 'h') { e.preventDefault(); DOCK.toggleHidden('tools') ? toast('Tools panel hidden: Ctrl+Shift+H brings it back') : toast('Tools panel shown'); return; }
     if (c && !e.shiftKey && lk === 'b') { e.preventDefault(); MR.state().on ? toast('Blender is already live: Blender › Stop the live Blender link ends it') : openInBlender(); return; }
@@ -3331,6 +3772,11 @@ let alwaysRedraw = (() => { try { return localStorage.getItem('ds3d.redraw') ===
 function toggleRedraw() { alwaysRedraw = !alwaysRedraw; try { localStorage.setItem('ds3d.redraw', alwaysRedraw ? 'always' : 'demand'); } catch {} toast(alwaysRedraw ? '3D view redraws every frame' : '3D view redraws only when something changes (faster, cooler GPU)'); }
 function loop() {
   const t = performance.now();
+  if (!playing) {
+    const was = previewIdleSignature, vals = viewportValues();
+    view.setEarMotion(idleOf(project).earWeight, t / 1000, project.uid + ':live');
+    if (was !== previewIdleSignature || view.earsMoving()) { view.pose(vals); syncCostars(); }
+  }
   const drew = view.renderIfChanged(alwaysRedraw);
   if (drew) perf('3D view', performance.now() - t);
   if (popOpen()) { const ps = popSizeNow(); if (drew || ps !== popSize) { popSize = ps; perf('pop-out window', popDraw(view.renderer.domElement)); } } else popSize = '';
@@ -3371,7 +3817,7 @@ function loop() {
     get project() { return project; }, get scene() { return scene; }, set scene(s) { useScene(migrate(s)); }, goto, setValue, keyGroup, view, get frame() { return frame; }, get stage3d() { return stage; },
     // MCP surface (called by the desktop host)
     controls: () => [...BUNNY_IDS, ...FACE_IDS, ...CAM_IDS].map(id => {
-      const [min, max] = DISCRETE.has(id) ? [0, ({ expression: data.face.faces.length, gaze: data.face.gazes.length, mouth: data.face.speech.length, blink: 5 })[id] - 1] : range(id);
+      const [min, max] = DISCRETE.has(id) ? [0, ({ expression: data.face.faces.length, gaze: data.face.gazes.length, mouth: data.face.speech.length, blink: 5, mouthTeeth: 2 })[id] - 1] : range(id);
       return { id, label: LABEL[id] || id, min, max, group: id.startsWith('cam.') ? 'camera' : FACE_IDS.includes(id) ? 'face' : PARTS.find(p => p[2].includes(id))?.[1] };
     }),
     names: () => ({ expressions: data.face.faces, gazes: data.face.gazes, mouths: data.face.speech }),
@@ -3379,7 +3825,7 @@ function loop() {
     bridgeShot: () => bridge(project),   // the active shot as Blender receives it
     async blenderLive(action) { if (action === 'open') await openInBlender(); else if (action === 'close') await MR.close(); return MR.state(); },
     state: () => ({ scene: scene.name, character: character(), stage: stageOf(scene, project), items: project.items || [], markers: project.markers || [], shot: project.code, shotName: project.label, shots: scene.shots.map((s, i) => ({ index: i, code: s.code, name: s.label, length: s.length, active: i === scene.active })),
-      frame, length: project.length, fps: scene.fps, width: scene.width, height: scene.height, autoKey, file: filePath, unsaved: dirty,
+      voiceEditor:{selection:selectedVoiceRange(),cursor:voiceCursorTime(),clipboardSeconds:voiceClipboard?voiceClipboard.channels[0].length/voiceClipboard.rate:0,busy:voiceEditBusy,zoom:tlZoom},recordingSession:timelineTake?{phase:timelineTake.phase,withAudio:timelineTake.withAudio,start:timelineTake.start,end:timelineTake.end,audition:timelineTake.audition}:null,frame, length: project.length, fps: scene.fps, width: scene.width, height: scene.height, autoKey, file: filePath, unsaved: dirty, webcamArms, voiceRecorder: voiceRecorder?.state() || null,
       values: Object.fromEntries([...BUNNY_IDS, ...FACE_IDS, ...CAM_IDS].map(id => [id, round(current(id))])),
       idle: { ...idleOf(project), events: idleNow()?.events || [] },
       keyed: Object.fromEntries(Object.entries(project.tracks).map(([id, ks]) => [id, ks.map(k => [k.f, round(k.v), k.ease])])) }),
@@ -3712,3 +4158,8 @@ function loop() {
   await offerRecovery(polCtx());
   startAutosave(polCtx());
 })().catch(e => { document.body.append(h('pre', { style: 'position:fixed;inset:40px;background:#1F1F1D;color:#E0A64B;padding:16px;z-index:999' }, 'Doodle Studio 3D could not start:\n' + (e.stack || e))); });
+
+
+
+
+
