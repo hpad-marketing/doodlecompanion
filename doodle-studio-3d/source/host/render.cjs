@@ -14,6 +14,12 @@ const BLENDER_GUESSES = [
   'C:\\Program Files\\Blender Foundation\\Blender 5.1\\blender.exe',
 ];
 
+// posing (DS3D_PREP): how far, and the time left at the pace so far (null until 50 frames in)
+function prepStatus(p, now = Date.now()) {
+  if (!p) return null;
+  const made = p.done - p.d0, el = (now - p.t0) / 1000;
+  return { done: p.done, total: p.total, eta: made >= 50 && el > 0 ? Math.round(el / made * Math.max(0, p.total - p.done)) : null };
+}
 module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
   let job = null, last = null;
   const remember = j => { last = { id: j.id, state: j.state, rules: j.rules || null, detail: j.detail || null, output: j.video || j.out || null, at: new Date(j.ended).toISOString() }; };
@@ -85,7 +91,11 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       const onData = d => {
         const s = d.toString();
         log.write(s);
-        for (const m of s.matchAll(/DS3D_PREP:(\d+)\/(\d+)/g)) j.prep = { done: Number(m[1]), total: Number(m[2]) };
+        for (const m of s.matchAll(/DS3D_PREP:(\d+)\/(\d+)/g)) {
+          // the pace of posing, from this chunk's first report, gives the set-up its own time left
+          const done = Number(m[1]), total = Number(m[2]), keep = j.prep && j.prep.total === total && done >= j.prep.done;
+          j.prep = { done, total, d0: keep ? j.prep.d0 : done, t0: keep ? j.prep.t0 : Date.now() };
+        }
         for (const m of s.matchAll(/(?:^|\s)(?:DS3D_FRA|Fra):(\d+)/g)) { j.prep = null; j.frame = Math.max(j.frame, j.frameBase + Number(m[1]) - (j.sourceFrameOffset || 0)); j.firstFrameAt ||= Date.now(); j.firstFrame ??= j.frame; }
         const r = s.match(/RULES (PASS|FAIL[^\n]*)/);
         if (r) rules = r[1].trim();
@@ -395,7 +405,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
         eta, etaMin: eta == null ? null : Math.round(eta / 6) / 10, elapsed: Math.round((Date.now() - job.started) / 1000), queued: queue.length,
         // this part on its own (a chunk or a location), its set-up pass, and the parts already finished
         partFrame: job.phase === 'join' || job.partStart == null ? null : Math.max(0, Math.min(job.partFrames, frame - job.partStart)), partFrames: job.phase === 'join' ? null : job.partFrames ?? null,
-        prep: job.prep || null, chunksDone: (job.chunks || []).length, lastChunk: (job.chunks || []).slice(-1)[0] || null, reused: job.reusedChunks || [] };
+        prep: prepStatus(job.prep), chunksDone: (job.chunks || []).length, lastChunk: (job.chunks || []).slice(-1)[0] || null, reused: job.reusedChunks || [] };
     },
     cancel() {
       if (!job) return { message: 'Nothing is rendering' };

@@ -5345,9 +5345,11 @@ function renderProgress(s) {
     : s.prep ? `Preparing${which} · posing frame ${nf(s.prep.done)} / ${nf(s.prep.total)}`
     : many && s.partFrames ? `Rendering${which} · frame ${nf(s.partFrame)} / ${nf(s.partFrames)}`
     : `Rendering · frame ${nf(s.frame)} / ${nf(s.frames)} · ${pct.toFixed(1)}%`;
-  box.querySelector('.rp-eta').textContent = timeLeft(s.eta);
+  // while a chunk is posing no picture is drawn yet: its own pace gives the time left for this step
+  box.querySelector('.rp-eta').textContent = s.prep ? (s.prep.eta == null ? 'working out how long posing takes…' : 'posing: ' + timeLeft(s.prep.eta)) : timeLeft(s.eta);
   box.querySelector('.rp-fill').style.width = pct + '%';
   box.querySelector('.rp-detail').textContent = [s.id, many ? `${nf(s.frame)} / ${nf(s.frames)} frames overall (${pct.toFixed(1)}%)` : (join ? 'all chunks rendered' : s.step || ''),
+    s.prep && !join ? 'posing works out every frame (pose, floor, collisions, ears) before Blender draws the pictures' : '',
     many ? `${s.chunksDone || 0} chunk${s.chunksDone === 1 ? '' : 's'} finished${s.reused?.length ? ` (${s.reused.length} reused)` : ''}, then joined` : '', s.queued ? `${s.queued} more queued` : ''].filter(Boolean).join(' · ');
   let open = box.querySelector('.rp-open');
   if (s.lastChunk && !join) {

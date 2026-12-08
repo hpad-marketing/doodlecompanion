@@ -46,4 +46,18 @@ ok(ink_relief.lift_loose_lines(inside) == len(line), 'lift_loose_lines moves it'
 y1 = max(line_ys(inside.data))
 ok(abs(y1 - (-0.024)) < 1e-4, f'the line now sits 4 mm in front of the dial (y {y1:.4f})')
 ok(ink_relief.lift_loose_lines(inside) == 0, 'a second pass changes nothing')
+# with outlines off (a no-outline look) the ink modifier and its crease tubes are off, so that
+# line drew nothing and the hands vanished from renders: ribbon_lines gives it a flat ink strip
+ok(ink_relief.ribbon_lines(inside, 0.008) == len(line), 'with outlines off each line gets an ink strip')
+strip = [p for p in inside.data.polygons if p.material_index == 1]
+ok(len(strip) == len(line), f'the strips use the ink material ({len(strip)})')
+sy = [inside.data.vertices[v].co.y for p in strip for v in p.vertices]
+ok(strip and max(sy) < -0.02 and all(p.normal.y < -0.9 for p in strip), 'the strips lie in front of the dial, facing the viewer')
+w = min(strip[0].edge_keys and [(inside.data.vertices[a].co - inside.data.vertices[b].co).length for a, b in strip[0].edge_keys])
+ok(abs(w - 0.008) < 1e-4, f'one stroke wide ({w:.4f} m)')
+ok(ink_relief.ribbon_lines(inside, 0.008) == 0, 'a second pass changes nothing')
+inked = dial('inked', -0.02); style.thin_ink_to_lines(inked); ink_relief.lift_loose_lines(inked)
+inked.modifiers.new('DSL Ink', 'NODES')
+ok(ink_relief.ribbons_where_unlined(bpy.context.scene) == 0 and not inked.data.get('ds_ribbons'),
+   'an object with its ink on keeps its crease line only (strips only where outlines are off)')
 sys.exit(1 if BAD else 0)

@@ -144,3 +144,115 @@ def lift_all(objects, log=None):
             log(f'ink relief: {ob.name}: {k} flat detail(s) lifted off the surface')
         total += k
     return total
+
+
+def _ink_slot(obj):
+    for i, m in enumerate(obj.data.materials):
+        if m is None:
+            continue
+        if _is_ink(m) or sum(m.diffuse_color[:3]) / 3 < 0.05:
+            return i
+    return None
+
+
+def _inked(obj):
+    """the Doodle ink modifier is on for this object: its crease tubes already draw the lines"""
+    return any(md.type == 'NODES' and md.name in ('DS Ink', 'DSL Ink') and md.show_render
+               for md in obj.modifiers)
+
+
+def stroke_width(obj, scene, ink_px=None):
+    """one ink stroke, in the object's own units, as seen from the scene camera at its first frame"""
+    cam = scene.camera
+    if ink_px is None:
+        st = scene.objects.get('BUNNY_settings') if hasattr(scene, 'objects') else None
+        ink_px = float(st['ink_px']) if st is not None and 'ink_px' in st.keys() else 10.5
+    w = 0.008
+    if cam is not None:
+        from mathutils import Vector
+        c = obj.matrix_world @ (sum((Vector(b) for b in obj.bound_box), Vector()) / 8)
+        if cam.data.type == 'ORTHO':
+            span = cam.data.ortho_scale
+        else:
+            span = (c - cam.matrix_world.translation).length * cam.data.sensor_width / max(cam.data.lens, 1e-3)
+        w = ink_px / 1920.0 * span
+    w = min(0.03, max(0.004, w))
+    sc = obj.matrix_world.to_scale()
+    return w / (((abs(sc.x) + abs(sc.y) + abs(sc.z)) / 3) or 1.0)
+
+
+def ribbon_lines(obj, width, reach=0.02):
+    """With outlines off (a no-outline look, or an outline set to 0 %) the ink modifier is off,
+    and with it the crease tubes that draw the library's thin-part lines. A clock's hands were
+    turned into such lines, so they vanished from the render while the editor still showed
+    them. Give each loose line a flat ink strip of one stroke's width, lying on the surface it
+    sits in front of. Returns how many strips were added."""
+    if obj is None or obj.type != 'MESH':
+        return 0
+    me = obj.data
+    if me.get('ds_ribbons') is not None or not me.get('dsl_thin_lines'):
+        return 0
+    slot = _ink_slot(obj)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    lay = bm.edges.layers.bool.get('dsl_crease')
+    faces = list(bm.faces)
+    lines = [e for e in bm.edges if lay is not None and e[lay] and not e.link_faces]
+    if slot is None or not lines:
+        bm.free()
+        me['ds_ribbons'] = 0
+        return 0
+    normals = [f.normal.copy() for f in faces]
+    tree = BVHTree.FromPolygons([v.co.copy() for v in bm.verts], [[v.index for v in f.verts] for f in faces]) if faces else None
+    added = 0
+    for e in lines:
+        a, b = e.verts[0].co.copy(), e.verts[1].co.copy()
+        d = b - a
+        if d.length < 1e-6:
+            continue
+        n = None
+        if tree is not None:
+            hit = tree.find_nearest((a + b) / 2, reach)
+            if hit[0] is not None and normals[hit[2]].length > 0:
+                n = normals[hit[2]].normalized()
+        if n is None:   # a hanging string: a strip facing up still reads from most cameras
+            from mathutils import Vector
+            n = Vector((0, 0, 1)) if abs(d.normalized().z) < 0.9 else Vector((1, 0, 0))
+        side = d.cross(n)
+        if side.length < 1e-9:
+            continue
+        side = side.normalized() * (width / 2)
+        # round the ends a little: extend half a width past each end, like a pen stroke
+        ext = d.normalized() * (width / 2)
+        vs = [bm.verts.new(p) for p in (a - ext - side, b + ext - side, b + ext + side, a - ext + side)]
+        f = bm.faces.new(vs)
+        f.material_index = slot
+        f.smooth = False
+        f.normal_update()
+        if f.normal.dot(n) < 0:
+            f.normal_flip()
+        added += 1
+    if added:
+        bm.to_mesh(me)
+        me.update()
+    me['ds_ribbons'] = added
+    bm.free()
+    return added
+
+
+def ribbons_where_unlined(scene, log=None):
+    """after the looks and lights passes: strips for every object whose ink modifier ended up off"""
+    total = 0
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.hide_render or not ob.data.get('dsl_thin_lines') or _inked(ob):
+            continue
+        try:
+            k = ribbon_lines(ob, stroke_width(ob, scene))
+        except Exception as e:   # a detail never stops a render
+            if log:
+                log(f'ink strips skipped on {ob.name}: {e}')
+            continue
+        if k and log:
+            log(f'ink strips: {ob.name}: {k} thin line(s) drawn as ink with outlines off')
+        total += k
+    return total
