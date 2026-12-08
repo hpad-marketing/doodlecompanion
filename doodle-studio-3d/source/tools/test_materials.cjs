@@ -5,6 +5,8 @@ const { chromium } = require('playwright');
 const port = 54321;
 const out = path.join(__dirname, '..', 'devout');
 const dev = spawn('node', [path.join(__dirname, 'dev.cjs'), String(port)], { stdio: 'ignore' });
+// palettes.json grows (28 since the pastel set); the cards and the MCP list follow it
+const PALS = (j => (j.palettes || j).length)(JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'host', 'blender', 'lib', 'palettes.json'), 'utf8')));
 const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; } else console.log('ok  ', m); };
 (async () => {
   await new Promise(r => setTimeout(r, 900));
@@ -21,11 +23,12 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   await p.waitForSelector('.mat-card');
   const cards = await ev(() => [...document.querySelectorAll('.mat-card')].map(c => [c.textContent, !!c.querySelector('img')]));
   ok(cards.length >= 8 && cards.every(c => c[1]), 'every look is a picture card: ' + cards.map(c => c[0]).join(' | '));
-  ok(await ev(() => document.querySelectorAll('.mat-pal:not(.mat-pal-new)').length) === 16, 'sixteen palette cards with swatches');
-  await p.click('.mat-card:has-text("Clay")');
+  ok(await ev(() => document.querySelectorAll('.mat-pal:not(.mat-pal-new)').length) === PALS, `a palette card with swatches for each of the ${PALS} palettes`);
+  // "Craft Kit Clay" (an add-on look) comes first now, so pick the built-in Clay card by its exact name
+  await p.locator('.mat-card').filter({ hasText: /^Claylit$/ }).click();
   await p.click('.mat-pal:has-text("Teal & coral")');
   let sc = await ev(() => ds3d.scene.materials);
-  ok(sc?.layers?.scene?.look === 'clay' && sc.layers.scene.palette === 'teal-coral', 'Clay in Teal & coral on the whole scene');
+  ok(sc?.layers?.scene?.look === 'clay' && sc.layers.scene.palette === 'teal-coral', 'Clay in Teal & coral on the whole scene: ' + JSON.stringify(sc));
   ok(await ev(() => document.querySelectorAll('.mat-ctls .ctl').length) >= 5 + 6, 'clay sliders and the light row show');
   ok(await ev(() => [...document.querySelectorAll('.mat-row button')].find(b => b.textContent.startsWith('Outlines:'))?.getAttribute('aria-pressed') === 'false'), 'a textured look starts with no body outline');
   await p.click('.mat-row button:has-text("Outlines:")');
@@ -47,7 +50,7 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   ok(!Object.keys(await ev(() => ds3d.project.materials?.layers?.character?.params || {})).length, 'undo takes the slider change back');
   // MCP tool
   const list = await ev(() => ds3d.materials({ action: 'list' }));
-  ok(list.looks.length >= 8 && list.palettes.length === 16 && list.now.layers.set.look === 'cel', 'materials action=list reports looks, palettes and what is on now');
+  ok(list.looks.length >= 8 && list.palettes.length === PALS && list.now.layers.set.look === 'cel', 'materials action=list reports looks, palettes and what is on now');
   const ap = await ev(() => ds3d.materials({ action: 'apply', target: 'props', look: 'ceramic', palette: 'dusk' }));
   ok(ap.ok && ap.now.layers.props.look === 'ceramic', 'materials action=apply puts ceramic on all props');
   const bad = await ev(() => ds3d.materials({ action: 'apply', look: 'nope' }).then(() => null, e => e.message));

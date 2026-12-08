@@ -73,7 +73,8 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   ok(caps.length === 2 + 8 && caps.every(o => fs.existsSync(o.path)), `word highlight: one caption image per word (${caps.length})`);
   ok(r.bleeps.length === 1 && r.bleeps[0][0] === 36 && r.bleeps[0][1] === 51, 'bleep marker becomes a bleep span ' + JSON.stringify(r.bleeps));
   ok(r.voice && fs.existsSync(r.voice) && fs.statSync(r.voice).size > 100000, 'character voice written as a processed copy of the scene audio');
-  const keys = r.music.keys, at = f => keys.filter(k => k[0] <= f).pop()?.[1];
+  // the music bed is the first of post.soundtracks since the soundtrack layers went in
+  const keys = (r.music || r.soundtracks?.[0]).keys, at = f => keys.filter(k => k[0] <= f).pop()?.[1];
   ok(at(10) > 0.35 && at(65) < 0.2 && at(84) < 0.02, `music dips under the voice and goes quiet before the scare (${at(10)}, ${at(65)}, ${at(84)})`);
   await p.screenshot({ path: path.join(out, 'post-caption.png') });
 
@@ -84,7 +85,7 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   await ev(() => ds3d.renderScene({ preview: true }));
   await p.waitForTimeout(1500);
   const ps = JSON.parse(fs.readFileSync(path.join(out, 'post-scene.json'), 'utf8'));
-  ok(ps.music && ps.looks.length === 1 && ps.movies.length === 2, 'scene render sends the post plan');
+  ok((ps.music || ps.soundtracks?.length) && ps.looks.length === 1 && ps.movies.length === 2, 'scene render sends the post plan');
   await ev(() => ds3d.render({ preview: true }));
   await p.waitForTimeout(1500);
   const pshot = JSON.parse(fs.readFileSync(path.join(out, 'post-shot.json'), 'utf8'));

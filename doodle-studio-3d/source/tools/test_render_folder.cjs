@@ -47,11 +47,15 @@ const read = f => { try { return JSON.parse(fs.readFileSync(path.join(out, f), '
   ok(read('scene-root.json')?.root === null && !(await p.evaluate(() => ds3d.scene.renderRoot)), 'folder "" goes back to DeepInDoodles');
   // the progress bar: frame x / y, percent and time left, across the parts, then the join
   // a chunk first poses its frames (no frame rendered yet): the bar says so, with a count
-  let st = { state: 'rendering', id: 'Claude pass scene', step: 'sh010', phase: 'render', part: 1, parts: 5, frame: 0, frames: 14400, percent: 0, eta: null, queued: 0, prep: { done: 1200, total: 2940 }, partFrame: 0, partFrames: 2880, chunksDone: 0 };
+  let st = { state: 'rendering', id: 'Claude pass scene', step: 'sh010', phase: 'render', part: 1, parts: 5, frame: 0, frames: 14400, percent: 0, eta: null, queued: 0, prep: { done: 1200, total: 2940, eta: 300 }, partFrame: 0, partFrames: 2880, chunksDone: 0 };
   await p.route('**/api/render-status', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify(st) }));
   await p.waitForSelector('#render-progress', { timeout: 8000 });
   const prep = await p.locator('#render-progress .rp-title').textContent();
   ok(/Preparing chunk 1 of 5 · posing frame 1,200 \/ 2,940/.test(prep), 'before its first frame a chunk shows its set-up count: ' + prep);
+  const full = await p.evaluate(() => { const t = document.querySelector('#render-progress .rp-title'); return t.scrollWidth <= t.clientWidth + 1; });
+  ok(full, 'the whole posing count fits on the bar (the total after "/" is never cut off)');
+  ok(/posing: about 5 min left/.test(await p.locator('#render-progress .rp-eta').textContent()), 'posing has its own time left: ' + await p.locator('#render-progress .rp-eta').textContent());
+  ok(/before Blender draws the pictures/.test(await p.locator('#render-progress .rp-detail').textContent()), 'the bar says what posing is');
   st = { ...st, step: 'sh010-2', part: 2, frame: 1240, percent: 8.6, eta: 2520, prep: null, partFrame: 1240 - 2880 < 0 ? 400 : 0, partFrames: 2880, chunksDone: 1, lastChunk: '/tmp/x/Claude_pass_sh010_v001.mp4' };
   await p.waitForTimeout(1500);
   const bar = await p.locator('#render-progress').textContent();

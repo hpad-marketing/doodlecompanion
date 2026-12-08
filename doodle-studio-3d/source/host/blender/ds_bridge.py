@@ -387,6 +387,13 @@ if not previz:
         inklines.apply(shot, lambda m: print(m, flush=True))
     except Exception as e:   # the hull alone still draws
         print('ink lines: skipped:', e, flush=True)
+# with outlines off the crease tubes are off too: the library's thin-part lines (clock hands)
+# would vanish, so they get flat ink strips instead (ink_relief.py)
+try:
+    from ink_relief import ribbons_where_unlined as _strips
+    _strips(bpy.context.scene, lambda m: print(m, flush=True))
+except Exception as e:
+    print('ink strips: skipped:', e, flush=True)
 
 # a cut is a cut: hold every key up to the cut so motion blur never smears across it
 cut_frames = {int(round(t * fps)) + 1 for t in shot.get('cuts', [])}

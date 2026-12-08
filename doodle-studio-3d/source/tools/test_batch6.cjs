@@ -58,6 +58,8 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   // shot status
   r = await wf({ action: 'status', status: 'polish' });
   ok(r.status === 'polish' && await p.locator('.shot-chip.status-polish').count() === 1, 'shot status on the chip');
+  // the shot chips live in the timeline's folded "more" row since the compact timeline
+  await ev(() => { const d = document.querySelector('.timeline-advanced'); if (d) d.open = true; });
   await p.locator('.shot-chip').first().click({ button: 'right' });
   ok((await wf({ action: 'status' }))[0].status === 'approved', 'right-click moves it to the next status');
 

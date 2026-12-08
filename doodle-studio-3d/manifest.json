@@ -1,8 +1,8 @@
 {
- "version": "20261208-213402",
- "notes": "Clock hands no longer disappear (thin ink lines sit in front of their surface); long renders split into about four chunks saved as they finish, with frame counts and a Preparing step on the progress bar; each chunk only poses its own frames, so rendering starts in minutes; O and U sounds draw a round mouth.",
+ "version": "20261208-231143",
+ "notes": "Clock hands show in renders with outlines off (drawn as ink strips); the progress bar shows the full posing count, its own time left and what posing means. Also: 10 old test suites green again, noise slider live preview, Song row and track divider restored.",
  "runtime": "44.9.0",
- "published": "2026-12-08T16:04:03.764Z",
+ "published": "2026-12-08T17:42:36.481Z",
  "files": {
   "resources/app/audacity-bridge.cjs": {
    "sha256": "141b3527553615cf9919541c4c73afb02d51c1592afcea41768cb08d905ff6ac",
@@ -55,9 +55,9 @@
    "gz": "files/5add752336180af8751f6dd34a5972d43ae8902d52c2b5ac6eb9a6d0413db99c.gz"
   },
   "resources/app/render.cjs": {
-   "sha256": "281bd80fd95dd02a3739557391c8eaea2471f7f72fb7fc98d1ee87e06da7566e",
-   "size": 24693,
-   "gz": "files/281bd80fd95dd02a3739557391c8eaea2471f7f72fb7fc98d1ee87e06da7566e.gz"
+   "sha256": "1c6f1551269580e75b1419d4c56e3d697b39cdae4c9b663c1ae9d44ad7c88693",
+   "size": 25330,
+   "gz": "files/1c6f1551269580e75b1419d4c56e3d697b39cdae4c9b663c1ae9d44ad7c88693.gz"
   },
   "resources/app/server.cjs": {
    "sha256": "1b3db4481eb77d6af3c9d70fce3305989da518b9733be17758ac8a8b8d4b5fa1",
@@ -80,9 +80,9 @@
    "gz": "files/1107fdb80ff72c9018cdfe5b73c5dba54cbfc4aea5a9e55baff7d66f3c823725.gz"
   },
   "resources/app/blender/ds_bridge.py": {
-   "sha256": "7b50c2fb75479b3bc64834ea4041e4da52ab8b6dca9c252f8da46152668b97c6",
-   "size": 27288,
-   "gz": "files/7b50c2fb75479b3bc64834ea4041e4da52ab8b6dca9c252f8da46152668b97c6.gz"
+   "sha256": "0dc88722d5247a73e065afe4dffc0fc0fdc620ced4ecc22dd9c0cbcc76ce6292",
+   "size": 27650,
+   "gz": "files/0dc88722d5247a73e065afe4dffc0fc0fdc620ced4ecc22dd9c0cbcc76ce6292.gz"
   },
   "resources/app/blender/ds_concat.py": {
    "sha256": "d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2",
@@ -90,9 +90,9 @@
    "gz": "files/d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2.gz"
   },
   "resources/app/blender/ink_relief.py": {
-   "sha256": "239118fae2280d316c821c5193f552a47bdebeb1b7521e9a35cc2348c206f204",
-   "size": 5585,
-   "gz": "files/239118fae2280d316c821c5193f552a47bdebeb1b7521e9a35cc2348c206f204.gz"
+   "sha256": "c00513807b6b3beae054d2a358b43bc374976465548e2f9fed53ea2dcd024382",
+   "size": 10065,
+   "gz": "files/c00513807b6b3beae054d2a358b43bc374976465548e2f9fed53ea2dcd024382.gz"
   },
   "resources/app/blender/mirror.py": {
    "sha256": "ec2d47cb436babef9cb0c6b445dea83357b6ce0167f5f6b8404f6edcdc70d97d",
@@ -490,9 +490,9 @@
    "gz": "files/a71f63854316d6e8b39947ab9f88cef85eed13b710ab3f1e158467ac2206f07c.gz"
   },
   "resources/app/ui/src/main.js": {
-   "sha256": "2386d09e823402b73892a73fc7863ba8759e85f4137dcaedeaf284be4f9002fa",
-   "size": 462284,
-   "gz": "files/2386d09e823402b73892a73fc7863ba8759e85f4137dcaedeaf284be4f9002fa.gz"
+   "sha256": "19ce0c7aba1014e0df9b125a8bf8d0b7213e50c9eea79e669be13f6a24c952de",
+   "size": 464944,
+   "gz": "files/19ce0c7aba1014e0df9b125a8bf8d0b7213e50c9eea79e669be13f6a24c952de.gz"
   },
   "resources/app/ui/src/materials.js": {
    "sha256": "3a8a55cf1e8a871de8d77eb381255eaf392ae05b77b786237816ea2b050f47d2",
@@ -595,9 +595,9 @@
    "gz": "files/521237de4d04d44e7514f0aa83c99e045c975d47416fe48846d7d069bd0615be.gz"
   },
   "resources/app/ui/src/ui.css": {
-   "sha256": "d08ecc39f73e69364f399cf08b04632b89fa9cad83eb4d74003c635ce2bad0ef",
-   "size": 19368,
-   "gz": "files/d08ecc39f73e69364f399cf08b04632b89fa9cad83eb4d74003c635ce2bad0ef.gz"
+   "sha256": "bc86c1aab7e6d83dddbff6ccf39d0f654a53ed44b543676f57dfb2fa36b2ffde",
+   "size": 19325,
+   "gz": "files/bc86c1aab7e6d83dddbff6ccf39d0f654a53ed44b543676f57dfb2fa36b2ffde.gz"
   },
   "resources/app/ui/src/undo.js": {
    "sha256": "1d0c5509a36daaa0b3bb7e48615270cc24facf0f2898c7d282fc77a1180ef858",
@@ -605,9 +605,9 @@
    "gz": "files/1d0c5509a36daaa0b3bb7e48615270cc24facf0f2898c7d282fc77a1180ef858.gz"
   },
   "resources/app/ui/src/ux2d.css": {
-   "sha256": "e9a00d935646ada65ddb967117d57680a699a61b77ef2786c85d1c2d5e920bdc",
-   "size": 43375,
-   "gz": "files/e9a00d935646ada65ddb967117d57680a699a61b77ef2786c85d1c2d5e920bdc.gz"
+   "sha256": "bc43c5e130136f1dd56cc60a2693e6b7c5cc67a59cacab754d36b74ab6bd25e5",
+   "size": 43376,
+   "gz": "files/bc43c5e130136f1dd56cc60a2693e6b7c5cc67a59cacab754d36b74ab6bd25e5.gz"
   },
   "resources/app/ui/src/ux2d.js": {
    "sha256": "01afb6ccbafba3716e9d3771d68bf22b56bca6bd4e62163cc41bcaea8183992b",

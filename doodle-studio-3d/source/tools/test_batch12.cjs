@@ -31,7 +31,9 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   let br = await bridge();
   ok(br.costars.length === 2 && br.costars[0].character === 'koala' && br.costars[0].frames.length === br.frames.length, 'co-stars reach Blender with a value per frame');
   ok(Math.abs(br.costars[0].frames[10].armR - 80) < 0.01 && br.costars[0].frames[10].expression === 3 && Math.abs(br.costars[0].frames[5].armR - 40) < 25, 'co-star keys interpolate on their own');
-  ok(Math.abs(br.frames[10].armR - (await ev(() => { ds3d.goto(10); return ds3d.state().values.armR; }))) < 0.01 && br.frames[10].armR !== 80, "the lead's arm is untouched");
+  // (the bridge adds idle arm sway, a degree or two; switch it off so the lead's own keys are compared)
+  await ev(() => { ds3d.project.idle = { ...(ds3d.project.idle || {}), arms: false }; }); br = await bridge();
+  ok(Math.abs(br.frames[10].armR - (await ev(() => { ds3d.goto(10); return ds3d.state().values.armR; }))) < 0.01 && br.frames[10].armR !== 80, "the lead's arm is untouched: " + br.frames[10].armR + ' vs ' + (await ev(() => ds3d.state().values.armR)));
   ok(!('cam' in br.costars[0].frames[0]) && !Object.keys(br.costars[0].frames[0]).some(k => k.startsWith('cam.')), 'one camera for the shot: co-stars carry none');
 
   // copy the lead, mirrored

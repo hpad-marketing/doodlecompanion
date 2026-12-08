@@ -82,7 +82,8 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
     await p.keyboard.press('Backspace');
     await ev(() => { window.__toasts = []; new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.classList?.contains('toast') && __toasts.push(n.textContent)))).observe(document.body, { childList: true }); });
     await p.click('button:has-text("Add at playhead")');
-    await p.waitForFunction(() => ds3d.babble({ action: 'list' }).then(r => r.audio?.babble), null, { timeout: 15000 });
+    // wait for the voice file itself (waitForFunction does not wait on a returned promise)
+    await p.waitForFunction(() => !!ds3d.scene.audio?.babble, null, { timeout: 15000 });
     const st = await ev(() => ds3d.babble({ action: 'list' }));
     ok(st.lines.length === 1 && st.lines[0].f === 12, 'line added at the playhead (frame 12)');
     ok(st.audio?.babble && /_babble_\w+\.wav$/.test(st.audio.path) && fs.existsSync(st.audio.path), 'voice file written: ' + (st.audio?.path || '').split(/[\\/]/).pop());
