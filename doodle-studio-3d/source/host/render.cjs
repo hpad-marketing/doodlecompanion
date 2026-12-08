@@ -23,8 +23,9 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
   const safe = n => String(n || 'Untitled scene').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'Untitled scene';
   const base = name => safe(name).replace(/\s+/g, '_');
 
-  function folders(name) {
-    const root = path.join(settings.get().rendersRoot, safe(name));
+  // root: where this render goes (a folder the user picked on Render; DeepInDoodles by default)
+  function folders(name, base = null) {
+    const root = path.join(base || settings.get().rendersRoot, safe(name));
     const work = path.join(root, 'work');
     for (const d of ['renders', 'checks']) fs.mkdirSync(path.join(work, d), { recursive: true });
     return { root, work, renders: path.join(work, 'renders'), checks: path.join(work, 'checks') };
@@ -84,7 +85,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       const onData = d => {
         const s = d.toString();
         log.write(s);
-        for (const m of s.matchAll(/Fra:(\d+)/g)) j.frame = Math.max(j.frame, j.frameBase + Number(m[1]) - (j.sourceFrameOffset || 0));
+        for (const m of s.matchAll(/(?:^|\s)(?:DS3D_FRA|Fra):(\d+)/g)) { j.frame = Math.max(j.frame, j.frameBase + Number(m[1]) - (j.sourceFrameOffset || 0)); j.firstFrameAt ||= Date.now(); j.firstFrame ??= j.frame; }
         const r = s.match(/RULES (PASS|FAIL[^\n]*)/);
         if (r) rules = r[1].trim();
       };
@@ -133,16 +134,18 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
   }
 
   async function runJob(j) {
-    const f = folders(j.name);
+    const f = folders(j.name, j.req.root);
     const shots = j.req.shots;
     const cache = readCache(f);
     const done = [];
     let failed = null;
+    j.phase = 'render'; j.skipped = 0; j.partCount = shots.length; j.partIndex = 0;
     for (const s of shots) {
       if (j.state === 'cancelled') break;
+      j.partIndex++;
       const hash = shotHash(s, j.req.preview);
       const hit = !j.req.still && cache[hash] && fs.existsSync(cache[hash]) ? cache[hash] : null;
-      if (hit && j.scene) { done.push({ code: s.code, out: hit, reused: true, rules: 'PASS' }); j.frameBase += frameCount(s); j.frame = j.frameBase; continue; }
+      if (hit && j.scene) { done.push({ code: s.code, out: hit, reused: true, rules: 'PASS' }); j.frameBase += frameCount(s); j.frame = j.frameBase; j.skipped += frameCount(s); if (j.firstFrame != null) j.firstFrame += frameCount(s); continue; }
       const r = await renderShot(j, f, s, { still: j.req.still, preview: j.req.preview, check: j.req.check });
       j.frameBase += frameCount(s); j.frame = j.frameBase;
       done.push({ code: s.code, out: r.out, rules: r.rules, check: r.check });
@@ -187,7 +190,8 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       args.push('--post', path.join(check, 'post.json'));
     }
     args.push('--', ...done.map(d => d.out));
-    j.frameBase = 0;
+    // the join is its own pass over every frame: progress starts again from 0
+    j.frameBase = 0; j.frame = 0; j.phase = 'join'; j.skipped = 0; j.firstFrameAt = null; j.firstFrame = null;
     const r = await runBlender(j, args, path.join(check, 'blender.log'));
     j.id = tag;
     j.out = check;
@@ -205,7 +209,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
   // carousel: full-quality stills, one Blender run per shot (physics still run over the
   // whole shot), copied to work\carousel\<Scene>_carousel_v###\<Scene>_carousel_01.png ...
   async function runCarousel(j) {
-    const f = folders(j.name);
+    const f = folders(j.name, j.req.root);
     const dir = path.join(f.work, 'carousel');
     fs.mkdirSync(dir, { recursive: true });
     let v = 1;
@@ -378,9 +382,14 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     status() {
       // idle also says how the last job ended, so a caller polling over MCP sees a failed render
       if (!job) return { state: 'idle', queued: queue.length, ...(last ? { last } : {}) };
-      const el = (Date.now() - job.started) / 1000;
-      const eta = job.frame > 2 ? Math.round(el / job.frame * (job.frames - job.frame)) : null;  // seconds
-      return { state: job.state, id: job.id, step: job.step, frame: Math.min(job.frame, job.frames), frames: job.frames, eta, etaMin: eta == null ? null : Math.round(eta / 6) / 10, queued: queue.length };
+      // time left from the pace of frames Blender actually rendered in this phase (reused shots and
+      // the set-up before the first frame don't count)
+      const frame = Math.min(job.frame, job.frames), made = frame - (job.firstFrame ?? frame);
+      const el = job.firstFrameAt ? (Date.now() - job.firstFrameAt) / 1000 : 0;
+      const eta = made > 2 && el > 0 ? Math.round(el / made * (job.frames - frame)) : null;  // seconds
+      const percent = job.frames ? Math.round(1000 * frame / job.frames) / 10 : 0;
+      return { state: job.state, id: job.id, step: job.step, phase: job.phase || 'render', part: job.partIndex || null, parts: job.partCount || null, frame, frames: job.frames, percent,
+        eta, etaMin: eta == null ? null : Math.round(eta / 6) / 10, elapsed: Math.round((Date.now() - job.started) / 1000), queued: queue.length };
     },
     cancel() {
       if (!job) return { message: 'Nothing is rendering' };

@@ -1,8 +1,8 @@
 {
- "version": "20261208-002853",
- "notes": "Export no longer blocks scenes whose voice is an audio layer; renders include audio layers at full level. Everything else as 20261208-000300.",
+ "version": "20261208-015428",
+ "notes": "Render asks where to save (pick another drive when C: is full); render progress bar with frame, percent and time left.",
  "runtime": "44.9.0",
- "published": "2026-12-07T18:58:54.020Z",
+ "published": "2026-12-07T20:24:28.257Z",
  "files": {
   "resources/app/audacity-bridge.cjs": {
    "sha256": "141b3527553615cf9919541c4c73afb02d51c1592afcea41768cb08d905ff6ac",
@@ -25,14 +25,14 @@
    "gz": "files/936c943fa4a9a9707c85c30ea68d1848db135f20b7724a414a1996fa75cd2806.gz"
   },
   "resources/app/main.cjs": {
-   "sha256": "d700b1828bf7f2971378a90029cc630c9bcf091caa013a516c89e620a0d483e4",
-   "size": 35508,
-   "gz": "files/d700b1828bf7f2971378a90029cc630c9bcf091caa013a516c89e620a0d483e4.gz"
+   "sha256": "85f2b33e4b978cefa1db3ef64c0b3db568d09810eada9bdd43ffed8d8c894fcb",
+   "size": 36776,
+   "gz": "files/85f2b33e4b978cefa1db3ef64c0b3db568d09810eada9bdd43ffed8d8c894fcb.gz"
   },
   "resources/app/mcp.cjs": {
-   "sha256": "8c8c55acab9ca0acf508ba268b0019934efe98864f76ee73cfe569422c067b33",
-   "size": 66299,
-   "gz": "files/8c8c55acab9ca0acf508ba268b0019934efe98864f76ee73cfe569422c067b33.gz"
+   "sha256": "eb4961411e3b5b1f3d30e52eff8a30e85228fc8d0d235aca6adb5009ffe6d2d7",
+   "size": 66781,
+   "gz": "files/eb4961411e3b5b1f3d30e52eff8a30e85228fc8d0d235aca6adb5009ffe6d2d7.gz"
   },
   "resources/app/mirror.cjs": {
    "sha256": "382c9be48169b73492b489b4fcf26a13812d341f8106e00b89935015325a25a9",
@@ -55,9 +55,9 @@
    "gz": "files/5add752336180af8751f6dd34a5972d43ae8902d52c2b5ac6eb9a6d0413db99c.gz"
   },
   "resources/app/render.cjs": {
-   "sha256": "e4e44329c59e9684cf8c6c2c0feedee1c56c5ddfafd5a27ee436972fa9617e8a",
-   "size": 22821,
-   "gz": "files/e4e44329c59e9684cf8c6c2c0feedee1c56c5ddfafd5a27ee436972fa9617e8a.gz"
+   "sha256": "c1b4993e3b119776fed358928f784d21be2791b44985c635ff31d2a61dfb596c",
+   "size": 23892,
+   "gz": "files/c1b4993e3b119776fed358928f784d21be2791b44985c635ff31d2a61dfb596c.gz"
   },
   "resources/app/server.cjs": {
    "sha256": "1b3db4481eb77d6af3c9d70fce3305989da518b9733be17758ac8a8b8d4b5fa1",
@@ -80,14 +80,14 @@
    "gz": "files/1107fdb80ff72c9018cdfe5b73c5dba54cbfc4aea5a9e55baff7d66f3c823725.gz"
   },
   "resources/app/blender/ds_bridge.py": {
-   "sha256": "0f5f21361c425b966887496cefca6c03112c3c040f5ae3c45c330e7b3197119b",
-   "size": 25907,
-   "gz": "files/0f5f21361c425b966887496cefca6c03112c3c040f5ae3c45c330e7b3197119b.gz"
+   "sha256": "7f27894c357bac1c9fad707b33922444b494691a053f3de8eb53cfded879c62b",
+   "size": 26379,
+   "gz": "files/7f27894c357bac1c9fad707b33922444b494691a053f3de8eb53cfded879c62b.gz"
   },
   "resources/app/blender/ds_concat.py": {
-   "sha256": "464e85e87ced3c52a7bcc9cfd290d850d6cc38f46f16dad42fd72f41ef439a50",
-   "size": 8970,
-   "gz": "files/464e85e87ced3c52a7bcc9cfd290d850d6cc38f46f16dad42fd72f41ef439a50.gz"
+   "sha256": "d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2",
+   "size": 9414,
+   "gz": "files/d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2.gz"
   },
   "resources/app/blender/mirror.py": {
    "sha256": "ec2d47cb436babef9cb0c6b445dea83357b6ce0167f5f6b8404f6edcdc70d97d",
@@ -485,9 +485,9 @@
    "gz": "files/a71f63854316d6e8b39947ab9f88cef85eed13b710ab3f1e158467ac2206f07c.gz"
   },
   "resources/app/ui/src/main.js": {
-   "sha256": "02f550673e883f8795ddb8478038c6be61f1de4b566a82f2ea3787aca5fd39a2",
-   "size": 455406,
-   "gz": "files/02f550673e883f8795ddb8478038c6be61f1de4b566a82f2ea3787aca5fd39a2.gz"
+   "sha256": "cf9603ee2753c6c4370fcbd3a7d4b30e7d918500e2f8ba5b86823706a2afdc2f",
+   "size": 460741,
+   "gz": "files/cf9603ee2753c6c4370fcbd3a7d4b30e7d918500e2f8ba5b86823706a2afdc2f.gz"
   },
   "resources/app/ui/src/materials.js": {
    "sha256": "3a8a55cf1e8a871de8d77eb381255eaf392ae05b77b786237816ea2b050f47d2",
@@ -520,9 +520,9 @@
    "gz": "files/a78e03555898717ee64642e23abd9670ea29dfa1162f7584a04b021aad3c8853.gz"
   },
   "resources/app/ui/src/polish.js": {
-   "sha256": "6eebf0169f70ae99166904e0a5d746195c818d3bccab4ad25649dde4b31615f0",
-   "size": 9114,
-   "gz": "files/6eebf0169f70ae99166904e0a5d746195c818d3bccab4ad25649dde4b31615f0.gz"
+   "sha256": "9cb991e7d9181a927d1c681d62a5c92d57f553386811f4aba8d701faef360da3",
+   "size": 9215,
+   "gz": "files/9cb991e7d9181a927d1c681d62a5c92d57f553386811f4aba8d701faef360da3.gz"
   },
   "resources/app/ui/src/post.js": {
    "sha256": "2a00029474899790488e386a7fd57b2fee764c206e050b2929acd6a05d7bb16c",
@@ -590,9 +590,9 @@
    "gz": "files/521237de4d04d44e7514f0aa83c99e045c975d47416fe48846d7d069bd0615be.gz"
   },
   "resources/app/ui/src/ui.css": {
-   "sha256": "c6fa590d05b2e8fc8bb20e2e522ee2112d93e6d87ea2ad8d0cb3bd009439f482",
-   "size": 18407,
-   "gz": "files/c6fa590d05b2e8fc8bb20e2e522ee2112d93e6d87ea2ad8d0cb3bd009439f482.gz"
+   "sha256": "d08ecc39f73e69364f399cf08b04632b89fa9cad83eb4d74003c635ce2bad0ef",
+   "size": 19368,
+   "gz": "files/d08ecc39f73e69364f399cf08b04632b89fa9cad83eb4d74003c635ce2bad0ef.gz"
   },
   "resources/app/ui/src/undo.js": {
    "sha256": "1d0c5509a36daaa0b3bb7e48615270cc24facf0f2898c7d282fc77a1180ef858",

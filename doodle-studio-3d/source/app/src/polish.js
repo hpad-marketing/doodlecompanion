@@ -141,7 +141,8 @@ export function chime(ok = true) {
 }
 export async function diskOk(ctx, needGB = 5) {
   let d = null;
-  try { d = await ctx.api('disk', {}); } catch {}
+  const root = ctx.scene?.()?.renderRoot;   // the folder picked on Render, if any
+  try { d = await ctx.api('disk', root ? { root } : {}); } catch {}
   // outside the try: a Claude call without force must fail, not slip through
   if (d && d.freeGB < needGB) return confirm(`Only ${d.freeGB} GB free where renders go (${d.root}). A render can need several GB. Render anyway?`);
   return true;
