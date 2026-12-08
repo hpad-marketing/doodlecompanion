@@ -1,8 +1,8 @@
 {
- "version": "20261208-015428",
- "notes": "Render asks where to save (pick another drive when C: is full); render progress bar with frame, percent and time left.",
+ "version": "20261208-213402",
+ "notes": "Clock hands no longer disappear (thin ink lines sit in front of their surface); long renders split into about four chunks saved as they finish, with frame counts and a Preparing step on the progress bar; each chunk only poses its own frames, so rendering starts in minutes; O and U sounds draw a round mouth.",
  "runtime": "44.9.0",
- "published": "2026-12-07T20:24:28.257Z",
+ "published": "2026-12-08T16:04:03.764Z",
  "files": {
   "resources/app/audacity-bridge.cjs": {
    "sha256": "141b3527553615cf9919541c4c73afb02d51c1592afcea41768cb08d905ff6ac",
@@ -40,9 +40,9 @@
    "gz": "files/382c9be48169b73492b489b4fcf26a13812d341f8106e00b89935015325a25a9.gz"
   },
   "resources/app/models.cjs": {
-   "sha256": "a687fe21812190583d32dc6e9bbbd1f1accf1a42e4a3a74eb019ebce771b8e7b",
-   "size": 5036,
-   "gz": "files/a687fe21812190583d32dc6e9bbbd1f1accf1a42e4a3a74eb019ebce771b8e7b.gz"
+   "sha256": "a61e65d7e62bdfea3a8d0c576d84cc63f2410ebf47cd3ad1bb69bae417293998",
+   "size": 5094,
+   "gz": "files/a61e65d7e62bdfea3a8d0c576d84cc63f2410ebf47cd3ad1bb69bae417293998.gz"
   },
   "resources/app/package.json": {
    "sha256": "532fae709da00930795b2cede63949b010cae0da67d760fe7b8756fbe067c18a",
@@ -55,9 +55,9 @@
    "gz": "files/5add752336180af8751f6dd34a5972d43ae8902d52c2b5ac6eb9a6d0413db99c.gz"
   },
   "resources/app/render.cjs": {
-   "sha256": "c1b4993e3b119776fed358928f784d21be2791b44985c635ff31d2a61dfb596c",
-   "size": 23892,
-   "gz": "files/c1b4993e3b119776fed358928f784d21be2791b44985c635ff31d2a61dfb596c.gz"
+   "sha256": "281bd80fd95dd02a3739557391c8eaea2471f7f72fb7fc98d1ee87e06da7566e",
+   "size": 24693,
+   "gz": "files/281bd80fd95dd02a3739557391c8eaea2471f7f72fb7fc98d1ee87e06da7566e.gz"
   },
   "resources/app/server.cjs": {
    "sha256": "1b3db4481eb77d6af3c9d70fce3305989da518b9733be17758ac8a8b8d4b5fa1",
@@ -80,14 +80,19 @@
    "gz": "files/1107fdb80ff72c9018cdfe5b73c5dba54cbfc4aea5a9e55baff7d66f3c823725.gz"
   },
   "resources/app/blender/ds_bridge.py": {
-   "sha256": "7f27894c357bac1c9fad707b33922444b494691a053f3de8eb53cfded879c62b",
-   "size": 26379,
-   "gz": "files/7f27894c357bac1c9fad707b33922444b494691a053f3de8eb53cfded879c62b.gz"
+   "sha256": "7b50c2fb75479b3bc64834ea4041e4da52ab8b6dca9c252f8da46152668b97c6",
+   "size": 27288,
+   "gz": "files/7b50c2fb75479b3bc64834ea4041e4da52ab8b6dca9c252f8da46152668b97c6.gz"
   },
   "resources/app/blender/ds_concat.py": {
    "sha256": "d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2",
    "size": 9414,
    "gz": "files/d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2.gz"
+  },
+  "resources/app/blender/ink_relief.py": {
+   "sha256": "239118fae2280d316c821c5193f552a47bdebeb1b7521e9a35cc2348c206f204",
+   "size": 5585,
+   "gz": "files/239118fae2280d316c821c5193f552a47bdebeb1b7521e9a35cc2348c206f204.gz"
   },
   "resources/app/blender/mirror.py": {
    "sha256": "ec2d47cb436babef9cb0c6b445dea83357b6ce0167f5f6b8404f6edcdc70d97d",
@@ -100,14 +105,14 @@
    "gz": "files/781db6a03be110cf9ded5978eb1f825fbac736e969ee73b900943ae1d5ef4e96.gz"
   },
   "resources/app/blender/preview_export.py": {
-   "sha256": "3eded59a076232bcd7ce916dda895fb621ba9c7729757d314e234d56e476515a",
-   "size": 4821,
-   "gz": "files/3eded59a076232bcd7ce916dda895fb621ba9c7729757d314e234d56e476515a.gz"
+   "sha256": "b573809ebc18b8e9419ba5ed6577bbaae6aa9f40826da16586373877052c6a64",
+   "size": 4948,
+   "gz": "files/b573809ebc18b8e9419ba5ed6577bbaae6aa9f40826da16586373877052c6a64.gz"
   },
   "resources/app/blender/stage.py": {
-   "sha256": "eb2ab9d71746e78ea13e2253e646ff7bbe7deee72384c6d1670a035405abca12",
-   "size": 13636,
-   "gz": "files/eb2ab9d71746e78ea13e2253e646ff7bbe7deee72384c6d1670a035405abca12.gz"
+   "sha256": "86ef4788b7ecdc70a09a6b38aecf0877a2d075d0e8acf1461fc37642034510aa",
+   "size": 13838,
+   "gz": "files/86ef4788b7ecdc70a09a6b38aecf0877a2d075d0e8acf1461fc37642034510aa.gz"
   },
   "resources/app/ui/bunny3d.json": {
    "sha256": "2c99b6225ed3fff1dc511d6f750b9b267d1caae9272877198bc9eb2212639746",
@@ -145,9 +150,9 @@
    "gz": "files/20dbc65221be52a2dc4c53c1c9457bdbbe4864d9e857cfc0cb13035dc1f6e770.gz"
   },
   "resources/app/blender/lib/cast.py": {
-   "sha256": "46e35352032143a87c95902f84f39ecb5cd7aed55d1f822dcd411619ae0889d4",
-   "size": 9906,
-   "gz": "files/46e35352032143a87c95902f84f39ecb5cd7aed55d1f822dcd411619ae0889d4.gz"
+   "sha256": "04b1b9729a6108c6c6e8bcdf2897f06d308fdebb0d71ddaf0783ca3f4b19ff7d",
+   "size": 9919,
+   "gz": "files/04b1b9729a6108c6c6e8bcdf2897f06d308fdebb0d71ddaf0783ca3f4b19ff7d.gz"
   },
   "resources/app/blender/lib/collision.py": {
    "sha256": "c7f110c8aa91b6b1449360548a224489ed6adab723916be42b63b8a4e83924a0",
@@ -160,14 +165,14 @@
    "gz": "files/e3b389764e53d95b2528808578dad66e12516bf4f61345ea08c9cb90d7b9021d.gz"
   },
   "resources/app/blender/lib/constraints.py": {
-   "sha256": "97ed7d613db032fdf1a43de087e8a44029ec545d2e8436a6230cfd0a29199737",
-   "size": 20023,
-   "gz": "files/97ed7d613db032fdf1a43de087e8a44029ec545d2e8436a6230cfd0a29199737.gz"
+   "sha256": "36163f3c3b175746866a95766616a32f916ac084ec62e0f4fc696d0b83a74a70",
+   "size": 20048,
+   "gz": "files/36163f3c3b175746866a95766616a32f916ac084ec62e0f4fc696d0b83a74a70.gz"
   },
   "resources/app/blender/lib/continuous_mouth.py": {
-   "sha256": "ddd7d49147a0639d92c3e5e391c38f06753e4f75117603cb0f01b4c405a75a1e",
-   "size": 10539,
-   "gz": "files/ddd7d49147a0639d92c3e5e391c38f06753e4f75117603cb0f01b4c405a75a1e.gz"
+   "sha256": "ab4c272064e02291225c81e8f3d7eeb531b05ce207cdf901d0077ee724aa2c2f",
+   "size": 10863,
+   "gz": "files/ab4c272064e02291225c81e8f3d7eeb531b05ce207cdf901d0077ee724aa2c2f.gz"
   },
   "resources/app/blender/lib/drawings.py": {
    "sha256": "ce627d6b06b9a4375a718631390075063e9c08303ac0b875fef6181b383c96ea",
@@ -175,9 +180,9 @@
    "gz": "files/ce627d6b06b9a4375a718631390075063e9c08303ac0b875fef6181b383c96ea.gz"
   },
   "resources/app/blender/lib/ds_map.py": {
-   "sha256": "6ed0e20eb471415e4fa91d726a87540a8b54544f747fb2a10a3036932c8b99eb",
-   "size": 12434,
-   "gz": "files/6ed0e20eb471415e4fa91d726a87540a8b54544f747fb2a10a3036932c8b99eb.gz"
+   "sha256": "d81d95e425baa5d0549519fe8eacd54cc4c347ed4039a64b567c020daf5662a1",
+   "size": 12778,
+   "gz": "files/d81d95e425baa5d0549519fe8eacd54cc4c347ed4039a64b567c020daf5662a1.gz"
   },
   "resources/app/blender/lib/dynamics.py": {
    "sha256": "74b4659c98fba55d5dd15ac259fde5858dca6574fc6aec015eb5075aeb55db7a",
@@ -265,9 +270,9 @@
    "gz": "files/258ee8fa5412b8be1e76dacdd64fc3de88d3913f5b21cdfcea9e96dc8ae2d11c.gz"
   },
   "resources/app/blender/lib/rules_scene.py": {
-   "sha256": "3c3df9bf86342ef43e4eeb1c84c711a05efbf5b605b4ca8c876ca95bcb4a9af8",
-   "size": 13301,
-   "gz": "files/3c3df9bf86342ef43e4eeb1c84c711a05efbf5b605b4ca8c876ca95bcb4a9af8.gz"
+   "sha256": "27c3f869ee345fc80b89eece0398b50dbb98716f0824389304b1bae3cc054eac",
+   "size": 13314,
+   "gz": "files/27c3f869ee345fc80b89eece0398b50dbb98716f0824389304b1bae3cc054eac.gz"
   },
   "resources/app/blender/lib/skin.py": {
    "sha256": "9aa6579d36da18fcb3d245cf73193cf53f7c57a29dc54d80bbbc7c36f95f0517",
@@ -415,9 +420,9 @@
    "gz": "files/f83a82fd40b5c2636c9aafdbae8872660abe779eadba95b5aaf64530561ad5af.gz"
   },
   "resources/app/ui/src/continuous-mouth.js": {
-   "sha256": "414c73b3f376ed8ef2185aa4e67dd23e1bf3fe19cb9833f182b3661daf65cd66",
-   "size": 3524,
-   "gz": "files/414c73b3f376ed8ef2185aa4e67dd23e1bf3fe19cb9833f182b3661daf65cd66.gz"
+   "sha256": "9298bc9f14cc33768c373ab7b82044f3ed1456b3e8cf1e8f37cdf61a38ff6956",
+   "size": 3995,
+   "gz": "files/9298bc9f14cc33768c373ab7b82044f3ed1456b3e8cf1e8f37cdf61a38ff6956.gz"
   },
   "resources/app/ui/src/drawings.js": {
    "sha256": "3db967dc97cef8bec289e13a7e02983599619f29c93197d6af7c610640f1314b",
@@ -485,9 +490,9 @@
    "gz": "files/a71f63854316d6e8b39947ab9f88cef85eed13b710ab3f1e158467ac2206f07c.gz"
   },
   "resources/app/ui/src/main.js": {
-   "sha256": "cf9603ee2753c6c4370fcbd3a7d4b30e7d918500e2f8ba5b86823706a2afdc2f",
-   "size": 460741,
-   "gz": "files/cf9603ee2753c6c4370fcbd3a7d4b30e7d918500e2f8ba5b86823706a2afdc2f.gz"
+   "sha256": "2386d09e823402b73892a73fc7863ba8759e85f4137dcaedeaf284be4f9002fa",
+   "size": 462284,
+   "gz": "files/2386d09e823402b73892a73fc7863ba8759e85f4137dcaedeaf284be4f9002fa.gz"
   },
   "resources/app/ui/src/materials.js": {
    "sha256": "3a8a55cf1e8a871de8d77eb381255eaf392ae05b77b786237816ea2b050f47d2",
@@ -540,9 +545,9 @@
    "gz": "files/a730c6bdb869d6fdcd6517946b9e22cd3d20970c897c19f02afeb5cc9fa6f051.gz"
   },
   "resources/app/ui/src/project.js": {
-   "sha256": "da2e29749b769ac3b758f1b534c83a0988f096f674631bd4446eecd28357e1c5",
-   "size": 15623,
-   "gz": "files/da2e29749b769ac3b758f1b534c83a0988f096f674631bd4446eecd28357e1c5.gz"
+   "sha256": "5a642f32beaf991a1e6bf9bae0b120278dbd2b0e9f309e87c7d02ae1d9d7229c",
+   "size": 16582,
+   "gz": "files/5a642f32beaf991a1e6bf9bae0b120278dbd2b0e9f309e87c7d02ae1d9d7229c.gz"
   },
   "resources/app/ui/src/reels.js": {
    "sha256": "d6d3ca4674643e961b57dce145f5ac86a80e1784bdc2045803b768ec6f9eb176",
@@ -610,9 +615,9 @@
    "gz": "files/01afb6ccbafba3716e9d3771d68bf22b56bca6bd4e62163cc41bcaea8183992b.gz"
   },
   "resources/app/ui/src/viewport.js": {
-   "sha256": "cdd5a4147cf2ddefaf85f66c81c65b8380186bf879a9c22403c3c6dbb6eac67b",
-   "size": 37014,
-   "gz": "files/cdd5a4147cf2ddefaf85f66c81c65b8380186bf879a9c22403c3c6dbb6eac67b.gz"
+   "sha256": "bbd3fae1a6d0bdbea7440cfbbbd8703c8bb0a830c049005adec81d7dfae98ed6",
+   "size": 37213,
+   "gz": "files/bbd3fae1a6d0bdbea7440cfbbbd8703c8bb0a830c049005adec81d7dfae98ed6.gz"
   },
   "resources/app/ui/src/vocals.js": {
    "sha256": "290025377978894d4cea72f3685082a7bbc996593aea765d235e9db369860349",

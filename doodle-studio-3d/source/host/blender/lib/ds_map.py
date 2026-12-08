@@ -219,7 +219,11 @@ def apply_pose(arm, controls, values, S, settings=None, face_bone='face'):
             f['mouth_teeth'] = 1
         if f.get('ds_teeth_enabled', 1) == 0:
             f['mouth_teeth'] = 0
-        if f['mouth_open'] >= 0 and not f.get('mouth_set', 0):
+        import continuous_mouth
+        if f['mouth_open'] >= 0 and not f.get('mouth_set', 0) and continuous_mouth.round_speech(f['speech_mouth'], f['mouth_open'], f['mouth_act']):
+            # O / U / W keep their own round drawing (the viewport does the same): no squeezed drawing 2
+            f['mouth_open'], f['mouth_teeth'] = -1.0, 0
+        elif f['mouth_open'] >= 0 and not f.get('mouth_set', 0):
             if f['expression'] == 4:
                 f['expression'] = 0
                 if f['mouth_act'] == 0:

@@ -23,6 +23,9 @@ const shots = [{ code: 'sh010', shot: full, range: { in: 0, out: 4 } }, { code: 
   ok(rend.every((x, i) => !i || x.frame >= rend[i - 1].frame), 'the frame count only goes up while rendering');
   ok(join.length === 0 || join.every(x => x.frame <= x.frames), 'the join reports its own pass: ' + JSON.stringify(join.slice(-1)[0] || 'too quick to see'));
   ok(j.video.startsWith(path.join(picked, 'Location Test')) && (j.shots || []).every(s => s.out.startsWith(picked)), 'the video and its parts go to the folder picked on Render');
+  const logs = (j.shots || []).map(s => { try { return fs.readFileSync(path.join(s.check, 'blender.log'), 'utf8'); } catch { return ''; } });
+  ok(logs.length === 2 && logs.every(l => /DS3D_PREP:\d+\/\d+/.test(l)), 'each part reports its posing pass for the bar (DS3D_PREP)');
+  ok(rend.some(x => x.chunksDone >= 1 && x.lastChunk) || seen.length < 3, 'the status lists the finished chunks: ' + JSON.stringify(rend.slice(-1)[0]?.chunksDone));
   const outs = (j.shots || []).map(s => s.out);
   const count = f => { try { return +execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', f]).toString().trim(); } catch { return null; } };
   const n = outs.map(count);

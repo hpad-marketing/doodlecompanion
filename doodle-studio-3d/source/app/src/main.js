@@ -9,7 +9,7 @@ import { Viewport } from './viewport.js';
 import { cameraPresetsPanel, bindCameraPresets } from './camera-presets.js';
 import { carouselPanel, bindOverlay, finishCarousel, carouselOf, exportCarousel, SIZES, KINDS, TAILS } from './carousel.js';
 import { TRACK_IDS } from './rig.js';
-import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, locationSpans, locationsUsed, setLocation, removeLocation, MAX_LOCATIONS, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
+import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, locationSpans, locationsUsed, renderPieces, chunkSize, setLocation, removeLocation, MAX_LOCATIONS, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
 import { autosaveSettings, setAutosave, startAutosave, autosaveNow, offerRecovery, saveVersion, versionsDialog, commandSearch, addMarker, markerEls, chime, diskOk, toggleFps, fpsTick, fpsText } from './polish.js';
 import { breakdown, overlap, simplify, loopCheck, makeLoop, retime, view3, drawOnion, setSilhouette, setMirror, FILTERS, filterIds, playblast } from './animtools.js';
 import { loadAudio, loadMusic, loadSoundtracks, prepareSoundtrack, soundtrackSeconds, soundtrackWaveform, soundtrackEnvelope, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, decode16k, playSamples, takeVisemes, speechPose } from './audio.js';
@@ -5149,10 +5149,14 @@ const character = () => scene.character || 'bunny';
 const bridge = s => toBridgeShot(s, ALL_IDS(), data.face.faces, character(), stageOf(scene, s), materialsOf(scene, s));
 // a shot that cuts between locations renders as one part per location: every part carries the whole
 // shot (so keys, items, co-stars and audio stay in step) and Blender renders only its frame range
-function renderParts(s, base, sc = scene) {
-  const spans = locationSpans(sc, s);
-  if (spans.length < 2) return [base];
-  return spans.map((p, k) => ({ ...base, code: k ? `${base.code}-${k + 1}` : base.code, range: { in: p.from, out: p.to - 1 }, shot: { ...base.shot, stage: stageOf(sc, s, p.from) } }));
+// A long render is also cut into about four chunks (renderPieces in project.js): each chunk is its own
+// MP4 in the renders folder once it finishes, is reused if the render is stopped and started again,
+// and the chunks are joined into the one video at the end, so the final file is the same.
+function renderParts(s, base, sc = scene, chunk) {
+  const total = base.shot?.frames?.length ?? s.length;
+  const pieces = renderPieces(locationSpans(sc, s), total, chunk ?? chunkSize(total, sc.fps || 30));
+  if (pieces.length < 2) return [base];
+  return pieces.map((p, k) => ({ ...base, code: k ? `${base.code}-${k + 1}` : base.code, range: { in: p.from, out: p.to - 1 }, shot: { ...base.shot, stage: stageOf(sc, s, p.from) } }));
 }
 // the Location row's MCP tool: list, set, remove, clear, cuts (replace a shot's cuts)
 function locationAct(a = {}) {
@@ -5258,7 +5262,8 @@ async function renderScene(preview = false, checked = false, previz = false) {
   if (!preview && !(await diskOk(polCtx(), 10))) return null;
   scene.name = $('#shot-name').value || scene.name;
   try {
-    const shots = scene.shots.flatMap(s => renderParts(s, { code: s.code, audio: s.audio?.path || null, shot: previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s)) }));
+    const chunk = chunkSize(scene.shots.reduce((n, s) => n + s.length, 0), scene.fps);   // about four chunks over the whole scene
+    const shots = scene.shots.flatMap(s => renderParts(s, { code: s.code, audio: s.audio?.path || null, shot: previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s)) }, scene, chunk));
     const post = await buildPost(scene.shots.map((_, i) => i), true);
     const r = await api('render-scene', { name: scene.name, fps: scene.fps, ...frameSize(scene.shots), audio: scene.audio?.path || null, preview, shots, post, ...rootReq() });
     toast(r.message || 'Scene render started');
@@ -5305,11 +5310,21 @@ function renderProgress(s) {
   const pct = Math.max(0, Math.min(100, s.percent ?? (s.frames ? 100 * s.frame / s.frames : 0)));
   const join = s.phase === 'join';
   box.setAttribute('aria-valuenow', String(Math.round(pct)));
-  box.querySelector('.rp-title').textContent = `${join ? 'Joining the video' : 'Rendering'} · frame ${nf(s.frame)} / ${nf(s.frames)} · ${pct.toFixed(1)}%`;
+  const many = !join && s.parts > 1, which = many ? ` chunk ${s.part} of ${s.parts}` : '';
+  // before Blender's first frame of a chunk it poses every frame of that chunk: say so, with its count
+  box.querySelector('.rp-title').textContent = join ? `Joining the chunks into one video · frame ${nf(s.frame)} / ${nf(s.frames)} · ${pct.toFixed(1)}%`
+    : s.prep ? `Preparing${which} · posing frame ${nf(s.prep.done)} / ${nf(s.prep.total)}`
+    : many && s.partFrames ? `Rendering${which} · frame ${nf(s.partFrame)} / ${nf(s.partFrames)}`
+    : `Rendering · frame ${nf(s.frame)} / ${nf(s.frames)} · ${pct.toFixed(1)}%`;
   box.querySelector('.rp-eta').textContent = timeLeft(s.eta);
   box.querySelector('.rp-fill').style.width = pct + '%';
-  box.querySelector('.rp-detail').textContent = [s.id, !join && s.parts > 1 ? `part ${s.part} of ${s.parts}${s.step ? ' (' + s.step + ')' : ''}` : (join ? 'all parts rendered' : s.step || ''),
-    !join && s.parts > 1 ? 'then joining' : '', s.queued ? `${s.queued} more queued` : ''].filter(Boolean).join(' · ');
+  box.querySelector('.rp-detail').textContent = [s.id, many ? `${nf(s.frame)} / ${nf(s.frames)} frames overall (${pct.toFixed(1)}%)` : (join ? 'all chunks rendered' : s.step || ''),
+    many ? `${s.chunksDone || 0} chunk${s.chunksDone === 1 ? '' : 's'} finished${s.reused?.length ? ` (${s.reused.length} reused)` : ''}, then joined` : '', s.queued ? `${s.queued} more queued` : ''].filter(Boolean).join(' · ');
+  let open = box.querySelector('.rp-open');
+  if (s.lastChunk && !join) {
+    if (!open) { open = h('button', { class: 'rp-open', title: 'Show the finished chunks in their folder' }, 'Show chunks'); box.querySelector('.rp-row').insertBefore(open, box.querySelector('.rp-cancel')); }
+    open.onclick = () => api('reveal', { file: s.lastChunk }).catch(() => {});
+  } else open?.remove();
 }
 // a render started by Claude (MCP) or before a reload shows its bar too
 setInterval(() => { if (!pollTimer && document.visibilityState === 'visible') pollRender(); }, 4000);

@@ -182,6 +182,18 @@ export function locationAt(shot, f) {
   return at;
 }
 // the shot cut where its set changes: [{ from, to, set }] (to exclusive); one span when nothing changes
+// Render chunks (user, 2026-12-08: "split the whole thing into four while rendering so that I can see
+// the progress"). A render of 40 s or more is cut into about RENDER_CHUNKS pieces; location cuts stay
+// piece edges, and a location span longer than a chunk is cut again. Under 40 s it stays whole.
+export const RENDER_CHUNKS = 4;
+export const chunkSize = (frames, fps) => frames >= RENDER_CHUNKS * 10 * fps ? Math.ceil(frames / RENDER_CHUNKS) : Infinity;
+export function renderPieces(spans, total, chunk = Infinity) {
+  const clip = (spans || []).map(p => ({ from: Math.min(p.from, total), to: Math.min(p.to, total) })).filter(p => p.to > p.from);
+  return (clip.length ? clip : [{ from: 0, to: total }]).flatMap(p => {
+    const n = Math.max(1, Math.round((p.to - p.from) / chunk));
+    return Array.from({ length: n }, (_, k) => ({ from: p.from + Math.round(k * (p.to - p.from) / n), to: p.from + Math.round((k + 1) * (p.to - p.from) / n) }));
+  });
+}
 export function locationSpans(scene, shot) {
   const out = [];
   let from = 0, cur = stageOf(scene, shot).set || null;

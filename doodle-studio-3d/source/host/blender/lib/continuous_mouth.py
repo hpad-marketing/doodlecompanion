@@ -3,6 +3,13 @@ import bpy
 from mathutils import Vector
 _ready = set()
 HAPPY = (1, 2, 3, 15, 22, 23)
+# O, U and W (speech drawings 4, 5, 6) keep their round drawing while open; drawing 2 squeezed
+# narrow made a pointed teardrop. Matches roundSpeech in app/src/continuous-mouth.js.
+ROUND_MOUTHS = (4, 5, 6)
+
+
+def round_speech(mouth, open_, act=0):
+    return mouth in ROUND_MOUTHS and open_ >= .2 and act not in (2, 4, 5, 8)
 SAD = (4, 5, 6, 7, 10, 13, 16, 18)
 
 

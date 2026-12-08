@@ -23,6 +23,17 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   P.setLocation(sc, s, 250, 'bedroom');
   ok(P.locationSpans(sc, s).length === 4, 'reusing a location is fine');
   P.removeLocation(s, 250);
+  // render chunks: the user's 20,067-frame shot with its four location spans renders in about four
+  // chunks, cut again inside a long location, with no gap or overlap; short renders stay whole
+  {
+    const spans = [{ from: 0, to: 2400 }, { from: 2400, to: 11000 }, { from: 11000, to: 12500 }, { from: 12500, to: 20067 }];
+    const pcs = P.renderPieces(spans, 20067, P.chunkSize(20067, 30));
+    const joined = pcs.every((x, i) => x.to > x.from && (!i || x.from === pcs[i - 1].to)) && pcs[0].from === 0 && pcs[pcs.length - 1].to === 20067;
+    ok(joined && pcs.length >= 4 && pcs.length <= 7 && Math.max(...pcs.map(x => x.to - x.from)) <= 6000, 'a long location shot renders in about four chunks: ' + pcs.map(x => x.to - x.from).join(' + '));
+    const one = P.renderPieces([{ from: 0, to: 20067 }], 20067, P.chunkSize(20067, 30));
+    ok(one.length === 4 && one.every(x => Math.abs((x.to - x.from) - 5017) <= 1), 'one long location: four equal chunks: ' + one.map(x => x.to - x.from).join(' + '));
+    ok(P.renderPieces([{ from: 0, to: 600 }], 600, P.chunkSize(600, 30)).length === 1, 'a 20 s shot renders in one piece');
+  }
   // split a shot that has cuts and animation layers: each half keeps its own
   s.layers = [{ layer: true, name: 'Bunny take 1', on: true, weight: 1, take: { start: 0, end: 300 }, tracks: { armL: [{ f: 0, v: 0, ease: 'linear' }, { f: 140, v: 14, ease: 'linear' }, { f: 299, v: 29.9, ease: 'linear' }], mouth: [{ f: 0, v: 1, ease: 'hold' }, { f: 160, v: 5, ease: 'hold' }] } },
     { layer: true, name: 'early only', on: true, weight: 1, take: { start: 0, end: 90 }, tracks: { headYaw: [{ f: 10, v: 3 }, { f: 80, v: 5 }] } }];

@@ -85,7 +85,8 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       const onData = d => {
         const s = d.toString();
         log.write(s);
-        for (const m of s.matchAll(/(?:^|\s)(?:DS3D_FRA|Fra):(\d+)/g)) { j.frame = Math.max(j.frame, j.frameBase + Number(m[1]) - (j.sourceFrameOffset || 0)); j.firstFrameAt ||= Date.now(); j.firstFrame ??= j.frame; }
+        for (const m of s.matchAll(/DS3D_PREP:(\d+)\/(\d+)/g)) j.prep = { done: Number(m[1]), total: Number(m[2]) };
+        for (const m of s.matchAll(/(?:^|\s)(?:DS3D_FRA|Fra):(\d+)/g)) { j.prep = null; j.frame = Math.max(j.frame, j.frameBase + Number(m[1]) - (j.sourceFrameOffset || 0)); j.firstFrameAt ||= Date.now(); j.firstFrame ??= j.frame; }
         const r = s.match(/RULES (PASS|FAIL[^\n]*)/);
         if (r) rules = r[1].trim();
       };
@@ -111,6 +112,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     if (opts.preview) args.push('--scale', '50', '--no-cloth');
     if (s.audio && fs.existsSync(s.audio)) args.push('--audio', s.audio);
     j.step = s.code ? `${s.code}` : tag;
+    j.prep = null; j.partStart = j.frameBase; j.partFrames = frameCount(s);
     j.sourceFrameOffset = s.range?.in || 0;
     const r = await runBlender(j, args, path.join(check, 'blender.log'));
     j.sourceFrameOffset = 0;
@@ -145,10 +147,11 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       j.partIndex++;
       const hash = shotHash(s, j.req.preview);
       const hit = !j.req.still && cache[hash] && fs.existsSync(cache[hash]) ? cache[hash] : null;
-      if (hit && j.scene) { done.push({ code: s.code, out: hit, reused: true, rules: 'PASS' }); j.frameBase += frameCount(s); j.frame = j.frameBase; j.skipped += frameCount(s); if (j.firstFrame != null) j.firstFrame += frameCount(s); continue; }
+      if (hit && j.scene) { done.push({ code: s.code, out: hit, reused: true, rules: 'PASS' }); (j.chunks ||= []).push(hit); (j.reusedChunks ||= []).push(s.code); j.frameBase += frameCount(s); j.frame = j.frameBase; j.skipped += frameCount(s); if (j.firstFrame != null) j.firstFrame += frameCount(s); continue; }
       const r = await renderShot(j, f, s, { still: j.req.still, preview: j.req.preview, check: j.req.check });
       j.frameBase += frameCount(s); j.frame = j.frameBase;
       done.push({ code: s.code, out: r.out, rules: r.rules, check: r.check });
+      if (r.code === 0 && r.out) (j.chunks ||= []).push(r.out);
       if (r.code !== 0) { failed = { code: s.code, rules: r.rules, error: r.error, check: r.check }; break; }
       if (r.out && !j.req.still) { cache[hash] = r.out; fs.writeFileSync(cacheFile(f), JSON.stringify(cache, null, 1)); }
     }
@@ -389,7 +392,10 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       const eta = made > 2 && el > 0 ? Math.round(el / made * (job.frames - frame)) : null;  // seconds
       const percent = job.frames ? Math.round(1000 * frame / job.frames) / 10 : 0;
       return { state: job.state, id: job.id, step: job.step, phase: job.phase || 'render', part: job.partIndex || null, parts: job.partCount || null, frame, frames: job.frames, percent,
-        eta, etaMin: eta == null ? null : Math.round(eta / 6) / 10, elapsed: Math.round((Date.now() - job.started) / 1000), queued: queue.length };
+        eta, etaMin: eta == null ? null : Math.round(eta / 6) / 10, elapsed: Math.round((Date.now() - job.started) / 1000), queued: queue.length,
+        // this part on its own (a chunk or a location), its set-up pass, and the parts already finished
+        partFrame: job.phase === 'join' || job.partStart == null ? null : Math.max(0, Math.min(job.partFrames, frame - job.partStart)), partFrames: job.phase === 'join' ? null : job.partFrames ?? null,
+        prep: job.prep || null, chunksDone: (job.chunks || []).length, lastChunk: (job.chunks || []).slice(-1)[0] || null, reused: job.reusedChunks || [] };
     },
     cancel() {
       if (!job) return { message: 'Nothing is rendering' };

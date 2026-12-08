@@ -48,6 +48,12 @@ export function closureInk(mouth, open, act) {
   return 1 - t*t*(3-2*t);
 }
 
+// O, U and W sounds (speech drawings 4, 5, 6) keep their own round drawing while the mouth is open.
+// Squeezing drawing 2 narrow and tall made a pointed teardrop (user, 2026-12-08: O sounds came out
+// triangular). Nearly closed, or with a tongue, grin or pout, the continuous mouth takes over again.
+export const ROUND_MOUTHS = [4, 5, 6];
+export const roundSpeech = (mouth, open, act = 0) => ROUND_MOUTHS.includes(mouth) && open >= .2 && ![2, 4, 5, 8].includes(act);
+
 // Library mouth sets use the same drawing IDs as the authored speech controls.
 export function trackedMouthInSet(mouth, open, width = 1, act = 0) {
   if (open == null || open < 0) return mouth;
