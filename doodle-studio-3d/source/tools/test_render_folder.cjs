@@ -46,17 +46,23 @@ const read = f => { try { return JSON.parse(fs.readFileSync(path.join(out, f), '
   await p.waitForTimeout(1500);
   ok(read('scene-root.json')?.root === null && !(await p.evaluate(() => ds3d.scene.renderRoot)), 'folder "" goes back to DeepInDoodles');
   // the progress bar: frame x / y, percent and time left, across the parts, then the join
-  let st = { state: 'rendering', id: 'Claude pass scene', step: 'sh010-2', phase: 'render', part: 2, parts: 5, frame: 1240, frames: 14400, percent: 8.6, eta: 2520, queued: 0 };
+  // a chunk first poses its frames (no frame rendered yet): the bar says so, with a count
+  let st = { state: 'rendering', id: 'Claude pass scene', step: 'sh010', phase: 'render', part: 1, parts: 5, frame: 0, frames: 14400, percent: 0, eta: null, queued: 0, prep: { done: 1200, total: 2940 }, partFrame: 0, partFrames: 2880, chunksDone: 0 };
   await p.route('**/api/render-status', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify(st) }));
   await p.waitForSelector('#render-progress', { timeout: 8000 });
+  const prep = await p.locator('#render-progress .rp-title').textContent();
+  ok(/Preparing chunk 1 of 5 · posing frame 1,200 \/ 2,940/.test(prep), 'before its first frame a chunk shows its set-up count: ' + prep);
+  st = { ...st, step: 'sh010-2', part: 2, frame: 1240, percent: 8.6, eta: 2520, prep: null, partFrame: 1240 - 2880 < 0 ? 400 : 0, partFrames: 2880, chunksDone: 1, lastChunk: '/tmp/x/Claude_pass_sh010_v001.mp4' };
+  await p.waitForTimeout(1500);
   const bar = await p.locator('#render-progress').textContent();
-  ok(/frame 1,240 \/ 14,400/.test(bar) && /8\.6%/.test(bar) && /about 42 min left/.test(bar) && /part 2 of 5 \(sh010-2\)/.test(bar), 'the bar shows the frame, percent, time left and part: ' + bar);
+  ok(/Rendering chunk 2 of 5 · frame 400 \/ 2,880/.test(bar) && /1,240 \/ 14,400 frames overall \(8\.6%\)/.test(bar) && /about 42 min left/.test(bar) && /1 chunk finished/.test(bar), 'the bar shows the chunk, its frames, the frames overall, percent and time left: ' + bar);
+  ok(await p.locator('#render-progress .rp-open').count() === 1, 'a finished chunk can be opened from the bar (Show chunks)');
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
   const w = await p.evaluate(() => document.querySelector('#render-progress .rp-fill').style.width);
   ok(w === '8.6%', 'the bar fills to the percent: ' + w);
   st = { ...st, phase: 'join', frame: 7200, percent: 50, eta: 95 };
   await p.waitForTimeout(1500);
-  ok(/Joining the video · frame 7,200 \/ 14,400 · 50\.0%/.test(await p.locator('#render-progress').textContent()), 'then the join: ' + await p.locator('#render-progress .rp-title').textContent());
+  ok(/Joining the chunks into one video · frame 7,200 \/ 14,400 · 50\.0%/.test(await p.locator('#render-progress').textContent()), 'then the join: ' + await p.locator('#render-progress .rp-title').textContent());
   const usable = await p.evaluate(() => { const r = document.querySelector('#render-progress').getBoundingClientRect(); const el = document.elementFromPoint(20, 20); return r.height < 120 && !document.querySelector('#render-progress').contains(el); });
   ok(usable, 'the bar is small and leaves the app usable');
   st = { state: 'idle', queued: 0 };

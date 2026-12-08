@@ -200,12 +200,12 @@ def keep_apart(lead_objs, lead_arm, cast, f, log):
         others.append((c['objs'], c['rig']))
 
 
-def finish(cast, n):
+def finish(cast, n, first=1):
     """Key the pushes eased: a push starts early and lets go slowly, never a jump."""
     R = 8
     for c in cast:
         off = c.get('offsets', {})
-        for f in range(1, n + 1):
+        for f in range(first, n + 1):
             best = Vector((0, 0, 0))
             for k in range(-R, R + 1):
                 v = off.get(f + k)

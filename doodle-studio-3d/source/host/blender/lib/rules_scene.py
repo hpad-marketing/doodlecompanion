@@ -265,7 +265,7 @@ def frame_bad(r):
                 or r.get('scenery_touch') or r.get('held_in_body') or r.get('slivers') or r.get('tangents') or r.get('costar_cut'))
 
 
-def tidy_set(arm, cast, char_objs, cam, n, log, room, clear=0.12):
+def tidy_set(arm, cast, char_objs, cam, n, log, room, clear=0.12, first=1):
     """The set's auto-layout, made camera- and character-aware (B13/B16):
     - set pieces standing within `clear` m of a character at frame 1 slide straight out of the way;
     - pieces the camera crops to a sliver (under SLIVER of themselves showing) are hidden on those frames.
@@ -304,7 +304,7 @@ def tidy_set(arm, cast, char_objs, cam, n, log, room, clear=0.12):
     if moved:
         log(f'set: moved {", ".join(moved)} clear of the character')
     hidden = {}
-    for f in range(1, n + 1):
+    for f in range(first, n + 1):
         sc.frame_set(f)
         for ob in pieces:
             pts = [world_to_camera_view(sc, cam, ob.matrix_world @ Vector(c)) for c in ob.bound_box]

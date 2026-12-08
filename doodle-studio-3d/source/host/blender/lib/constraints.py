@@ -379,7 +379,7 @@ def _blocks(bvh, cam, pts):
     return False
 
 
-def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach=1.5, stepm=0.04):
+def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach=1.5, stepm=0.04, first=1):
     """faces: list of character object dicts (lead first, then co-stars). Each piece that hides
     a face from the camera on any sampled frame slides sideways (across the camera's view) to
     the nearest clear spot; a set piece that can't move far enough hides on those frames.
@@ -389,7 +389,7 @@ def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach
     import rules_scene
     from bpy_extras.object_utils import world_to_camera_view
     sc = bpy.context.scene
-    frames = sorted(set([1, n] + list(range(1, n + 1, every))))
+    frames = sorted(set([first, n] + list(range(first, n + 1, every))))
     moved, hidden = [], {}
 
     def _screen_box(pts):
@@ -463,8 +463,8 @@ def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach
         bpy.context.view_layer.update()
         if room_prefix and ob.name.startswith(room_prefix + ':'):
             # a set piece that can't clear: hidden only while it would block (and one frame round it)
-            still = blockers(ob, range(1, n + 1))
-            for f in range(1, n + 1):
+            still = blockers(ob, range(first, n + 1))
+            for f in range(first, n + 1):
                 block = any(abs(f - b) <= 1 for b in still)
                 ob.hide_render = block
                 ob.keyframe_insert('hide_render', frame=f)

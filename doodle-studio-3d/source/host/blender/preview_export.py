@@ -16,6 +16,7 @@ import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from plant_geometry import connect_plant_leaves
+from ink_relief import lift_flush_ink
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 LIB, OUT, IDS = argv[0], argv[1], argv[2:]
@@ -73,6 +74,7 @@ def load(row):
                     obs.append(c)
     for o in obs:
         connect_plant_leaves(o, row['id'])
+        lift_flush_ink(o)   # flat ink details stand proud of their surface (no flicker)
         o.hide_viewport = o.hide_render = False
         o.hide_set(False)
         o.select_set(o.type in ('MESH', 'CURVE', 'FONT', 'EMPTY'))

@@ -8,7 +8,7 @@ copy('host/blender/Bunny3D_v2.blend', 'blender/Bunny3D_v2.blend');
 for (const c of ['koala', 'frog']) copy(`host/blender/chars/${c}.blend`, `blender/chars/${c}.blend`);
 copy('host/blender/addons/doodle_library', 'blender/addons/doodle_library');
 copy('host/blender/addons/doodle_looks', 'blender/addons/doodle_looks');
-for (const f of ['ds_bridge.py', 'ds_concat.py', 'stage.py', 'preview_export.py', 'mirror.py', 'plant_geometry.py']) copy('host/blender/' + f, 'blender/' + f);
+for (const f of ['ds_bridge.py', 'ds_concat.py', 'stage.py', 'preview_export.py', 'mirror.py', 'plant_geometry.py', 'ink_relief.py']) copy('host/blender/' + f, 'blender/' + f);
 for (const f of fs.readdirSync(path.join(here, 'host/blender/lib')).filter(f => f.endsWith('.py') || f.endsWith('.json'))) copy('host/blender/lib/' + f, 'blender/lib/' + f);
 copy('app/index.html', 'ui/index.html');
 copy('app/obs.html', 'ui/obs.html');

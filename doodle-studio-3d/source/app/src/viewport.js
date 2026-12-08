@@ -1,6 +1,6 @@
 import { EarDynamics } from './ear-dynamics.js';
 import { browPoint, browValue } from './eyebrows.js';
-import { mouthPoint, mouthMood, toothBand, tongueShape, tongueVisible, speechDetails, closureInk, trackedMouthInSet } from './continuous-mouth.js';
+import { mouthPoint, mouthMood, toothBand, tongueShape, tongueVisible, speechDetails, closureInk, trackedMouthInSet, roundSpeech } from './continuous-mouth.js';
 import { anchoredFace } from './face-layout.js';
 // Live 3D viewport: Bunny in the Doodle Studio look (flat mustard and ink,
 // screen-constant outline, the face drawn on the head) with a real camera.
@@ -388,8 +388,9 @@ export class Viewport {
     const { expression: e, gaze, mouth: authoredMouth, blink, mouthOpen: trackedOpen=-1, mouthWidth: trackedWidth=1, mouthTeeth, mouthAct=0 } = state;
     const mood = (mouthAct === 1 || mouthAct === 5) ? 1 : (mouthAct === 2 || mouthAct === 3) ? -1 : mouthMood(e);
     const {open:mouthOpen,width:mouthWidth,teeth:showTeeth} = speechDetails(authoredMouth,trackedOpen,trackedWidth,mouthTeeth,mouthAct,mood);
-    const closure = closureInk(authoredMouth, mouthOpen, mouthAct);
-    const mouth = mouthOpen >= 0 ? 2 : authoredMouth;
+    const round = trackedOpen >= 0 && roundSpeech(authoredMouth, trackedOpen, mouthAct);   // O / U / W: the round drawing itself
+    const closure = round ? 0 : closureInk(authoredMouth, mouthOpen, mouthAct);
+    const mouth = round ? authoredMouth : mouthOpen >= 0 ? 2 : authoredMouth;
     const eyesFace = blink > 0 ? 32 + blink : trackedOpen >= 0 && e === 4 ? 0 : e;
     const off = F.speech_offsets_px[e] || [0, 0];
     const dx = off[0] * 0.01, dz = -off[1] * 0.01;
@@ -439,7 +440,7 @@ export class Viewport {
       }
       ctx.restore();
     }
-    if (!custom && tongueVisible(mouthOpen, mouthAct)) {
+    if (!custom && !round && tongueVisible(mouthOpen, mouthAct)) {
       const tongue = new Path2D();
       tongueShape(this.mouthBox,mouthAct).forEach((point, i) => {
         const [x,z] = mouthPoint(point, this.mouthBox, mouthOpen, mouthWidth, mood);
@@ -455,7 +456,7 @@ export class Viewport {
       if (mouthAct === 4) { ctx.lineWidth=Math.max(1.5,sx*.024);ctx.stroke(tongue); }
       ctx.restore();
     }
-    if (!custom && this.teethEnabled !== false && mouthOpen > .08 && showTeeth) {
+    if (!custom && !round && this.teethEnabled !== false && mouthOpen > .08 && showTeeth) {
       const teeth = new Path2D();
       for (const lower of mouthAct===5 ? [false,true] : [false]) {
         toothBand(this.mouthBox,lower).forEach((point,i) => {

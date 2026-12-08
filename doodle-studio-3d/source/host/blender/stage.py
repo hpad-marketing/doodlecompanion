@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 from plant_geometry import connect_plant_leaves
+from ink_relief import lift_all as lift_flush_ink
 
 
 def _library():
@@ -64,6 +65,8 @@ def setup(shot, log):
         dl.switch_set(st['set'], keep_choices=False)
         for ob in bpy.context.scene.objects:
             connect_plant_leaves(ob)
+        # flat ink details (clock hands in the dial) stand proud so they never flicker out
+        lift_flush_ink(list(bpy.context.scene.objects), log)
         for pid, on in (st.get('setProps') or {}).items():
             try:
                 dl.set_prop(pid, bool(on))

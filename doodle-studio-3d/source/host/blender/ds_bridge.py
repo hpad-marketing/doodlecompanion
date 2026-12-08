@@ -193,15 +193,23 @@ if FLOOR:
     collision.bind_shell_floor()
 unhold_bias = collision.hold_depth_bias() if FLOOR else (lambda: None)
 arm_fixes, solved, ahint = {}, list(frames), None
-# Standalone character ranges need only a short spring and cloth warm-up.
-# Staged shots and scene powers can depend on the full animation.
+# A render range (a location part, a chunk) solves only its own frames plus a short warm-up
+# for springs and cloth. Solving the whole shot for every part is what kept a 20,000-frame
+# shot from rendering a single frame for half an hour. Scene powers can depend on the full
+# animation, so they still solve everything.
+# A still is a range of one frame.
 bake_first, bake_last = 1, n
-if video_range and not (shot.get('stage') or shot.get('items') or shot.get('powers')):
-    bake_first = max(1, video_range[0] - 2 * fps)
-    bake_last = min(n, video_range[1] + constraints.EASE)
+_window = video_range or ((still, still) if still else None)
+if _window and not shot.get('powers'):
+    bake_first = max(1, _window[0] - 2 * fps)
+    bake_last = min(n, _window[1] + constraints.EASE)
+_prep_total = bake_last - bake_first + 1
 for i in range(bake_first - 1, bake_last):
     vals = frames[i]
     f = i + 1
+    # the app shows this set-up pass on the render bar, so a long shot never sits at "frame 0"
+    if (f - bake_first) % 25 == 0 or f == bake_last:
+        print(f'DS3D_PREP:{f - bake_first + 1}/{_prep_total}', flush=True)
     vals = constraints.prepare(vals, arm)
     if flag('--no-collide'):
         apply(vals)
@@ -280,7 +288,7 @@ ups = [x for x in lifts if x['cm'] > 0.05]
 if ups:
     print(f"floor: lifted out of the floor on {len(ups)} frames (up to {max(x['cm'] for x in ups)} cm)", flush=True)
 if cast:
-    costars.finish(cast, n)
+    costars.finish(cast, bake_last, first=bake_first)
     for c in cast:
         if c['pushes']:
             print(f"cast: {c['name']} kept clear on {len(c['pushes'])} frames (up to {max(p['cm'] for p in c['pushes'])} cm)", flush=True)
@@ -307,6 +315,12 @@ for c in cast:
 
 # props in hand, scenery, effects and storytime pieces, keyed at their frames
 stage.place(stage_items, lambda m: print(m, flush=True))
+# props and outfits placed by the shot get the same ink relief as the set (flat details stay in front)
+try:
+    from ink_relief import lift_all as _lift_ink
+    _lift_ink(list(bpy.context.scene.objects), lambda m: print(m, flush=True))
+except Exception as e:
+    print('ink relief skipped:', e, flush=True)
 
 # props and set pieces standing on the floor rest their stroke just above it, like the characters
 if stage_items is not None and not LIVE:
@@ -321,7 +335,7 @@ if stage_items is not None and not LIVE:
 # the set keeps a clear zone round the characters and drops pieces the camera cuts to slivers
 if stage_items is not None and not LIVE and shot.get('stage', {}).get('set') and not (shot.get('stage') or {}).get('keepLayout'):
     try:
-        rules_scene.tidy_set(arm, cast, objs.values(), cam, n, lambda m: print(m, flush=True), str(shot['stage']['set']))
+        rules_scene.tidy_set(arm, cast, objs.values(), cam, bake_last, lambda m: print(m, flush=True), str(shot['stage']['set']), first=bake_first)
     except Exception as e:
         print('set tidy skipped:', e, flush=True)
 
@@ -331,7 +345,7 @@ if stage_items is not None and not LIVE:
         sc.frame_set(1)
         _scenery, _ = rules_scene.classify(arm, cast, objs.values())
         room = str((shot.get('stage') or {}).get('set') or '') or None
-        constraints.face_clear(_scenery, [objs] + [c['objs'] for c in cast], cam, n, room, log)
+        constraints.face_clear(_scenery, [objs] + [c['objs'] for c in cast], cam, bake_last, room, log, first=bake_first)
     except Exception as e:
         print('rules: face clear skipped:', e, flush=True)
 
@@ -341,7 +355,7 @@ held_props = [o for o in bpy.data.objects if o.get('dsl_held_side') and o.get('d
 if held_props and not flag('--no-collide'):
     try:
         from doodle_library import collide as held_collide
-        for i in range(n):
+        for i in range(bake_first - 1, bake_last):
             sc.frame_set(i + 1)
             for ob in held_props:
                 left = held_collide.resolve(ob, key=True, frame=i + 1)
@@ -419,7 +433,7 @@ json.dump(fixes if not cast else {'lead': fixes, 'costars': [{'character': c['na
           open(os.path.join(out_dir, 'collision.json'), 'w'), indent=1)
 report = []
 if flag('--check'):
-    rng = [still] if still else range(1, n + 1)
+    rng = [still] if still else range(bake_first, bake_last + 1)
     sc.frame_set(rng[0])
     scenery, held_props = rules_scene.classify(arm, cast, objs.values())
     shot_report = {'scenery': [o.name for o in scenery], 'held': [o.name for o in held_props],
