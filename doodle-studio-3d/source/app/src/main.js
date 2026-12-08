@@ -47,6 +47,8 @@ import { VOICES as BB_VOICES, STYLES as BB_STYLES, DIALS as BB_DIALS, MOODS as B
 import { updateLit, LIGHT_PRESETS } from './lit.js';
 import { inkBar, makeLighting } from './lightpanel.js';
 import * as MUS from './music/ui.js';
+import * as MUSE from './music/engine.js';
+import * as MUSS from './music/song.js';
 import * as RP from './ripple.js';
 import { musicTool } from './music/tool.js';
 import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture } from './libview.js';
@@ -1021,10 +1023,17 @@ function drawingsPanel() {
         h('button', { onclick: () => setStatus('removed') }, 'Remove ' + label)),
       settings);
   };
+  // the Noise slider moves the line live while it is dragged; letting go keeps the value (one undo step)
+  let noiseWas = d.noise;
+  const noiseLive = v => {
+    if (v == null) { noiseWas = d.noise; if (!DR.stateAt(d, frame)) goto(d.frame + Math.max(0, d.build)); return; }
+    d.noise = v; apply();
+  };
+  const noiseSet = o => { d.noise = noiseWas; drRun({ action: 'set', index: i, ...o }); };
   const selectedDrawing = h('div', {}, cards,
     h('fieldset', {}, h('legend', {}, 'Modifiers'),
       modifier('build', 'Build', num('Build frames', 'build', d.build, 1, 600, 1, 'Frames to reveal the drawing')),
-      modifier('noise', 'Noise', noiseRow(d.noise, d.boil, o => drRun({ action: 'set', index: i, ...o })))),
+      modifier('noise', 'Noise', noiseRow(d.noise, d.boil, noiseSet, noiseLive))),
     grp('Where',
       h('label', { class: 'dr-f' }, 'Background', background),
       sel('Layer', 'layer', [['screen', 'On the screen'], ['scene', 'In the 3D scene']], 'On the screen: over everything, like a 2D cutaway. In the 3D scene: stands in the world, so characters can pass in front of it.'),
@@ -4521,6 +4530,7 @@ function drawTracks() {
   if (bed && wantMusic) rows.push(h('div', { class: 'trow audio', ...audioRowActions(deleteMusic) },
     h('div', { class: 'tname', title: musicInfo().path }, renameTimelineLabel('group:music', 'Music'), deleteAudioButton('music',deleteMusic)),
     lane([bed, h('span', { class: 'wave-name' }, fileName(musicInfo().path))])));
+  const songLane = musicLane(ppf); if (songLane) rows.push(songLane);   // the Music workspace's song (lost in the Draw-Update merge)
 
   syncSoundtrackPreview();
   const liveAction = timelineTake?.after?.layers?.[timelineTake.recordLayer];
@@ -5094,6 +5104,25 @@ function musicCtx() {
     playing: () => playing, frame: () => frame,
   };
 }
+// the Music workspace's song plays with the animation (Space), from the playhead
+function songFollow() { if (scene.song && MUSS.hasNotes(scene.song)) MUSE.followStart(sceneStart() / scene.fps + frame / project.fps, (sceneStart() + project.length) / scene.fps); }
+// the song on the animation timeline: its loops as blocks over this shot, one tick per bar
+function musicLane(ppf) {
+  const s = scene.song; if (!s || !MUSS.hasNotes(s)) return null;
+  const lane = h('div', { class: 'lane' }), t0 = sceneStart() / scene.fps, t1 = (sceneStart() + project.length) / scene.fps, spbS = 60 / s.bpm, parts = MUSS.layout(s), total = parts.reduce((a, x) => a + x.beats, 0) * spbS;
+  if (!total) return null;
+  for (let base = s.offset; base < t1; base += total) {
+    for (const p of parts) {
+      const a = base + p.start * spbS, b = a + p.beats * spbS;
+      if (b <= t0 || a >= t1) continue;
+      const x = Math.max(0, (a - t0) * scene.fps * ppf), w = (Math.min(b, t1) - Math.max(a, t0)) * scene.fps * ppf;
+      lane.append(h('div', { class: 'song-block', style: `left:${x}px;width:${Math.max(4, w - 2)}px`, title: `${p.sec.name}: ${p.sec.bars} bars at ${s.bpm} BPM. Click to open the Music workspace.`, onclick: () => setTab('music', 'studio') }, p.sec.name));
+      for (let bar = 0; bar < p.sec.bars; bar++) { const bt = a + bar * s.sig * spbS; if (bt >= t0 && bt < t1) lane.append(h('i', { class: 'song-bar', style: `left:${(bt - t0) * scene.fps * ppf}px` })); }
+    }
+    if (!s.fill) break;
+  }
+  return h('div', { class: 'trow' }, h('div', { class: 'tname', title: 'Music from the Music workspace. It plays with the animation; renders include it.' }, 'Song'), lane);
+}
 let last = 0, loopPlay = true;
 function togglePlay() {
   MUS.stopScorePreview();
@@ -5101,8 +5130,8 @@ function togglePlay() {
   playing = !playing;
   $('#play-btn').replaceChildren(icon(playing ? 'pause' : 'play'));
   apply();
-  if (playing) { last = performance.now(); if(!webcamAudioRecording)playAudio(sceneStart() / scene.fps + frame / project.fps); requestAnimationFrame(tick); }
-  else stopAudio();
+  if (playing) { last = performance.now(); if(!webcamAudioRecording)playAudio(sceneStart() / scene.fps + frame / project.fps); songFollow(); requestAnimationFrame(tick); }
+  else { stopAudio(); MUSE.followStop(); }
 }
 function tick(t) {
   if (!playing) return;
@@ -5115,7 +5144,7 @@ function tick(t) {
     const high = Math.max(low, Math.min(project.length - 1, playRange?.out ?? project.length - 1));
     const nf = timelineTake?.phase==='recording'&&timelineTake.withAudio?timelineTake.start+Math.floor(voiceRecorder.clock()*project.fps):frame+Math.floor(adv);
     if (nf > high && !loopPlay) { frame = high; apply(); togglePlay();if(timelineTake?.phase==='recording')finishTimelineTake().catch(e=>toast(e.message,6000)); return; }
-    if (nf > high) { playAudio(sceneStart() / scene.fps + low / project.fps); }
+    if (nf > high) { playAudio(sceneStart() / scene.fps + low / project.fps); frame = low; songFollow(); }
     frame = low + ((nf - low) % (high - low + 1) + high - low + 1) % (high - low + 1);
     for (const k of Object.keys(preview)) delete preview[k]; apply();
   }

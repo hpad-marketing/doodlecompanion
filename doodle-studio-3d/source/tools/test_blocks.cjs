@@ -104,10 +104,14 @@ const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path
     await pg.click('button:has-text("Hear all voices")');
     const mouthBefore = await ev(() => (ds3d.project.tracks.mouth || []).length);
     await pg.click('button:has-text("Add at playhead")');
-    await pg.waitForFunction(() => ds3d.babble({ action: 'list' }).then(r => r.lines.length === 1), null, { timeout: 10000 });
+    // wait for the voice to be built (waitForFunction does not wait on a returned promise): the
+    // timeline redraws when it lands, and a drag that starts before that grabs a block that is replaced
+    await pg.waitForFunction(() => !!ds3d.scene.audio?.babble, null, { timeout: 15000 });
     await pg.waitForTimeout(500);
     ok((await ev(() => (ds3d.project.tracks.mouth || []).length)) === mouthBefore, 'an off-screen line moves no mouth');
     ok(await pg.locator('#tracks .block.voice').count() === 1, 'the line is a block on the timeline');
+    // the timeline has more rows now, so the Babble row can sit below the window: scroll it in first
+    await pg.locator('#tracks .block.voice').scrollIntoViewIfNeeded();
     const vb = await pg.locator('#tracks .block.voice').boundingBox();
     await pg.mouse.move(vb.x + 6, vb.y + 6); await pg.mouse.down(); await pg.mouse.move(vb.x + 120, vb.y + 6, { steps: 4 }); await pg.mouse.up();
     await pg.waitForTimeout(500);

@@ -28,6 +28,9 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); 
   // the Music tab opens with the studio
   await page.click('#tabs button:has-text("Music")');
   await page.waitForSelector('#mus-root');
+  // the tab now opens on Easy score; the studio (transport + piano roll) is its own sub-tab
+  await page.click('#subtabs button:text-is("Studio")').catch(() => {});
+  await page.waitForSelector('.mus-transport', { timeout: 5000 }).catch(() => {});
   ok(await page.$('.mus-transport') && await page.$('#mus-roll, #mus-steps'), 'Music workspace shows the transport and an editor');
   await page.screenshot({ path: path.join(out, 'studio.png') });
   ok(await page.evaluate(() => !!window.Tone && !!window.Midi), 'Tone.js and @tonejs/midi load');

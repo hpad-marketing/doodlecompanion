@@ -23,12 +23,19 @@ const BUDGET = { idleDrawsPerSec: 2, samePoseMs: 0.5 * SLOW, gotoMs: 3 * SLOW, s
   await p.waitForTimeout(2500);
   const ev = (fn, ...a) => p.evaluate(fn, ...a);
   // a busy shot: keys on several controls over 48 frames
+  // idle life breathes in the paused viewport (on by default since the Draw-Update merge), which is
+  // a real change every frame; this test is about the draws a still scene costs, so it is off here
+  await ev(() => { ds3d.project.idle = { arms: false }; });
   await ev(() => { for (const [f, a] of [[0, 0], [24, 60], [47, -30]]) ds3d.setValues({ armL: a, elbowL: a / 2, headYaw: a / 3, turn: a / 4 }, f, true); ds3d.goto(0); });
   await p.waitForTimeout(500);
 
   const r = await ev(async () => {
     const v = ds3d.view, out = {}, wait = ms => new Promise(r => setTimeout(r, ms));
     let draws = 0; const real = v.renderer.render.bind(v.renderer); v.renderer.render = (...a) => { draws++; return real(...a); };
+    // the ear springs (ear-dynamics.js) swing on for a second or two after any pose change and
+    // rightly redraw while they do; idle starts once they have settled
+    const settle = async () => { for (let i = 0; i < 80 && v.earsMoving(); i++) await wait(100); };
+    await settle();
     // idle: nothing changes for 3 s
     await wait(300); draws = 0; await wait(3000); out.idleDrawsPerSec = draws / 3;
     // a change draws on the next frame
@@ -41,6 +48,7 @@ const BUDGET = { idleDrawsPerSec: 2, samePoseMs: 0.5 * SLOW, gotoMs: 3 * SLOW, s
     // best of 5 batches: a shared CI machine can stall one batch (another job, GC), and the
     // budget is about the code's own cost, so the quickest batch is the honest number
     const T = (n, fn) => { let best = Infinity; for (let k = 0; k < 5; k++) { const t = performance.now(); for (let i = 0; i < n; i++) fn(i); best = Math.min(best, (performance.now() - t) / n); } return +best.toFixed(3); };
+    await settle();
     const vals = { ...v.values };
     out.samePoseMs = T(50, () => v.pose({ ...vals }));
     out.newPoseMs = T(30, i => v.pose({ ...vals, armL: i }));
@@ -63,6 +71,9 @@ const BUDGET = { idleDrawsPerSec: 2, samePoseMs: 0.5 * SLOW, gotoMs: 3 * SLOW, s
   // the picture is the same either way: on-demand frame vs a forced draw, after each kind of change
   const same = async label => {
     await p.waitForTimeout(250);
+    // after a pose change the ear springs swing for a moment: compare once they have settled
+    await p.waitForFunction(() => !ds3d.view.earsMoving(), null, { timeout: 10000 }).catch(() => {});
+    await p.waitForTimeout(150);
     const a = await ev(() => ds3d.view.renderer.domElement.toDataURL());
     const c = await ev(() => { ds3d.view.render(); return ds3d.view.renderer.domElement.toDataURL(); });
     ok(a === c, 'on-demand frame matches a forced draw: ' + label);

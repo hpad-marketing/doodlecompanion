@@ -49,6 +49,8 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   ok(Math.abs(await line() - box.x) <= 1, 'and the line sits on the 0s tick');
   await p.screenshot({ path: path.join(__dirname, '..', 'devout', 'scrub.png') });
   // shot length: type seconds or frames
+  // the length boxes live in the timeline's folded "more" row since the compact timeline
+  await p.evaluate(() => { const d = document.querySelector('.timeline-advanced'); if (d) d.open = true; });
   await p.fill('#len-secs', '2'); await p.press('#len-secs', 'Tab');
   ok(await p.inputValue('#len-frames') === String(await p.evaluate(() => ds3d.scene.fps * 2)), 'typing 2 s sets the frames');
   await p.fill('#len-frames', '45'); await p.press('#len-frames', 'Tab');
