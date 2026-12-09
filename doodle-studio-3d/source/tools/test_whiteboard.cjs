@@ -60,9 +60,11 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   // pointer: stick, then laser with a dot on the board when he points
   await ev(() => ds3d.whiteboard({ action: 'set', pointer: 'laser' }));
   r = await ev(() => ds3d.whiteboard({ action: 'point', u: 0.35, v: 0.4, frame: 100 }));
-  ok(r.missCm != null, `Point at board keys his arm (miss ${r.missCm} cm)`);
+  ok(r.missCm != null && r.aimCm != null && r.aimCm < 3, `Point at board keys his arm and tilts the pointer at the spot (off by ${r.aimCm} cm, tilt ${r.tilt})`);
   const dot = await ev(() => { ds3d.goto(100); return ds3d.whiteboardDot(); });
-  ok(dot && dot.onBoard, 'the laser dot lands on the board when he points at it' + (dot?.at ? ` (${dot.at})` : ''));
+  const want = await ev(() => { const b = ds3d.whiteboard({ action: 'status' }).board; return [b.at[0] - b.w / 2 + 0.35 * b.w, b.at[2] + b.h / 2 - 0.4 * b.h]; });
+  const off = dot?.at ? Math.hypot(dot.at[0] - want[0], dot.at[2] - want[1]) : 9;
+  ok(dot && dot.onBoard && off < 0.05, `the laser dot lands on the spot he points at (${(off * 100).toFixed(1)} cm off)`);
   const clip = await ev(() => ds3d.ruleLights ? ds3d.ruleLights() : null);
   await ev(() => ds3d.goto(100));
   await p.waitForTimeout(400);

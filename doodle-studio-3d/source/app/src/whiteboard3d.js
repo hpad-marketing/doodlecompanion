@@ -8,6 +8,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { INK, MUSTARD } from './viewport.js';
 import { INK_PX_1920 } from './drawings.js';
 import * as WB from './whiteboard.js';
+import { valueAt } from './project.js';
 
 const PREVIEW_TEX_W = 1600;   // the live texture; the render paints at board.texW
 export const CORNER = 0.035;  // board corner radius (m), as in whiteboard.py
@@ -16,7 +17,7 @@ export const CORNER = 0.035;  // board corner radius (m), as in whiteboard.py
 // along the hand: 0 at the fist (60% down the hand bone), + toward the fingertips. Metres.
 export const PROPS = {
   stick: { back: 0.06, front: 0.56, r0: 0.022, r1: 0.015, tip: 0.02 },     // a thin wooden pointer, ink tip
-  laser: { back: 0.05, front: 0.115, r0: 0.02, r1: 0.02, cap: 0.044, button: 0.009 },   // a pen-sized laser pointer
+  laser: { back: 0.05, front: 0.13, r0: 0.03, r1: 0.03, cap: 0.064, button: 0.012 },   // a chunky laser pointer (thicker than two strokes so its colour reads)
 };
 export const FIST_AT = 0.6;
 export const DOT_R = 0.012, RING_R = 0.017;   // the laser dot: a mustard disc on an ink one
@@ -102,7 +103,7 @@ export class WhiteboardStage {
       WB.paintBoard(this.canvas.getContext('2d'), W, H, shot, t, fps);
       this.tex.needsUpdate = true;
     }
-    this.syncProp(b);
+    this.syncProp(b, tiltAt(shot, t));
   }
 
   // the pointer in the hand: a fist grip, the handle running through the closed mitten
@@ -136,7 +137,7 @@ export class WhiteboardStage {
     const z = new THREE.Vector3().crossVectors(x, y).normalize();
     return new THREE.Matrix4().makeBasis(x, y, z).setPosition(head);
   }
-  syncProp(b) {
+  syncProp(b, tilt = [0, 0]) {
     const kind = ['stick', 'laser'].includes(b.pointer) ? b.pointer : null;
     if (kind !== this.propKind) {
       if (this.prop) this.view.scene.remove(this.prop);
@@ -150,7 +151,7 @@ export class WhiteboardStage {
     this.prop.visible = this.view.group.visible;
     const A = this.view.rig.A.get('DEF-hand.' + side) || new THREE.Matrix4();
     this.view.group.updateMatrixWorld();
-    const M = this.view.group.matrixWorld.clone().multiply(A).multiply(rest);
+    const M = this.view.group.matrixWorld.clone().multiply(A).multiply(rest).multiply(tiltMatrix(tilt));
     this.prop.matrixAutoUpdate = true;
     M.decompose(this.prop.position, this.prop.quaternion, this.prop.scale);
     if (kind === 'laser' && this.prop.visible) {
@@ -159,6 +160,25 @@ export class WhiteboardStage {
       const hit = WB.hitBoard(b, tip.toArray(), dir.toArray());
       if (hit) { this.dot.position.set(hit.p[0], b.at[1] - 0.003, hit.p[2]); this.dot.visible = true; }
     }
+  }
+  // the in-fist tilt [pitch, yaw] (degrees) that points the pointer from the fist at a world spot:
+  // the round mitten closes on the handle at any angle, so the tilt stands in for the wrist's bend
+  aimTilt(b, P) {
+    const m = this.beam(b);
+    if (!m) return null;
+    const side = b.hand === 'L' ? 'L' : 'R', rest = this.holdFrame(side);
+    const M = this.view.group.matrixWorld.clone().multiply(this.view.rig.A.get('DEF-hand.' + side) || new THREE.Matrix4()).multiply(rest);
+    const d = new THREE.Vector3(...P).sub(m.from).transformDirection(M.clone().invert()).normalize();
+    const want = [Math.asin(Math.max(-1, Math.min(1, d.z))) * 180 / Math.PI, Math.atan2(-d.x, d.y) * 180 / Math.PI];
+    return { tilt: want.map(a => Math.max(-TILT_MAX, Math.min(TILT_MAX, +a.toFixed(2)))), want };
+  }
+  // the pointer's beam for the pose the rig shows now: from the fist along the hand, in the world
+  beam(b, tilt = [0, 0]) {
+    const side = b.hand === 'L' ? 'L' : 'R', rest = this.holdFrame(side);
+    if (!rest) return null;
+    this.view.group.updateMatrixWorld();
+    const M = this.view.group.matrixWorld.clone().multiply(this.view.rig.A.get('DEF-hand.' + side) || new THREE.Matrix4()).multiply(rest).multiply(tiltMatrix(tilt));
+    return { from: new THREE.Vector3().setFromMatrixPosition(M), dir: new THREE.Vector3(0, 1, 0).transformDirection(M).normalize() };
   }
   // the tip of the pointer in the world (stick: its end; laser: the dot on the board) for the UI
   pointing() {
@@ -183,6 +203,13 @@ export class WhiteboardStage {
 // bunny: { minX, maxX, top } of the posed lead in the world; aspect = width / height of the frame.
 // The board fills about 75% of a landscape frame's width (80% of a portrait one) and stands on the
 // wall behind him, on the side of the hand that holds the pointer (Doodle Studio's sides: R = screen right).
+// the pointer's tilt in the fist (keyed as pointer.pitch / pointer.yaw): pitch about the fist's
+// across axis, then yaw about its up axis (Blender: Euler XYZ on the pivot, whiteboard.py)
+export const TILT_MAX = 65;
+export const tiltAt = (shot, t) => [valueAt(shot, 'pointer.pitch', t) || 0, valueAt(shot, 'pointer.yaw', t) || 0];
+export function tiltMatrix([p, y]) {
+  return new THREE.Matrix4().makeRotationZ(y * Math.PI / 180).multiply(new THREE.Matrix4().makeRotationX(p * Math.PI / 180));
+}
 export function layout(bunny, aspect, side = 'R') {
   const portrait = aspect < 1;
   const h = portrait ? 1.05 : 1.12, w = portrait ? Math.min(1.6, h * 1.35) : 1.9;

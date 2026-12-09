@@ -280,7 +280,12 @@ export function toBridgeShot(project, allIds, faceNames, character, stage = {}, 
   if (dr) out.drawings = dr;
   // whiteboard mode: the board (whiteboard.py); the render adds its pictures (images), keyed by what is drawn
   const wb = boardForBridge(project, stage);
-  if (wb) { wb.key = drawHash(JSON.stringify([boardOf(project), boardDrawings(project)])).toString(36); out.board = wb; }
+  if (wb) {
+    wb.key = drawHash(JSON.stringify([boardOf(project), boardDrawings(project)])).toString(36);
+    // the pointer's tilt in the fist per frame (whiteboard3d.js tiltAt), only when it is keyed
+    if (project.tracks?.['pointer.pitch']?.length || project.tracks?.['pointer.yaw']?.length) wb.tilt = frames.map((_, f) => [+(valueAt(project, 'pointer.pitch', f) || 0).toFixed(2), +(valueAt(project, 'pointer.yaw', f) || 0).toFixed(2)]);
+    out.board = wb;
+  }
   const drawingIds = new Set(dr?.map(d => d.id));
   out.outliner = {
     shot: project.label || project.code || 'Shot',

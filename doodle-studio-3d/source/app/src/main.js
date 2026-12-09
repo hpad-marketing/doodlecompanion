@@ -311,9 +311,21 @@ const wbCtx = () => ({ h, scene: () => scene, project: () => project, frame: () 
       view.pose({ ...v, ...r.values });
       if (!view.ruleCheck().clips.some(n => /arm|hand|cuff|sleeve/.test(n))) break;
     }
+    // then aim: the arm stays out to his side in the open, and the pointer tilts in the fist so its
+    // line (the beam, the stick) runs through the spot
+    const b = WB.boardOf(project);
     for (const [id, val] of Object.entries(r.values)) setKey(project, id, F, val, 'ease');
+    view.pose({ ...v, ...r.values });
+    const aim = wbStage.aimTilt(b, P);
+    let aimCm = null;
+    if (aim) {
+      setKey(project, 'pointer.pitch', F, aim.tilt[0], 'ease');
+      setKey(project, 'pointer.yaw', F, aim.tilt[1], 'ease');
+      const m = wbStage.beam(b, aim.tilt), d = new THREE.Vector3(...P).sub(m.from);
+      aimCm = +(d.sub(m.dir.clone().multiplyScalar(d.dot(m.dir))).length() * 100).toFixed(1);
+    }
     view.pose(c.valuesAt(frame));
-    return { limb, missCm: +(r.error * 100).toFixed(1), lift: Math.round(lift) };
+    return { limb, missCm: +(r.error * 100).toFixed(1), aimCm, tilt: aim?.tilt || null, lift: Math.round(lift) };
   },
   podcastOff: () => { if (POD.podcastAct(podCtx(), { action: 'status' }).on) { POD.podcastAct(podCtx(), { action: 'off' }); seatCache.key = null; } },
   openDraw: () => { setTab('draw'); drawOnScreen('board'); } });

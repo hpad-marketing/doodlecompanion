@@ -31,7 +31,7 @@ import powers
 FIST_AT = 0.6
 PROPS = {
     'stick': {'back': 0.06, 'front': 0.56, 'r0': 0.022, 'r1': 0.015, 'tip': 0.02},
-    'laser': {'back': 0.05, 'front': 0.115, 'r0': 0.02, 'r1': 0.02, 'cap': 0.044, 'button': 0.009},
+    'laser': {'back': 0.05, 'front': 0.13, 'r0': 0.03, 'r1': 0.03, 'cap': 0.064, 'button': 0.012},
 }
 DOT_R, RING_R = 0.012, 0.017
 CORNER = 0.035
@@ -92,6 +92,30 @@ def key_pictures(mat, tex, images, log):
         for kp in fc.keyframe_points:
             kp.interpolation = 'LINEAR'
     log(f'whiteboard: {len(images)} picture runs keyed ({n} keys)')
+    return n
+
+
+def key_tilt(pivot, tilt, log):
+    """tilt: per frame [pitch, yaw] in degrees (frame 0 = Blender frame 1). Keys only where it changes."""
+    if not tilt:
+        return 0
+    B0 = pivot.matrix_basis.copy()
+    pivot.rotation_mode = 'QUATERNION'
+    n, last = 0, None
+    for i, (p, y) in enumerate(tilt):
+        nxt = tilt[i + 1] if i + 1 < len(tilt) else None
+        if last is not None and [p, y] == last and nxt == [p, y]:
+            continue
+        R = Matrix.Rotation(math.radians(y), 4, 'Z') @ Matrix.Rotation(math.radians(p), 4, 'X')
+        pivot.matrix_basis = B0 @ R
+        pivot.keyframe_insert('rotation_quaternion', frame=i + 1)
+        pivot.keyframe_insert('location', frame=i + 1)
+        last = [p, y]
+        n += 1
+    for fc in compat.fcurves(pivot):
+        for kp in fc.keyframe_points:
+            kp.interpolation = 'LINEAR'
+    log(f'whiteboard: pointer tilt keyed on {n} frames')
     return n
 
 
@@ -314,7 +338,17 @@ def apply(shot, cam, arm, log=print):
             log(f'whiteboard: no {bone} bone, pointer left out')
         else:
             body, parts = build_prop(kind, mats)
-            attach(parts, arm, bone, M)
+            # a pivot at the fist carries the pointer; its keyed tilt (pitch about the fist's x, then
+            # yaw about its z: Euler XYZ) stands in for the wrist's bend, as in the editor
+            pivot = powers._link(bpy.data.objects.new('DS_pointer_pivot', None))
+            pivot[TAG] = 1
+            attach([pivot], arm, bone, M)
+            for ob in parts:
+                ob.parent = pivot
+                ob.matrix_parent_inverse = Matrix.Identity(4)
+                ob.matrix_basis = Matrix.Identity(4)
+            key_tilt(pivot, b.get('tilt'), log)
+            made.append(pivot)
             for ob in parts:
                 try:
                     look.apply_ink(ob, cam, mats, outline=True)
