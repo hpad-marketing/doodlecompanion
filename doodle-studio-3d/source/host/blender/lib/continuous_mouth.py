@@ -186,7 +186,7 @@ def ensure(arm):
         box=(min(vertices[i].co.x for i in ids),min(vertices[i].co.z for i in ids),max(vertices[i].co.x for i in ids),max(vertices[i].co.z for i in ids))
         _deform(ob,ids,box,arm)
         _mouth_detail(arm,objects,ob,box,'teeth')
-        _mouth_detail(arm,objects,ob,box,'tongue')
+        # no tongue (removed 2026-12-09); the viewport's tongueVisible is always false too
         _mouth_detail(arm,objects,ob,box,'lower_teeth')
         _ready.add(token)
         return
