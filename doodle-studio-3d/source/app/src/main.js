@@ -300,16 +300,37 @@ const wbCtx = () => ({ h, scene: () => scene, project: () => project, frame: () 
     view.group.updateMatrixWorld();
     const sh = new THREE.Vector3().copy(view.rig.bones.get(`upper_arm_fk.${side}`).headV).applyMatrix4(view.rig.A.get(`upper_arm_fk.${side}`) || new THREE.Matrix4()).applyMatrix4(view.group.matrixWorld);
     const reach = A2.endPoint(view, { ...v, ['elbow' + side]: 0 }, limb).distanceTo(sh) * 0.9;
-    // out to his side toward the spot: never up past 30° (it would reach behind his head), never more
-    // than a little back (the board is behind him: the arm angles back just enough for the beam to land)
+    // out to his side toward the spot, never up past 30° (it would reach behind his head) and a
+    // little toward the camera, never back: as the camera sees it the arm must not pass behind his
+    // head (the render's Arms in front rule would move it, and the editor and render would differ).
+    // The pointer then tilts in the fist to reach the board behind him.
     const to = new THREE.Vector3(...P).sub(sh), flat = Math.hypot(to.x, to.y);
-    let r = null, lift = Math.min(30, Math.atan2(to.z, flat) * 180 / Math.PI);
-    for (let k = 0; k < 4; k++, lift -= 10) {
-      const dir = new THREE.Vector3(to.x, Math.min(to.y, Math.abs(to.x) * 0.4), 0).normalize().multiplyScalar(Math.cos(lift * Math.PI / 180));
-      dir.z = Math.sin(lift * Math.PI / 180);
-      r = A2.solve(view, v, limb, dir.normalize().multiplyScalar(reach).add(sh), range, 24);
-      view.pose({ ...v, ...r.values });
-      if (!view.ruleCheck().clips.some(n => /arm|hand|cuff|sleeve/.test(n))) break;
+    const k = view.skull || (view.ruleCheck(), view.skull), I4 = new THREE.Matrix4(), q = new THREE.Vector3();
+    const hiddenArm = () => {
+      if (!k) return false;
+      const W = view.group.matrixWorld, sc = W.getMaxScaleOnAxis(), c = new THREE.Vector3(0, 0, k.cz).applyMatrix4(view.rig.A.get('head') || I4).applyMatrix4(W);
+      for (const o of view.objects) {
+        if (!new RegExp(`(hand|cuff|sleeve_fore)[^.]*\\.${side}$`).test(o.m.name)) continue;
+        for (let i = 0; i < o.buf.length; i += 9) {
+          q.set(o.buf[i], o.buf[i + 1], o.buf[i + 2]).applyMatrix4(W);
+          const e = ((q.x - c.x) / (k.r * sc)) ** 2 + ((q.z - c.z) / (k.rz * sc)) ** 2;
+          if (e < 1 && q.y > c.y - k.r * sc * Math.sqrt(1 - e)) return true;
+        }
+      }
+      return false;
+    };
+    let r = null, lift = Math.min(30, Math.atan2(to.z, flat) * 180 / Math.PI), clean = false;
+    const lifts = [lift, lift - 10, lift - 20, lift - 30];
+    for (const fwd of [0.15, 0.4, 0.7, 1.0]) {
+      for (const L of lifts) {
+        const dir = new THREE.Vector3(to.x, -Math.abs(to.x) * fwd, 0).normalize().multiplyScalar(Math.cos(L * Math.PI / 180));
+        dir.z = Math.sin(L * Math.PI / 180);
+        const t = A2.solve(view, v, limb, dir.normalize().multiplyScalar(reach).add(sh), range, 24);
+        view.pose({ ...v, ...t.values });
+        if (!r) { r = t; lift = L; }
+        if (!view.ruleCheck().clips.some(n => /arm|hand|cuff|sleeve/.test(n)) && !hiddenArm()) { r = t; lift = L; clean = true; break; }
+      }
+      if (clean) break;
     }
     // then aim: the arm stays out to his side in the open, and the pointer tilts in the fist so its
     // line (the beam, the stick) runs through the spot
@@ -325,7 +346,7 @@ const wbCtx = () => ({ h, scene: () => scene, project: () => project, frame: () 
       aimCm = +(d.sub(m.dir.clone().multiplyScalar(d.dot(m.dir))).length() * 100).toFixed(1);
     }
     view.pose(c.valuesAt(frame));
-    return { limb, missCm: +(r.error * 100).toFixed(1), aimCm, tilt: aim?.tilt || null, lift: Math.round(lift) };
+    return { limb, missCm: +(r.error * 100).toFixed(1), aimCm, tilt: aim?.tilt || null, lift: Math.round(lift), clear: clean };
   },
   podcastOff: () => { if (POD.podcastAct(podCtx(), { action: 'status' }).on) { POD.podcastAct(podCtx(), { action: 'off' }); seatCache.key = null; } },
   openDraw: () => { setTab('draw'); drawOnScreen('board'); } });

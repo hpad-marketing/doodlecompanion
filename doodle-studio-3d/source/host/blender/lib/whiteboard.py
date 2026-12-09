@@ -33,7 +33,7 @@ PROPS = {
     'stick': {'back': 0.06, 'front': 0.56, 'r0': 0.022, 'r1': 0.015, 'tip': 0.02},
     'laser': {'back': 0.05, 'front': 0.13, 'r0': 0.03, 'r1': 0.03, 'cap': 0.064, 'button': 0.012},
 }
-DOT_R, RING_R = 0.012, 0.017
+DOT_R, RING_R = 0.018, 0.026
 CORNER = 0.035
 TAG = 'ds_whiteboard'
 

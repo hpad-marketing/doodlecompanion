@@ -283,6 +283,7 @@ export function toBridgeShot(project, allIds, faceNames, character, stage = {}, 
   if (wb) {
     wb.key = drawHash(JSON.stringify([boardOf(project), boardDrawings(project)])).toString(36);
     // the pointer's tilt in the fist per frame (whiteboard3d.js tiltAt), only when it is keyed
+    if (wb.pointer) for (const v of frames) v.pointerArm = wb.hand === 'L' ? 'L' : 'R';   // whiteboard.py / constraints.arm_in_front
     if (project.tracks?.['pointer.pitch']?.length || project.tracks?.['pointer.yaw']?.length) wb.tilt = frames.map((_, f) => [+(valueAt(project, 'pointer.pitch', f) || 0).toFixed(2), +(valueAt(project, 'pointer.yaw', f) || 0).toFixed(2)]);
     out.board = wb;
   }
