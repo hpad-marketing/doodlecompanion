@@ -42,7 +42,7 @@ def _hex(h):
     return look.hex_linear(h)
 
 
-def _mat_image(paths_first, count, colour_hex):
+def _mat_image(paths_first, count, colour_hex, span=None):
     m = bpy.data.materials.new('DS_whiteboard')
     m.use_nodes = True
     nt = m.node_tree
@@ -65,7 +65,9 @@ def _mat_image(paths_first, count, colour_hex):
     tex.extension = 'EXTEND'
     if count > 1:
         iu = tex.image_user
-        iu.frame_duration = count
+        # Blender clamps the scene frame to the duration BEFORE adding the offset, so the duration
+        # must cover the whole shot (not the picture count) or late frames show early pictures
+        iu.frame_duration = max(count, int(span or count))
         iu.frame_start = 1
         iu.use_cyclic = False
         iu.use_auto_refresh = True
@@ -322,7 +324,8 @@ def apply(shot, cam, arm, log=print):
     if images:
         first = min(images, key=lambda im: int(im['i']))['path']
     count = len({int(im['i']) for im in images})
-    mat, tex = _mat_image(first, count, b.get('colour', '#F5E6C4'))
+    span = max((int(im['start']) + max(1, int(im['length'])) for im in images), default=0)
+    mat, tex = _mat_image(first, count, b.get('colour', '#F5E6C4'), span)
     board = _flat('DS_whiteboard', w, h, at, mat)
     made.append(board)
     key_pictures(mat, tex, images, log)
