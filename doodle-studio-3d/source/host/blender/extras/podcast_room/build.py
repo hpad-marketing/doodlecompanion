@@ -13,6 +13,7 @@ Run it again after a library rebuild; it is safe to repeat.
 import json
 import math
 import os
+import shutil
 import sys
 
 import bpy
@@ -169,6 +170,10 @@ rows = [{'id': 'set-' + ROOM_ID, 'name': models.ROOM['name'], 'category': 'set',
          'file': 'sets/podcast_room.blend', 'datablock': 'SET_' + ROOM_ID, 'tags': ['indoor', 'podcast'],
          'source': 'doodle-studio-3d podcast room',
          'data': {'room': ROOM_ID, 'kind': 'indoor', 'props': plist, 'seat': seat}}]
+# the set's picture: a real render of Bunny seated in it (shipped next to this script)
+os.makedirs(os.path.join(lib, 'previews', 'set'), exist_ok=True)
+shutil.copyfile(os.path.join(HERE, 'set-podcastroom.png'), os.path.join(lib, 'previews', 'set', 'set-' + ROOM_ID + '.png'))
+rows[0]['preview'] = 'previews/set/set-' + ROOM_ID + '.png'
 
 # ------------------------------------------------------------------ scenery: each piece on its own
 scen = []
@@ -184,7 +189,8 @@ for name, me in meshes.items():
     scen.append(ob)
     rows.append({'id': 'scenery-' + name, 'name': name.replace('_', ' ').capitalize(), 'category': 'scenery', 'kind': 'object',
                  'sub': 'Podcast room', 'file': 'scenery/podcast_room.blend', 'datablock': 'scenery-' + name,
-                 'tags': ['podcast'], 'source': 'doodle-studio-3d podcast room'})
+                 'tags': ['podcast'], 'source': 'doodle-studio-3d podcast room',
+                 **({'preview': 'previews/scenery/scenery-' + name + '.png'} if want_previews else {})})
 os.makedirs(os.path.join(lib, 'scenery'), exist_ok=True)
 bpy.data.libraries.write(os.path.join(lib, 'scenery', 'podcast_room.blend'), set(scen), fake_user=True, compress=True)
 

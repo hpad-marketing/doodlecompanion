@@ -373,6 +373,24 @@ How it works:
 
 Watch out: 85 of 90 props are clean in hand. The cake, lantern, light bulb, skateboard and flask still graze a sleeve.
 
+### 3.8b Podcast mode and My assets
+
+**Podcast mode** puts Bunny in a gaming chair, boom mic at his chin, in a lived-in room you can redecorate. Find it at the top of **Stage → Set**.
+
+1. Click **Add the podcast room** once per PC. Blender builds it into your Doodle Library, which takes about a minute.
+2. Click **Podcast mode**. Every shot switches to the podcast room. Bunny sits in the chair with his feet resting, and the camera frames him shoulders-in with his ears whole. **Frame him again** puts that framing back on the active shot.
+3. While he is seated, his legs, seat height and body position stay locked to the chair. The sliders, the Pad and the webcam all respect that lock. His arms, head, face and torso stay free. A small forward lean is allowed, a backward lean into the backrest is not.
+4. Click **Podcast mode: on** to stand him up. The room stays.
+
+The room holds the chair, the boom mic, three posters, a leafy plant, a globe lamp, a robot figure, a sideboard with a mushroom lamp, a skirting board, and a round rug that starts off. You change it like any other set: click a piece to move, turn or scale it, right-click it to hide it, or add any library prop. Renders keep the chair and mic exactly where you put them, so no rule pushes them away from him. The mic is the one piece allowed in front of him, and only if it covers neither his mouth nor his eyes.
+
+**My assets** are models you bring in yourself:
+- **Import OBJ…** copies an .obj into `DeepInDoodles\My assets` and places it beside him from frame 0. It draws in the doodle look: flat mustard, ink outline and crease lines. Materials named ink, black or line turn into ink.
+- **From Blender:** open the shot with **Open in Blender**, model something, select it and click **Send to Doodle Studio** in the 3D view header. The model is saved to My assets and appears in the app where it stood. Blender then rebuilds the shot with it in the doodle look.
+- Every model in My assets shows as a picture under the podcast card. Click one to add it again in any scene.
+
+For assistants: `podcast_mode {action: on|off|status|install}` and `import_model {path, at}`. `import_model` with no path lists My assets.
+
 ### 3.9 Wardrobe
 
 **Outfits.** Raincoat, track jacket, zip hoodie (plus the default hoodie), all brand black with ochre detail strokes. **Accessories:** bow tie, square glasses, necktie.

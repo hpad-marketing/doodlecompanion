@@ -234,6 +234,62 @@ def fit_to_hand(ob, side, log):
         log(f'{ob.name}: hand fit skipped: {e}')
 
 
+def assets_dir():
+    """DeepInDoodles\\My assets: OBJs the user imports or sends from Blender."""
+    return os.environ.get('DS3D_ASSETS') or ''
+
+
+INKY = ('ink', 'black', 'line', 'outline', 'dark')
+
+
+def add_asset(file, at, log):
+    """Import one OBJ from My assets as a single scenery piece in the Doodle look.
+
+    Its origin goes to the bottom centre, so `at` stands it on the floor like any
+    library piece. Materials named like ink become ink lines, the rest flat mustard."""
+    src = os.path.join(assets_dir(), os.path.basename(file))
+    if not os.path.isfile(src):
+        log(f'asset {file} missing in {assets_dir() or "(no My assets folder)"}')
+        return None
+    from doodle_library import style, assets
+    from mathutils import Matrix, Vector
+    before = set(bpy.data.objects)
+    bpy.ops.wm.obj_import(filepath=src)   # y-up OBJ, made z-up on import
+    new = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
+    for o in bpy.data.objects:
+        if o not in before and o.type != 'MESH':
+            bpy.data.objects.remove(o)
+    if not new:
+        log(f'asset {file}: no meshes in it')
+        return None
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in new:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = new[0]
+    if len(new) > 1:
+        bpy.ops.object.join()
+    ob = bpy.context.view_layer.objects.active
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    pts = [v.co for v in ob.data.vertices]
+    lo = Vector(((min(p.x for p in pts) + max(p.x for p in pts)) / 2, (min(p.y for p in pts) + max(p.y for p in pts)) / 2, min(p.z for p in pts)))
+    ob.data.transform(Matrix.Translation(-lo))
+    for c in list(ob.users_collection):
+        c.objects.unlink(ob)
+    assets.target_collection().objects.link(ob)
+    mats = style.materials()
+    if not ob.material_slots:
+        ob.data.materials.append(mats['mustard'])
+    for slot in ob.material_slots:
+        nm = (slot.material.name if slot.material else '').lower()
+        slot.material = mats['ink'] if any(k in nm for k in INKY) else mats['mustard']
+    ob.name = 'ASSET_' + os.path.splitext(os.path.basename(file))[0]
+    ob['dsl_id'] = 'asset:' + os.path.basename(file)
+    ob.location = tuple(at) if at else (0.0, 0.8, 0.0)
+    style.apply_style(ob, bpy.context.scene.camera, seed=hash(file) % 97 * 0.13)
+    log(f'asset {file}: {len(ob.data.vertices)} points, doodle look')
+    return ob
+
+
 def place(items, log):
     """Library items, keyed at their frame (1-based in Blender)."""
     if not items:
@@ -257,6 +313,16 @@ def place(items, log):
                 fn()
             elif kind == 'sound':
                 dl.story_sound(name, f, volume=float(it.get('volume', 0.8)))
+            elif kind == 'asset':
+                # My assets: an OBJ the user imported or made in Blender, drawn in the Doodle look
+                ob = add_asset(name, it.get('at'), log)
+                if ob is not None:
+                    ob['ds_item'] = idx
+                    import math
+                    if it.get('rot'):
+                        ob.rotation_euler = tuple(math.radians(float(a)) for a in it['rot'])
+                    if it.get('scale'):
+                        ob.scale = tuple(float(a) * b for a, b in zip(it['scale'], ob.scale))
             elif kind == 'text':
                 # a 3D headline in chunky doodle lettering, above and behind the character unless placed
                 ob = dl.add_text(it.get('text') or 'Text', location=it.get('at') or (0.0, 0.8, 1.25))
