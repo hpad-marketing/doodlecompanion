@@ -251,7 +251,7 @@ def mushroom_lamp():
 def skirting():
     """A skirting board along the back wall: the floor line always reads behind the furniture."""
     p = Piece('skirting')
-    p.box(4.38, 0.02, 0.07, 0, -0.01, 0)
+    p.box(4.38, 0.04, 0.08, 0, -0.02, 0)
     return p
 
 
@@ -269,7 +269,7 @@ WALL_Y = 2.2
 ROOM = dict(name='Podcast room', kind='indoor', props=[
     ('chair', 'Gaming chair', 'gaming_chair', 0.0, 0.0, 0),
     ('mic', 'Boom mic', 'boom_mic', 0.0, 0.0, 0),
-    ('skirting', 'Skirting board', 'skirting', 0.0, WALL_Y, 0),
+    ('skirting', 'Skirting board', 'skirting', 0.0, WALL_Y, 0, 0.015),   # its foot stroke rests just above the floor (too long for the floor rule to lift it)
     ('rug', 'Rug', 'round_rug', 0.0, 0.25, 0, 0, False),
     ('poster-1', 'Sun poster', 'poster_sun', -0.66, WALL_Y, 0, 1.22),
     ('poster-2', 'Bolt poster', 'poster_bolt', 0.0, WALL_Y, 0, 1.56),
