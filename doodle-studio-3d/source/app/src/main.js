@@ -2517,7 +2517,12 @@ function buildPanel() {
     } else if (s === 'presets') c.append(cameraPresetsPanel(presetCtx()));
     else c.append(h('div', { class: 'ws three' }, ...shelves('camera:' + s).map(x => h('div', { class: 'col' }, x))));
   } else if (tab === 'stage') {
-    if (s === 'set') c.append(POD.podcastCard(podCtx()), WBUI.card(wbCtx()), setPanel(libCtx()));
+    if (s === 'set') {
+      // the two stage modes side by side in one row (horizontal rows over tall stacks), the set picker below
+      const pc = POD.podcastCard(podCtx()), wc = WBUI.card(wbCtx());
+      for (const el of [pc, wc]) el.style.cssText += ';flex:1 1 0;min-width:280px;border:1px solid rgba(31,31,29,.35);border-radius:6px;padding:8px 12px';
+      c.append(h('div', { class: 'mode-row', style: 'display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px' }, pc, wc), setPanel(libCtx()));
+    }
     if (s === 'light') c.append(lightPanel(libCtx()));
     else if (s === 'wardrobe') c.append(wardrobePanel(libCtx()));
     else if (s === 'items') c.append(itemsPanel(libCtx()));
