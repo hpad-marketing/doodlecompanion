@@ -275,7 +275,8 @@ def tidy_set(arm, cast, char_objs, cam, n, log, room, clear=0.12, first=1):
     scenery, _ = classify(arm, cast, char_objs)
     # only the set's own pieces ("park:stone"); props the user placed stay where they were put
     pieces = [o for o in scenery if o.name.startswith(room + ':')]
-    small = [o for o in pieces if max(o.dimensions) < 2.0]
+    # the seat he sits in and the mic set up at his face are placed round him on purpose (podcast room)
+    small = [o for o in pieces if max(o.dimensions) < 2.0 and not (o.get('dsl_seat') or o.get('dsl_face_side'))]
     bodies = [list(char_objs)] + [list(c['objs'].values()) for c in cast or []]
     moved = []
     for ob in small:
@@ -307,6 +308,8 @@ def tidy_set(arm, cast, char_objs, cam, n, log, room, clear=0.12, first=1):
     for f in range(first, n + 1):
         sc.frame_set(f)
         for ob in pieces:
+            if ob.get('dsl_face_side'):
+                continue   # the podcast mic is meant to be in shot even when its stand is cropped
             pts = [world_to_camera_view(sc, cam, ob.matrix_world @ Vector(c)) for c in ob.bound_box]
             pts = [p for p in pts if p.z > 0]
             if len(pts) < 2:

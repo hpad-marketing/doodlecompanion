@@ -53,6 +53,7 @@ import * as MUSE from './music/engine.js';
 import * as MUSS from './music/song.js';
 import * as RP from './ripple.js';
 import { musicTool } from './music/tool.js';
+import * as POD from './podcast.js';
 import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture, faceThumb } from './libview.js';
 
 const $ = s => document.querySelector(s) || DOCK.query(s);
@@ -175,9 +176,37 @@ const CAM_IDS = Object.keys(CAM_DEFAULT).map(k => 'cam.' + k);
 const FACE_IDS = ['expression', 'gaze', 'mouth', 'blink', 'mouthOpen', 'mouthWidth', 'mouthTeeth', 'mouthAct', 'browL', 'browR'];
 
 function range(id) {
-  if (EXTRA_RANGE[id]) return EXTRA_RANGE[id];
-  const c = data.controls.find(c => TRACK_IDS[c.name] === id);
-  return c ? [c.min, c.max, 1] : [-180, 180, 1];
+  const c = EXTRA_RANGE[id] ? null : data.controls.find(c => TRACK_IDS[c.name] === id);
+  const r = EXTRA_RANGE[id] || (c ? [c.min, c.max, 1] : [-180, 180, 1]);
+  // podcast mode: seated, so legs and seat height are held to what the chair allows (sliders, MCP, Pad, webcam)
+  const seat = seatNow();
+  return seat ? POD.seatedRange(id, r, seat) : r;
+}
+let seatCache = { key: null, seat: null };
+function seatNow() {
+  const st = scene?.stage, sh = project?.stage;
+  if (!(st?.seat || sh?.seat)) return null;
+  const key = JSON.stringify([st, sh, data?.species_scale]);
+  if (seatCache.key !== key) seatCache = { key, seat: POD.seatOf(scene, project, data?.species_scale || 1) };
+  return seatCache.seat;
+}
+// a frame's values held to the seat (a library motion may key his legs or height; the chair wins)
+function seatClamp(vals, seat = seatNow()) {
+  if (!seat) return vals;
+  const o = { ...vals };
+  for (const id of POD.CLAMP_IDS) {
+    const c = EXTRA_RANGE[id] ? null : data.controls.find(c => TRACK_IDS[c.name] === id);
+    const [lo, hi] = POD.seatedRange(id, EXTRA_RANGE[id] || (c ? [c.min, c.max, 1] : [-400, 400, 1]), seat);
+    const v = Number(o[id] ?? POD.seatedValue(id, seat) ?? 0);
+    o[id] = Math.max(lo, Math.min(hi, v));
+  }
+  return o;
+}
+// rest value of a control: seated in podcast mode, standing otherwise
+function restValue(id) {
+  const seat = seatNow();
+  const v = seat ? POD.seatedValue(id, seat) : null;
+  return v ?? defaults(id);
 }
 
 // ---------------------------------------------------------------- host bridge (Electron app or dev server)
@@ -227,6 +256,39 @@ function useScene(sc) {
   if (character() !== loadedChar) ensureCharacter().then(refreshAll).catch(e => toast(e.message, 5000));
   syncReferenceFile();
   if (musicReady) MUS.sceneChanged();
+}
+
+// ---------------------------------------------------------------- podcast mode (podcast.js) and imported models
+const podCtx = () => ({ ...libCtx(), libCtx, speciesScale: () => data?.species_scale || 1,
+  setCam: cam => { for (const [k, v] of Object.entries(cam)) { setKey(project, 'cam.' + k, frame, v); delete preview['cam.' + k]; } apply(); },
+  importAsset: (a = {}) => importAssetNow(a).catch(e => toast(e.message, 6000)),
+  cam: () => ({ lens: current('cam.lens'), dist: current('cam.dist') }),
+  // dolly zoom: a new lens, with the camera moved so the subject keeps its size on screen
+  dollyZoom: lens => { const l0 = current('cam.lens') || 50, d0 = current('cam.dist') || 2.5, l = Math.min(135, Math.max(18, lens));
+    for (const [k, v] of [['cam.lens', l], ['cam.dist', +(d0 * l / l0).toFixed(4)]]) { setKey(project, k, frame, v); delete preview[k]; } apply(); drawTracks(); },
+  reloadLibrary: () => loadLibrary(api, true).then(() => { buildPanel(); apply(); }) });
+function podcastNow(a = {}) {
+  if (a.action === 'install') return api('podcast-install', {}).then(async r => { await loadLibrary(api, true); if (tab === 'stage') buildPanel(); return r; });
+  const r = POD.podcastAct(podCtx(), a);
+  seatCache.key = null;
+  if (tab === 'stage' || tab === 'pose') buildPanel();
+  apply(); drawTracks();
+  return r;
+}
+// a model made outside the library (.obj from any app, or modelled in Blender over the live link):
+// copied into DeepInDoodles\My assets, then placed like a scenery piece and drawn in the doodle look
+async function importAssetNow({ path: given = null, at = null, name = null } = {}) {
+  const r = await api('asset-import', { path: given, name });
+  if (!r || r.canceled || r.cancelled) return { cancelled: true };
+  const item = { id: r.id, frame: 0, file: r.file };   // room pieces stand there for the whole shot
+  item.at = at || defaultSpot(item);
+  pushUndo('Import model');
+  (project.items ||= []).push(item);
+  project.items.sort((a, b) => a.frame - b.frame);
+  dirty = true; apply(); drawTracks();
+  if (tab === 'stage') buildPanel();
+  toast(`${r.name} added. Click it in the 3D view to move, turn or scale it.`, 4000);
+  return { added: item, index: project.items.indexOf(item) };
 }
 
 // ---------------------------------------------------------------- characters (library.js)
@@ -380,7 +442,8 @@ function setSun(sun) {
 const mirrorCtx = () => ({ api, toast, bridge: () => bridge(project), code: () => project.code, frame: () => frame, project: () => project, scene: () => scene,
   stage: () => stageOf(scene, project), character: () => character(), playing: () => playing, goto, pushUndo,
   setValue: (id, v) => setValue(id, v, { now: false }), editPiece: (id, xf) => editPiece(id, xf), setSun, markDirty: () => { dirty = true; },
-  reapply: () => apply(), refresh: () => { drawTracks(); if (tab === 'stage' || tab === 'pose' || tab === 'camera') buildPanel(); } });
+  reapply: () => apply(), refresh: () => { drawTracks(); if (tab === 'stage' || tab === 'pose' || tab === 'camera') buildPanel(); },
+  addAsset: a => importAssetNow(a) });
 function openInBlender() { if (playing) togglePlay(); return MR.open(); }
 
 // library hover preview: the motion plays (or the face shows) on the character, keyed nowhere
@@ -539,7 +602,7 @@ function viewportValues() {
 }
 function apply() {
   view.inkScale = (project.ink ?? 100) / 100;
-  const vals = viewportValues();
+  const vals = seatClamp(viewportValues());
   if (pathWhat && !playing) {
     const sig = JSON.stringify([project.tracks, project.layers, project.length, loadedChar]);
     if (sig !== pathSig) { const t = performance.now(); pathPts = A2.pathOf(anim2Ctx(), pathWhat); pathPops = A2.arcCheck(pathPts); pathSig = sig; perf('motion path', performance.now() - t); }
@@ -2243,7 +2306,7 @@ function control(id) {
     delete preview[id]; apply(); drawTracks();
   });
   const name = h('span', { class: 'name', title: 'Double-click to reset this control to rest' }, dot, timelineName('track:' + id, LABEL[id] || id));
-  name.addEventListener('dblclick', e => { e.preventDefault(); pushUndo('Reset ' + (LABEL[id] || id)); setValue(id, defaults(id)); drawTracks(); buildPanel(); });
+  name.addEventListener('dblclick', e => { e.preventDefault(); pushUndo('Reset ' + (LABEL[id] || id)); setValue(id, restValue(id)); drawTracks(); buildPanel(); });
   const row = h('label', { class: 'ctl', 'data-id': id, title: TIPS[id] || '' }, name, slider, num);
   return row;
 }
@@ -2264,8 +2327,8 @@ function buildPanel() {
     c.append(cols('two', [h('h3', {}, PARTS.find(p => p[0] === part)[1]), h('div', { class: 'ctl-grid' }, ...ids.map(control)),
       h('div', { class: 'row', style: 'margin-top:10px' },
         h('button', { onclick: () => keyGroup(ids), title: 'Set a key on every control of this part' }, 'Key this part'),
-        h('button', { onclick: () => { pushUndo(); for (const id of ids) setValue(id, defaults(id)); }, title: 'Back to rest for this part' }, 'Reset this part'),
-        h('button', { onclick: () => { pushUndo(); for (const id of BUNNY_IDS) setValue(id, defaults(id)); }, title: 'Back to rest for the whole body' }, 'Reset whole pose'),
+        h('button', { onclick: () => { pushUndo(); for (const id of ids) setValue(id, restValue(id)); }, title: 'Back to rest for this part' }, 'Reset this part'),
+        h('button', { onclick: () => { pushUndo(); for (const id of BUNNY_IDS) setValue(id, restValue(id)); }, title: 'Back to rest for the whole body' }, 'Reset whole pose'),
         h('button', { 'aria-pressed': String(ikOn), onclick: () => toggleIk(), title: 'Drag a hand or foot in the viewport; the arm or leg follows inside its joint limits (I)' }, 'IK drag'),
         h('button', { onclick: () => pinDialog(), title: 'Keep a hand or foot where it is while the body moves' }, 'Pin hand or foot…'),
         h('button', { 'aria-pressed': String(!!pathWhat), onclick: () => (pathWhat ? showPath(null) : pick2('Motion path', PATHS, showPath)), title: 'Show a motion path with a dot per frame; popping arcs are marked ×' }, 'Motion path')),
@@ -2321,7 +2384,7 @@ function buildPanel() {
     } else if (s === 'presets') c.append(cameraPresetsPanel(presetCtx()));
     else c.append(h('div', { class: 'ws three' }, ...shelves('camera:' + s).map(x => h('div', { class: 'col' }, x))));
   } else if (tab === 'stage') {
-    if (s === 'set') c.append(setPanel(libCtx()));
+    if (s === 'set') c.append(POD.podcastCard(podCtx()), setPanel(libCtx()));
     if (s === 'light') c.append(lightPanel(libCtx()));
     else if (s === 'wardrobe') c.append(wardrobePanel(libCtx()));
     else if (s === 'items') c.append(itemsPanel(libCtx()));
@@ -4057,7 +4120,8 @@ function updateHud() {
     h('span', {}, `F${frame}`), ...(macroRec.on ? [h('span', { class: 'rule bad', title: 'Menu commands are being recorded' }, '● Recording macro')] : []), ...(fpsText() ? [h('span', {}, fpsText() + (parseInt(fpsText()) < 30 && heavy() ? ' · heavy: ' + heavy() : ''))] : []),
     ...(ruleLights && rules ? [
       h('span', { class: 'rule ' + (rules.clips.length ? 'bad' : 'ok'), title: rules.clips.length ? 'Inside the head: ' + rules.clips.join(', ') : 'Hands and arms clear of the head' }, rules.clips.length ? '✗ Arm in head' : '✓ No clip'),
-      h('span', { class: 'rule ' + (rules.belowFloor || rules.inAir ? 'bad' : 'ok'), title: `Lowest foot ${Math.round(rules.feet * 100)} cm from the floor` }, rules.belowFloor ? '✗ Feet in floor' : rules.inAir ? '✗ In the air' : '✓ Grounded'),
+      seatNow() ? h('span', { class: 'rule ok', title: 'Podcast mode: he sits on the chair seat, so his feet are off the floor on purpose' }, '✓ Seated')
+        : h('span', { class: 'rule ' + (rules.belowFloor || rules.inAir ? 'bad' : 'ok'), title: `Lowest foot ${Math.round(rules.feet * 100)} cm from the floor` }, rules.belowFloor ? '✗ Feet in floor' : rules.inAir ? '✗ In the air' : '✓ Grounded'),
       h('span', { class: 'rule ' + ((project.ink ?? 100) === 100 ? 'ok' : 'bad'), title: 'Line weight equals Bunny\'s everywhere' }, (project.ink ?? 100) === 100 ? '✓ Line weight' : `✗ Line ${project.ink}%`)] : []),
     ...(balanceOn && balanceNow ? [h('span', { class: 'rule ' + (balanceNow.balanced === false ? 'bad' : 'ok'), title: 'Centre of gravity over the feet' }, balanceNow.balanced == null ? 'Balance: off the floor' : balanceNow.balanced ? '✓ Balanced' : `✗ Off balance ${balanceNow.offCm} cm`)] : []),
     ...(editLayer >= 0 && project.layers?.[editLayer] ? [h('span', {}, 'Keying: ' + T().name)] : []), ...(ikOn ? [h('span', {}, 'IK drag')] : []),
@@ -5193,7 +5257,13 @@ async function exportBridge() {
 }
 const ALL_IDS = () => BUNNY_IDS.concat(FACE_IDS, CAM_IDS);
 const character = () => scene.character || 'bunny';
-const bridge = s => toBridgeShot(s, ALL_IDS(), data.face.faces, character(), stageOf(scene, s), materialsOf(scene, s));
+const bridge = s => seatBridge(s, toBridgeShot(s, ALL_IDS(), data.face.faces, character(), stageOf(scene, s), materialsOf(scene, s)));
+// podcast mode: every rendered frame of a seated shot keeps him on the cushion, whatever keys a motion left
+function seatBridge(s, b) {
+  const seat = POD.seatOf(scene, s, data?.species_scale || 1);
+  if (seat && Array.isArray(b?.frames)) b.frames = b.frames.map(v => seatClamp(v, seat));
+  return b;
+}
 // a shot that cuts between locations renders as one part per location: every part carries the whole
 // shot (so keys, items, co-stars and audio stay in step) and Blender renders only its frame range
 // A long render is also cut into about four chunks (renderPieces in project.js): each chunk is its own
@@ -5289,7 +5359,7 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () =>
   camNow: home => Object.fromEntries(['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'].map(k => [k, home ? valueAt(project, 'cam.' + k, 0) : current('cam.' + k)])),
   snapshot: () => JSON.parse(JSON.stringify(T().tracks)),
   base: (id, snap) => (webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : snap ? valueAt({ ...T(), tracks: snap }, id, frame) : valueAt(project, id, frame)),
-  limits: id => { const c = data.controls.find(c => TRACK_IDS[c.name] === id); return c ? [c.min, c.max] : [-180, 180]; },
+  limits: id => { const r = range(id); return [r[0], r[1]]; },   // seated in podcast mode: range() holds legs and seat height
   key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
   dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
   hud: show => document.body.classList.toggle('pad-rec', !show), api,
@@ -5300,7 +5370,7 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () =>
   micCancel: () => voiceRecorder.finish().catch(() => {}),
   micStart: f => { voicePanel(); return voiceRecorder.begin({ whilePlaying: true, offsetSeconds: (sceneStart() + f) / scene.fps, baseVoicePath: null, timelineLayer: true }); },
   // the voice layer joins the take's own undo step, so one Ctrl+Z removes the moves and the voice together
-  micStop: async () => { const take = await voiceRecorder.finish(); if (take) { appendAudioLayer(take.path, { offset: take.offset, seconds: take.seconds, kind: 'voice' }); drawTracks(); } return take; }, chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, defaults(id)); drawTracks(); }, liveLook: (cam, f) => liveLook(cam, f),
+  micStop: async () => { const take = await voiceRecorder.finish(); if (take) { appendAudioLayer(take.path, { offset: take.offset, seconds: take.seconds, kind: 'voice' }); drawTracks(); } return take; }, chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, restValue(id)); drawTracks(); }, liveLook: (cam, f) => liveLook(cam, f),
   pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
@@ -5757,6 +5827,8 @@ function loop() {
       return r;
     },
     location: a => locationAct(a),
+    podcast: a => podcastNow(a || {}),
+    importAsset: a => importAssetNow(a || {}),
     exportTake: a => exportTakeNow(a || {}),
     padTab: key => { const r = setTab('pad'); if (key) PAD.padInspect(key); return r; },
     padState: () => ({ connected: PAD.padConnected()?.id || null, live: PAD.liveCam(), recording: PAD.padRecording(), mapping: PAD.padOf(scene) }),
@@ -5764,7 +5836,7 @@ function loop() {
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
     renderPartsPreview: () => renderParts(project, { code: project.code, audio: null, shot: bridge(project) }).map(x => ({ code: x.code, range: x.range || null, set: x.shot.stage?.set || null, frames: x.shot.frames.length })),
     setStage(patch, shotOnly) {
-      const bad = Object.keys(patch).filter(k => !['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet', 'teethEnabled'].includes(k));
+      const bad = Object.keys(patch).filter(k => !['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet', 'teethEnabled', 'room'].includes(k));
       if (bad.length) throw Error('Unknown stage keys: ' + bad.join(', '));
       const r = setStage(libCtx(), patch, !!shotOnly);
       if (tab === 'library') buildPanel();

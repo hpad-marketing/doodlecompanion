@@ -73,6 +73,8 @@ def setup(shot, log):
             except Exception as e:  # a piece renamed in a library update must not stop the render
                 log(f'stage: no piece {pid!r} in {st["set"]}: {e}')
         moved = move_pieces(st.get('pieces') or {})
+        if st.get('room'):
+            reshape_room(st['room'], log)
         done.append('set ' + st['set'] + (' (%d pieces moved)' % moved if moved else ''))
     if st.get('time'):
         dl.set_time(st['time'])
@@ -114,6 +116,21 @@ def setup(shot, log):
     return [dict(i) for i in shot.get('items') or []]
 
 
+def follow_seat(shot, arm, lifted, log):
+    """Podcast mode (stage.seat): Bunny sits in a set piece. When the floor rule rests that piece's
+    stroke a little higher, he goes up by the same amount, so he never sinks into the cushion."""
+    seat = (shot.get('stage') or {}).get('seat')
+    if not seat or arm is None:
+        return 0.0
+    want = '%s:%s' % ((shot.get('stage') or {}).get('set') or '', seat.get('piece') or 'chair')
+    dz = next((cm / 100.0 for n, cm in lifted if n == want), 0.0)
+    if dz:
+        arm.location.z += dz
+        bpy.context.view_layer.update()
+        log('seat: he rises %.1f cm with %s' % (dz * 100, want))
+    return dz
+
+
 def move_pieces(pieces):
     """Set pieces moved in Doodle Studio 3D's view: {piece: {at: [dx, dy, dz], rot: deg about Z, scale}}.
     Things standing on a piece (dsl_on) move with it, as in the editor."""
@@ -132,6 +149,41 @@ def move_pieces(pieces):
             elif ob.get('dsl_on') == pid:
                 ob.location = (ob.location.x + at[0], ob.location.y + at[1], ob.location.z + at[2])
     return n
+
+
+def room_shape(room):
+    """stage.room {depth, width}: multipliers on the set's floor plan, clamped like the editor's."""
+    room = room or {}
+    d = min(3.0, max(0.6, float(room.get('depth') or 1)))
+    w = min(2.5, max(0.6, float(room.get('width') or 1)))
+    return d, w
+
+
+def reshape_room(room, log):
+    """Push the back of the room away (depth) and spread it (width), as the editor's Room shape
+    sliders do: the shell scales about the character, pieces behind him move out with it, and a
+    piece standing on another moves with its base. Pieces in front of him stay put."""
+    d, w = room_shape(room)
+    if d == 1 and w == 1:
+        return
+    coll = bpy.data.collections.get('Doodle Set')
+    obs = list(coll.all_objects) if coll else [o for o in bpy.data.objects if o.get('dsl_set')]
+    shift = {}
+    for ob in obs:
+        if ob.get('dsl_prop') and not ob.get('dsl_shell') and not ob.get('dsl_on') and ob.parent is None:
+            x, y = ob.location.x, ob.location.y
+            shift[ob['dsl_prop']] = (x * (w - 1), y * (d - 1) if y > 0 else 0.0)
+    for ob in obs:
+        if ob.get('dsl_shell'):
+            ob.scale = (ob.scale.x * w, ob.scale.y * d, ob.scale.z)
+        elif ob.parent is None:
+            sh = shift.get(ob.get('dsl_on') or ob.get('dsl_prop'))
+            if sh:
+                ob.location = (ob.location.x + sh[0], ob.location.y + sh[1], ob.location.z)
+            if ob.get('dsl_prop') and ob.dimensions.x > 2.0:   # wall-long pieces (skirting) stretch with the room
+                ob.scale = (ob.scale.x * w, ob.scale.y, ob.scale.z)
+    bpy.context.view_layer.update()
+    log(f'room shape: depth x{d:.2f}, width x{w:.2f}')
 
 
 def halftone(cells=60):
@@ -219,6 +271,62 @@ def fit_to_hand(ob, side, log):
         log(f'{ob.name}: hand fit skipped: {e}')
 
 
+def assets_dir():
+    """DeepInDoodles\\My assets: OBJs the user imports or sends from Blender."""
+    return os.environ.get('DS3D_ASSETS') or ''
+
+
+INKY = ('ink', 'black', 'line', 'outline', 'dark')
+
+
+def add_asset(file, at, log):
+    """Import one OBJ from My assets as a single scenery piece in the Doodle look.
+
+    Its origin goes to the bottom centre, so `at` stands it on the floor like any
+    library piece. Materials named like ink become ink lines, the rest flat mustard."""
+    src = os.path.join(assets_dir(), os.path.basename(file))
+    if not os.path.isfile(src):
+        log(f'asset {file} missing in {assets_dir() or "(no My assets folder)"}')
+        return None
+    from doodle_library import style, assets
+    from mathutils import Matrix, Vector
+    before = set(bpy.data.objects)
+    bpy.ops.wm.obj_import(filepath=src)   # y-up OBJ, made z-up on import
+    new = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
+    for o in bpy.data.objects:
+        if o not in before and o.type != 'MESH':
+            bpy.data.objects.remove(o)
+    if not new:
+        log(f'asset {file}: no meshes in it')
+        return None
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in new:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = new[0]
+    if len(new) > 1:
+        bpy.ops.object.join()
+    ob = bpy.context.view_layer.objects.active
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    pts = [v.co for v in ob.data.vertices]
+    lo = Vector(((min(p.x for p in pts) + max(p.x for p in pts)) / 2, (min(p.y for p in pts) + max(p.y for p in pts)) / 2, min(p.z for p in pts)))
+    ob.data.transform(Matrix.Translation(-lo))
+    for c in list(ob.users_collection):
+        c.objects.unlink(ob)
+    assets.target_collection().objects.link(ob)
+    mats = style.materials()
+    if not ob.material_slots:
+        ob.data.materials.append(mats['mustard'])
+    for slot in ob.material_slots:
+        nm = (slot.material.name if slot.material else '').lower()
+        slot.material = mats['ink'] if any(k in nm for k in INKY) else mats['mustard']
+    ob.name = 'ASSET_' + os.path.splitext(os.path.basename(file))[0]
+    ob['dsl_id'] = 'asset:' + os.path.basename(file)
+    ob.location = tuple(at) if at else (0.0, 0.8, 0.0)
+    style.apply_style(ob, bpy.context.scene.camera, seed=hash(file) % 97 * 0.13)
+    log(f'asset {file}: {len(ob.data.vertices)} points, doodle look')
+    return ob
+
+
 def place(items, log):
     """Library items, keyed at their frame (1-based in Blender)."""
     if not items:
@@ -242,6 +350,16 @@ def place(items, log):
                 fn()
             elif kind == 'sound':
                 dl.story_sound(name, f, volume=float(it.get('volume', 0.8)))
+            elif kind == 'asset':
+                # My assets: an OBJ the user imported or made in Blender, drawn in the Doodle look
+                ob = add_asset(name, it.get('at'), log)
+                if ob is not None:
+                    ob['ds_item'] = idx
+                    import math
+                    if it.get('rot'):
+                        ob.rotation_euler = tuple(math.radians(float(a)) for a in it['rot'])
+                    if it.get('scale'):
+                        ob.scale = tuple(float(a) * b for a, b in zip(it['scale'], ob.scale))
             elif kind == 'text':
                 # a 3D headline in chunky doodle lettering, above and behind the character unless placed
                 ob = dl.add_text(it.get('text') or 'Text', location=it.get('at') or (0.0, 0.8, 1.25))

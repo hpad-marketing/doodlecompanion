@@ -130,6 +130,15 @@ function insideRenders(p, exts = ['.png']) {
   return f;
 }
 
+// a picture of a My assets model in the Doodle look, next to it (Blender, in the background)
+function assetPicture(obj) {
+  const exe = renders.blender();
+  if (!exe) return;
+  try {
+    require('node:child_process').spawn(exe, ['-b', '--factory-startup', '--python', path.join(appDir, 'blender', 'asset_preview.py'), '--', obj, obj.replace(/\.obj$/i, '.png')],
+      { windowsHide: true, stdio: 'ignore', env: { ...process.env, ...renders.env() } }).on('error', () => {});
+  } catch {}
+}
 const api = {
   ...mirror.api,
   ...looks.api,
@@ -422,6 +431,50 @@ const api = {
   // the Doodle Library on this PC (motions, faces, props, sets, outfits): read-only here
   async library() { return library.items(); },
   async 'library-motion'({ id }) { return library.motion(id); },
+  // My assets (podcast mode and any room): OBJ models the user imports or sends from Blender.
+  // They live in DeepInDoodles\My assets and are drawn in the Doodle look in the 3D view and the render.
+  async 'asset-import'({ path: given, name } = {}) {
+    let src = given;
+    if (!src) {
+      const r = await dialog.showOpenDialog(main, { title: 'Import a model (OBJ)', filters: [{ name: 'OBJ model', extensions: ['obj'] }], properties: ['openFile'] });
+      if (r.canceled || !r.filePaths[0]) return { canceled: true };
+      src = r.filePaths[0];
+    }
+    if (!/\.obj$/i.test(src) || !fs.existsSync(src)) throw Error('Pick an .obj file');
+    const dir = renders.assetsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const stem = String(name || path.basename(src, path.extname(src))).replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'Model';
+    let file = stem + '.obj', n = 2;
+    // the same file again is reused; a different file with the same name gets a number
+    while (fs.existsSync(path.join(dir, file)) && path.resolve(dir, file) !== path.resolve(src) && !fs.readFileSync(path.join(dir, file)).equals(fs.readFileSync(src))) file = `${stem} ${n++}.obj`;
+    const copied = path.resolve(dir, file) !== path.resolve(src);
+    if (copied) fs.copyFileSync(src, path.join(dir, file));
+    if (copied || !fs.existsSync(path.join(dir, file.replace(/\.obj$/i, '.png')))) assetPicture(path.join(dir, file));
+    return { id: 'asset:' + file, file, name: stem, dir, preview: file.replace(/\.obj$/i, '.png') };
+  },
+  async 'assets-list'() {
+    const dir = renders.assetsDir();
+    let files = [];
+    try { files = fs.readdirSync(dir).filter(f => /\.obj$/i.test(f)); } catch {}
+    return { dir, assets: files.map(f => { const png = f.replace(/\.obj$/i, '.png'); return { id: 'asset:' + f, file: f, name: f.replace(/\.obj$/i, ''), preview: fs.existsSync(path.join(dir, png)) ? png : null }; }) };
+  },
+  // Podcast mode: adds the podcast room (chair, mic, posters, plant...) to the Doodle Library on this PC
+  async 'podcast-install'() {
+    const exe = renders.blender(), lib = settings.get().libraryDir;
+    if (!exe) throw Error('Blender was not found. Set its path in Render › Blender location.');
+    if (!lib || !fs.existsSync(path.join(lib, 'library.json'))) throw Error('The Doodle Library folder was not found. Set it in the Library tab.');
+    const script = path.join(appDir, 'blender', 'extras', 'podcast_room', 'build.py');
+    const logFile = path.join(dataDir, 'podcast-install.log');
+    const code = await new Promise(resolve => {
+      const log = fs.openSync(logFile, 'w');
+      const p = require('node:child_process').spawn(exe, ['-b', '--factory-startup', '--python-exit-code', '1', '--python', script, '--', lib, '--previews'],
+        { windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, ...renders.env() } });
+      p.on('exit', c => { try { fs.closeSync(log); } catch {} resolve(c); });
+      p.on('error', () => { try { fs.closeSync(log); } catch {} resolve(-1); });
+    });
+    if (code !== 0) throw Error('Adding the podcast room failed. Details are in ' + logFile);
+    return { installed: true, log: logFile };
+  },
   async 'pick-library'() {
     const r = await dialog.showOpenDialog(main, { title: 'Find the Doodle Library folder (it holds library.json)', defaultPath: settings.get().libraryDir, properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return library.items();
@@ -460,7 +513,7 @@ else {
     // the old copy may still be closing after an update restart: give the port a few seconds
     for (let tries = 0; ; tries++) {
       try {
-        await require('./server.cjs')({ root: path.join(appDir, 'ui'), port: PORT, api, mcp, takeFrame: (id, bytes) => takes.frame(id, bytes), statics: { lib: () => settings.get().libraryDir, models: () => path.join(dataDir, 'models'), sounds: () => path.join(dataDir, 'sounds') } });
+        await require('./server.cjs')({ root: path.join(appDir, 'ui'), port: PORT, api, mcp, takeFrame: (id, bytes) => takes.frame(id, bytes), statics: { lib: () => settings.get().libraryDir, assets: () => renders.assetsDir(), models: () => path.join(dataDir, 'models'), sounds: () => path.join(dataDir, 'sounds') } });
         break;
       } catch (e) {
         if (e.code !== 'EADDRINUSE' || tries >= 8) {

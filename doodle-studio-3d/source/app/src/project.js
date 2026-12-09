@@ -161,7 +161,7 @@ export function stageOf(scene, shot, f = null) {
   // the Location row: from a cut on, the shot stands in that cut's set (and its own piece choices)
   const loc = f == null ? null : locationAt(shot, f);
   if (loc && loc.set !== st.set) {
-    delete st.setProps; delete st.pieces;
+    delete st.setProps; delete st.pieces; delete st.seat; delete st.mode;   // another room: the podcast chair (and its mode) is not there
     st.set = loc.set;
   }
   if (loc) for (const k of ['setProps', 'pieces', 'time', 'sky']) if (loc[k] != null) st[k] = loc[k];

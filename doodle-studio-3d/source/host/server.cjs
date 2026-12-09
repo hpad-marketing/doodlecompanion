@@ -113,7 +113,7 @@ module.exports = function start({ root, port = 54190, api = {}, mcp = null, stat
       const pre = Object.keys(statics).find(k => p.startsWith(k + path.sep) || p.startsWith(k + '/'));
       const base = pre ? path.resolve(statics[pre]()) : root;
       const file = pre ? path.join(base, p.slice(pre.length + 1)) : path.join(root, p);
-      if (!file.startsWith(base + path.sep) || (pre && !/[.](png|jpg|webp|ttf|glb|mp3)$/i.test(file))) { res.writeHead(403); return res.end(); }
+      if (!file.startsWith(base + path.sep) || (pre && !/[.](png|jpg|webp|ttf|glb|mp3|obj)$/i.test(file))) { res.writeHead(403); return res.end(); }
       const data = await fs.promises.readFile(file);
       res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
       res.end(data);
