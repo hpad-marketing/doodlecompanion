@@ -1,71 +1,113 @@
-// DualSense live mode: perform a take with a PS5 controller while the timeline plays.
-// The sticks fly the camera (always eased, never a jump), the shoulder and face buttons pull faces,
-// the D-pad fires this scene's four animation presets, and the touchpad starts and stops recording.
-// Everything recorded lands as ordinary keys (camera keys replace the old ones only over the
-// recorded range), so a take can be fixed by hand afterwards and exported fast (Export take).
-// The mapping is stored per scene (scene.pad) and every slot can be changed in the dialog.
+// DualSense live mode: perform a take with a PS5 controller while the timeline plays, like driving
+// a game character. The D-pad picks what the sticks drive (camera, arms, legs, torso); the
+// shoulders pull faces; the shape buttons fire this scene's motion presets; the touchpad records.
+// A stick moved on its own is swift; with the stick pressed in it is slow and eased, for fine moves.
+// Body sticks are absolute: centred = Bunny's own animation, pushed = toward a range limit set per
+// axis (and never past the rig's own limits). Everything recorded becomes ordinary keys, only over
+// the recorded range and only for what the controller actually moved, so a webcam take of the rest of
+// the body keeps working and any move can be fixed by hand. The mapping lives per scene (scene.pad).
 //
-// ctx: { h, toast, scene(), project(), faces(), frame(), playing(), togglePlay(), camNow(),
-//        key(id, f, v, ease), dropCamKeys(from, to), pushUndo(label), refresh(), motions(), useMotion(id) }
+// ctx: { h, toast, scene(), project(), faces(), faceThumb(i), label(id), frame(), playing(), togglePlay(),
+//        camNow(home), snapshot(), base(id, snap), limits(id), key(id, f, v, ease), dropKeys(ids, from, to), pushUndo(label),
+//        refresh(), motions(), motionPicker(rows, opts), picture(row), useMotion(id), hud(show), chipHost() }
 
-// Standard Gamepad mapping (Chrome/Electron, DualSense over USB or Bluetooth)
-export const BTN = { cross: 0, circle: 1, square: 2, triangle: 3, L1: 4, R1: 5, L2: 6, R2: 7, create: 8, options: 9, L3: 10, R3: 11, up: 12, down: 13, left: 14, right: 15, ps: 16, touchpad: 17 };
-export const FACE_SLOTS = [['R1', 'R1'], ['R2', 'R2'], ['L1', 'L1'], ['L2', 'L2'], ['triangle', '△'], ['circle', '○'], ['cross', '✕'], ['square', '□']];
-export const DPAD_SLOTS = [['up', '↑'], ['right', '→'], ['down', '↓'], ['left', '←']];
+// Standard Gamepad mapping (Chrome/Electron, DualSense over USB or Bluetooth). PS (16) is never used.
+export const BTN = { cross: 0, circle: 1, square: 2, triangle: 3, L1: 4, R1: 5, L2: 6, R2: 7, create: 8, options: 9, L3: 10, R3: 11, up: 12, down: 13, left: 14, right: 15, touchpad: 17 };
+export const MODES = [['camera', 'Camera', 'left', '←'], ['arms', 'Arms', 'up', '↑'], ['legs', 'Legs', 'down', '↓'], ['torso', 'Torso', 'right', '→']];
+export const FACE_SLOTS = [['R1', 'R1'], ['R2', 'R2'], ['L1', 'L1'], ['L2', 'L2']];
+export const PRESET_SLOTS = [['triangle', '△'], ['circle', '○'], ['cross', '✕'], ['square', '□']];
+export const AXES = [['lx', 'Left stick ← →'], ['ly', 'Left stick ↑ ↓'], ['rx', 'Right stick ← →'], ['ry', 'Right stick ↑ ↓']];
+// what each body axis drives, and how far: lo = stick fully left/down, hi = fully right/up;
+// centred = his own animation. Elbows and knees follow on their own when "follow" is on.
+export const BODY_DEFAULT = {
+  arms: { lx: { id: 'armL', lo: 120, hi: -10 }, ly: { id: 'armLForward', lo: -45, hi: 95 }, rx: { id: 'armR', lo: -10, hi: 120 }, ry: { id: 'armRForward', lo: -45, hi: 95 } },
+  legs: { lx: { id: 'legLOut', lo: 30, hi: -5 }, ly: { id: 'legL', lo: -35, hi: 60 }, rx: { id: 'legROut', lo: -5, hi: 30 }, ry: { id: 'legR', lo: -35, hi: 60 } },
+  torso: { lx: { id: 'torsoTwist', lo: -30, hi: 30 }, ly: { id: 'torsoBow', lo: -15, hi: 22 }, rx: { id: 'bodyTilt', lo: -10, hi: 10 }, ry: { id: 'breath', lo: 0, hi: 60 } },
+};
+export const BODY_CONTROLS = ['armL', 'armLForward', 'elbowL', 'wristL', 'armR', 'armRForward', 'elbowR', 'wristR', 'legL', 'legLOut', 'kneeL', 'footL', 'legR', 'legROut', 'kneeR', 'footR', 'torsoTwist', 'torsoBow', 'bodyTilt', 'turn', 'breath', 'rot', 'earLFold', 'earRFold', 'earLForward', 'earRForward'];
+const FOLLOW = { armLForward: ['elbowL', 0.45], armRForward: ['elbowR', 0.45], legL: ['kneeL', 0.7], legR: ['kneeR', 0.7] };
 export const DEFAULT_PAD = {
   calm: '01 Happy',
-  faces: { R1: '03 Laughing', R2: '06 Sad', L1: '04 Angry', L2: '09 Shock', triangle: 'Mouth-to-side thinking', circle: 'WINK L 4/4', cross: '18 Sleepy', square: 'Side-eye smirk' },
-  dpad: { up: null, right: null, down: null, left: null },
-  speed: 1,
+  faces: { R1: '03 Laughing', R2: '06 Sad', L1: '04 Angry', L2: '09 Shock' },
+  presets: { triangle: null, circle: null, cross: null, square: null },
+  body: BODY_DEFAULT, follow: true,
+  camSpeed: 1, swift: 0.08, slow: 0.6,
 };
 const CAM = ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'];
-const DEAD = 0.12, EASE_S = 0.28, KEY_EVERY = 3;
+const DEAD = 0.12, KEY_EVERY = 3;
+const clone = o => JSON.parse(JSON.stringify(o));
 
-let ctx = null, live = null, rec = null, last = 0, prevButtons = [], vel = { yaw: 0, pitch: 0, dolly: 0, slide: 0 }, bookmarks = [], bmIndex = -1, glide = null, liveFrame = -1;
+let baseSnap = null, ctx = null, mode = 'camera', live = null, body = {}, touched = new Set(), rec = null, last = 0, prevButtons = [];
+let vel = { yaw: 0, pitch: 0, dolly: 0, slide: 0 }, stick = { lx: 0, ly: 0, rx: 0, ry: 0 }, bookmarks = [], bmIndex = -1, glide = null, liveFrame = -1, chip = null;
+const listeners = new Set();
 export function initPad(c) { ctx = c; }
 export const padRecording = () => !!rec;
+export const padMode = () => mode;
+export function setPadMode(m) { if (MODES.some(x => x[0] === m)) { mode = m; stick = { lx: 0, ly: 0, rx: 0, ry: 0 }; showChip(); listeners.forEach(f => f()); } }
 export function padOf(scene) {
-  const p = scene.pad || {};
-  return { ...DEFAULT_PAD, ...p, faces: { ...DEFAULT_PAD.faces, ...(p.faces || {}) }, dpad: { ...DEFAULT_PAD.dpad, ...(p.dpad || {}) } };
+  const p = scene.pad || {}, d = clone(DEFAULT_PAD);
+  const out = { ...d, ...p, faces: { ...d.faces, ...(p.faces || {}) }, presets: { ...d.presets, ...(p.presets || {}) }, body: d.body };
+  for (const m of Object.keys(d.body)) for (const a of Object.keys(d.body[m])) out.body[m][a] = { ...d.body[m][a], ...(p.body?.[m]?.[a] || {}) };
+  return out;
 }
 export function padConnected() {
   const pads = (navigator.getGamepads?.() || []).filter(Boolean);
   return pads.find(g => /dualsense|wireless controller|054c/i.test(g.id)) || pads[0] || null;
 }
-// the camera the 3D view should show instead of the keyed one, or null
+// what the 3D view should show right now instead of the keyed values (null when the controller is idle)
 export const liveCam = () => live;
+export const liveBody = () => (Object.keys(body).length ? body : null);
 
 const shape = v => { const a = Math.abs(v); return a < DEAD ? 0 : Math.sign(v) * ((a - DEAD) / (1 - DEAD)) ** 2; };
-const approach = (cur, want, dt) => cur + (want - cur) * (1 - Math.exp(-dt / EASE_S));
-const faceIndex = name => { const i = ctx.faces().findIndex(f => f.toLowerCase() === String(name || '').toLowerCase()); return i; };
+const approach = (cur, want, dt, tau) => cur + (want - cur) * (1 - Math.exp(-dt / Math.max(0.01, tau)));
+const faceIndex = name => ctx.faces().findIndex(f => f.toLowerCase() === String(name || '').toLowerCase());
+
+// 'Raise' alone doesn't say which arm, so name the limb
+const partLabel = id => { const m = /^(arm|elbow|leg|knee)([LR])/.exec(id); return (m ? `${m[2] === 'L' ? 'Left' : 'Right'} ${/arm|elbow/.test(m[1]) ? 'arm' : 'leg'}: ` : '') + ctx.label(id); };
+// the mode chip sits in the Canvas panel header, outside the 9:16 frame, so neither a take nor a recording of the frame shows it
+function showChip() {
+  const host = ctx?.chipHost?.(); if (!host) return;
+  if (!chip) { chip = document.createElement('div'); chip.className = 'pad-chip'; chip.setAttribute('role', 'status'); }
+  if (chip.parentElement !== host) host.insertBefore(chip, host.querySelector('.dock-btns'));   // re-attach if the panel header was rebuilt
+  chip.style.display = padConnected() ? '' : 'none';
+  const m = MODES.find(x => x[0] === mode);
+  chip.textContent = (rec ? '● REC · ' : '') + `Pad · ${m[1]} ${m[3]}`; chip.title = `DualSense: ${m[1]} mode (${m[3]} on the D-pad)`;
+  chip.classList.toggle('rec', !!rec);
+}
 
 function startRecording() {
   if (rec) return;
   ctx.pushUndo('DualSense take');
   const f = ctx.frame();
   rec = { from: f, lastF: f, lastKey: -1e9 };
-  live = live || ctx.camNow();
-  keyCam(f);
+  baseSnap = ctx.snapshot();   // "centred" means the animation as it was before this take, not the keys it is writing
+  touched = new Set(Object.keys(body));
+  keyAll(f);
+  ctx.hud(false);
+  showChip();
   if (!ctx.playing()) ctx.togglePlay();
-  ctx.toast('Recording: touchpad again to stop', 2500);
 }
 function stopRecording(f = ctx.frame()) {
   if (!rec) return;
-  keyCam(f);
-  const r = rec; rec = null;
+  keyAll(f);
+  const r = rec; rec = null; baseSnap = null;
   if (ctx.playing()) ctx.togglePlay();
-  live = null;
+  live = null; body = {}; touched = new Set();
+  ctx.hud(true);
+  showChip();
   ctx.refresh();
   ctx.toast(`Take recorded: frames ${r.from}–${f}. Export take turns it into an MP4.`, 5000);
 }
-function keyCam(f) {
-  if (!live) return;
-  for (const k of CAM) ctx.key('cam.' + k, f, +live[k].toFixed(4), 'linear');
+function keyAll(f) {
+  if (live) { for (const k of CAM) ctx.key('cam.' + k, f, +live[k].toFixed(4), 'linear'); touched.add('cam'); }
+  for (const [id, v] of Object.entries(body)) { ctx.key(id, f, +v.toFixed(2), 'linear'); touched.add(id); }
   if (rec) rec.lastKey = f;
 }
 function pressFace(slot) {
-  const pad = padOf(ctx.scene()), i = faceIndex(pad.faces[slot]);
-  if (i < 0) return ctx.toast(`No face called "${pad.faces[slot]}" for ${slot}`, 3000);
+  const name = padOf(ctx.scene()).faces[slot];
+  if (!name) return ctx.toast(`${slot} has no face yet: pick one in Animate › DualSense live…`, 3000);
+  const i = faceIndex(name);
+  if (i < 0) return ctx.toast(`No face called "${name}" for ${slot}`, 3000);
   if (!rec) ctx.pushUndo('Face from the controller');
   ctx.key('expression', ctx.frame(), i, 'hold');
   if (!rec) ctx.refresh();
@@ -75,28 +117,58 @@ function releaseFace() {
   const i = faceIndex(padOf(ctx.scene()).calm);
   if (i >= 0) ctx.key('expression', ctx.frame(), i, 'hold');
 }
+// a body axis: centred = his own value, pushed = toward lo/hi, never past the rig's limits
+function axisValue(map, s, id) {
+  const base = ctx.base(id, baseSnap), [mn, mx] = ctx.limits(id);
+  const v = s >= 0 ? base + s * (map.hi - base) : base + (-s) * (map.lo - base);
+  return Math.max(mn, Math.min(mx, v));
+}
 
 // called every animation frame from the editor's loop
 export function padTick(now) {
   if (!ctx) return;
   const g = padConnected();
   const dt = Math.min(0.1, last ? (now - last) / 1000 : 0); last = now;
-  if (!g) { prevButtons = []; return; }
+  if (!g) { prevButtons = []; if (chip) chip.style.display = 'none'; return; }
+  if (!chip || chip.style.display === 'none' || !chip.isConnected) showChip();
   const prev = prevButtons, b = g.buttons.map(x => x.pressed || x.value > 0.5), down = i => b[i] && !prev[i], up = i => !b[i] && prev[i];
   prevButtons = b;
-  const pad = padOf(ctx.scene()), k = pad.speed || 1;
-  // the playhead moved without us (scrub, click): the keyed camera takes over again
-  if (!rec && !ctx.playing() && live && liveFrame !== ctx.frame()) { live = null; glide = null; }
-  // sticks: target speeds, eased in and out
-  const lx = shape(g.axes[0] || 0), ly = shape(g.axes[1] || 0), rx = shape(g.axes[2] || 0), ry = shape(g.axes[3] || 0);
-  vel.yaw = approach(vel.yaw, lx * 60 * k, dt);
-  vel.pitch = approach(vel.pitch, -ly * 30 * k, dt);
-  vel.dolly = approach(vel.dolly, ry * 0.7 * k, dt);
-  vel.slide = approach(vel.slide, rx * 0.6 * k, dt);
+  const pad = padOf(ctx.scene()), k = pad.camSpeed || 1;
+  // stick pressed in = slow and eased; on its own = swift
+  const slowL = b[BTN.L3], slowR = b[BTN.R3];
+  const tauL = slowL ? pad.slow : pad.swift, tauR = slowR ? pad.slow : pad.swift, kL = slowL ? 0.35 : 1, kR = slowR ? 0.35 : 1;
+  // the playhead moved without us (scrub, click): the keyed values take over again
+  if (!rec && !ctx.playing() && (live || liveBody()) && liveFrame !== ctx.frame()) { live = null; body = {}; glide = null; }
+  // D-pad: what the sticks drive
+  for (const [m, , btn] of MODES) if (down(BTN[btn])) setPadMode(m);
+  const ax = { lx: shape(g.axes[0] || 0), ly: -shape(g.axes[1] || 0), rx: shape(g.axes[2] || 0), ry: -shape(g.axes[3] || 0) };   // up = +
+  if (mode === 'camera') {
+    vel.yaw = approach(vel.yaw, ax.lx * 60 * k * kL, dt, tauL * 3);
+    vel.pitch = approach(vel.pitch, ax.ly * 30 * k * kL, dt, tauL * 3);
+    vel.dolly = approach(vel.dolly, -ax.ry * 0.7 * k * kR, dt, tauR * 3);
+    vel.slide = approach(vel.slide, ax.rx * 0.6 * k * kR, dt, tauR * 3);
+  } else {
+    for (const key of Object.keys(vel)) vel[key] = approach(vel[key], 0, dt, 0.1);
+    const maps = pad.body[mode] || {};
+    for (const [a] of AXES) {
+      const tau = a[0] === 'l' ? tauL : tauR, gain = a[0] === 'l' ? kL : kR;
+      stick[a] = approach(stick[a], ax[a] * gain, dt, tau);
+      const map = maps[a];
+      if (!map?.id) continue;
+      if (Math.abs(stick[a]) > 0.004 || map.id in body) {
+        body[map.id] = axisValue(map, stick[a], map.id);
+        if (pad.follow && FOLLOW[map.id]) {   // elbows and knees bend as the limb swings forward
+          const [jid, f] = FOLLOW[map.id], [mn, mx] = ctx.limits(jid);
+          body[jid] = Math.max(mn, Math.min(mx, ctx.base(jid, baseSnap) + Math.max(0, body[map.id] - ctx.base(map.id, baseSnap)) * f));
+        }
+        liveFrame = ctx.frame();
+      }
+    }
+  }
   const moving = Math.abs(vel.yaw) + Math.abs(vel.pitch) * 2 + Math.abs(vel.dolly) * 60 + Math.abs(vel.slide) * 60 > 0.05;
   if ((moving || glide) && !live) live = ctx.camNow();
   if (live) {
-    if (glide) {   // easing to a bookmark or the home shot
+    if (glide) {   // easing to a saved angle
       glide.t = Math.min(1, glide.t + dt / glide.dur);
       const e = glide.t < 0.5 ? 4 * glide.t ** 3 : 1 - (-2 * glide.t + 2) ** 3 / 2;
       for (const c of CAM) live[c] = glide.from[c] + (glide.to[c] - glide.from[c]) * e;
@@ -109,49 +181,120 @@ export function padTick(now) {
     live.tx += Math.cos(r) * s; live.ty += Math.sin(r) * s;
     liveFrame = ctx.frame();
   }
-  // buttons
+  // buttons (PS is left alone: it opens Steam or the system menu)
   if (down(BTN.touchpad)) rec ? stopRecording() : startRecording();
   if (rec && (!ctx.playing() || ctx.frame() < rec.lastF)) stopRecording(rec.lastF);   // the playhead reached the end (or looped)
   for (const [slot] of FACE_SLOTS) { if (down(BTN[slot])) pressFace(slot); else if (up(BTN[slot])) releaseFace(); }
-  for (const [slot, label] of DPAD_SLOTS) if (down(BTN[slot])) {
-    const id = pad.dpad[slot];
-    if (!id) ctx.toast(`D-pad ${label} has no preset yet: set it in Animate › DualSense live…`, 3500);
+  for (const [slot, label] of PRESET_SLOTS) if (down(BTN[slot])) {
+    const id = padOf(ctx.scene()).presets[slot];
+    if (!id) ctx.toast(`${label} has no motion preset yet: pick one in Animate › DualSense live…`, 3500);
     else Promise.resolve(ctx.useMotion(id)).catch(e => ctx.toast(e.message, 4000));
   }
-  if (down(BTN.L3)) { const home = ctx.camNow(true); live = live || ctx.camNow(); glide = { from: { ...live }, to: home, t: 0, dur: 0.8 }; }
-  if (down(BTN.R3)) { bookmarks.push({ ...(live || ctx.camNow()) }); bmIndex = bookmarks.length - 1; ctx.toast(`Camera angle ${bookmarks.length} saved (Create button cycles them)`, 2500); }
-  if (down(BTN.create) && bookmarks.length) { bmIndex = (bmIndex + 1) % bookmarks.length; live = live || ctx.camNow(); glide = { from: { ...live }, to: bookmarks[bmIndex], t: 0, dur: 0.8 }; }
-  // while recording: the camera is keyed every few frames, replacing old camera keys as it goes
+  if (down(BTN.options)) {
+    if (!bookmarks.length) bookmarks.push(ctx.camNow(true));   // angle 1 is always the home shot
+    bookmarks.push({ ...(live || ctx.camNow()) }); bmIndex = bookmarks.length - 1;
+    ctx.toast(`Camera angle ${bookmarks.length} saved. Create eases through the saved angles.`, 2500);
+  }
+  if (down(BTN.create)) {
+    if (!bookmarks.length) bookmarks.push(ctx.camNow(true));
+    bmIndex = (bmIndex + 1) % bookmarks.length; live = live || ctx.camNow();
+    glide = { from: { ...live }, to: bookmarks[bmIndex], t: 0, dur: 0.8 };
+  }
+  // while recording: key every few frames, replacing the old keys of what the controller moved
   if (rec) {
     const f = ctx.frame();
-    if (f > rec.lastF) { ctx.dropCamKeys(rec.lastF + 1, f); rec.lastF = f; }
-    if (f - rec.lastKey >= KEY_EVERY) keyCam(f);
+    for (const id of Object.keys(body)) touched.add(id);
+    if (live) touched.add('cam');
+    if (f > rec.lastF) {
+      const ids = [...touched].flatMap(id => (id === 'cam' ? CAM.map(c => 'cam.' + c) : [id]));
+      ctx.dropKeys(ids, rec.lastF + 1, f); rec.lastF = f;
+    }
+    if (f - rec.lastKey >= KEY_EVERY) keyAll(f);
   }
 }
 
+// ---------------------------------------------------------------- the panel: everything in rows, every slot a picture
 export function padDialog() {
-  const { h } = ctx, sc = ctx.scene(), pad = padOf(sc), faces = ctx.faces(), motions = ctx.motions();
-  const save = () => { sc.pad = pad; ctx.refresh(); };
-  const faceSel = (slot, label) => h('label', { class: 'row', style: 'gap:6px' }, h('b', { style: 'min-width:2.2em' }, label),
-    h('select', { onchange: e => { pad.faces[slot] = e.target.value; save(); } }, ...faces.map(f => h('option', { value: f, selected: f === pad.faces[slot] }, f))));
-  const dpadSel = (slot, label) => h('label', { class: 'row', style: 'gap:6px' }, h('b', { style: 'min-width:2.2em' }, label),
-    h('select', { onchange: e => { pad.dpad[slot] = e.target.value || null; save(); } }, h('option', { value: '' }, '(none)'),
-      ...motions.map(([id, name]) => h('option', { value: id, selected: id === pad.dpad[slot] }, name))));
-  const status = h('p', { class: 'hint' });
-  const tick = () => { const g = padConnected(); status.textContent = g ? 'Controller connected: ' + g.id.replace(/\s*\(.*$/, '') : 'No controller yet: plug in the DualSense (or pair it) and press any button.'; };
-  tick(); const timer = setInterval(tick, 1000);
-  const dlg = h('dialog', { style: 'max-width:760px' },
-    h('h2', {}, 'DualSense live'), status,
-    h('p', {}, 'Left stick orbits the camera, right stick pushes in and out (up/down) and slides sideways. L3 eases back to the home shot, R3 saves the angle, Create cycles saved angles. Touchpad click starts or stops recording from the playhead; the timeline plays with the voice and your moves become keys. Hold a face button for the face, let go for the calm face.'),
-    h('h3', {}, 'Faces (this scene)'),
-    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px 18px' }, ...FACE_SLOTS.map(([s, l]) => faceSel(s, l))),
-    h('label', { class: 'row', style: 'gap:6px;margin-top:6px' }, h('b', {}, 'Calm face on release'),
-      h('select', { onchange: e => { pad.calm = e.target.value; save(); } }, ...faces.map(f => h('option', { value: f, selected: f === pad.calm }, f)))),
-    h('h3', {}, 'D-pad animation presets (this scene)'),
-    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px 18px' }, ...DPAD_SLOTS.map(([s, l]) => dpadSel(s, l))),
-    h('label', { class: 'row', style: 'gap:6px;margin-top:10px' }, h('b', {}, 'Camera speed'),
-      h('input', { type: 'range', min: 0.3, max: 2, step: 0.1, value: pad.speed, oninput: e => { pad.speed = Number(e.target.value); save(); } })),
-    h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'primary', onclick: () => dlg.close() }, 'Done')));
-  dlg.addEventListener('close', () => { clearInterval(timer); dlg.remove(); });
+  const { h } = ctx, sc = ctx.scene(), pad = padOf(sc), faces = ctx.faces();
+  let shown = mode === 'camera' ? 'arms' : mode;
+  const save = () => { sc.pad = clone(pad); ctx.refresh(); };
+  const status = h('span', { class: 'pad-status' });
+  const tick = () => { const g = padConnected(); status.textContent = g ? '● Connected: ' + g.id.replace(/\s*\(.*$/, '') : 'Not connected: plug in the DualSense (or pair it) and press any button.'; status.classList.toggle('on', !!g); };
+  const timer = setInterval(tick, 1000);
+  const pop = (title, content) => {
+    const d = h('dialog', { class: 'pad-pop' }, h('div', { class: 'row', style: 'justify-content:space-between;gap:12px' }, h('h3', {}, title), h('button', { onclick: () => d.close() }, 'Close')), content);
+    d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); return d;
+  };
+  const slotBox = (label, pic, name, onClick, onClear) => h('div', { class: 'pad-slot' },
+    h('b', { class: 'pad-key' }, label),
+    h('button', { class: 'pad-pic', title: (name ? name + '. ' : '') + 'Click to choose', 'aria-label': `Choose for ${label}`, onclick: onClick }, pic || h('span', { class: 'hint' }, 'Choose…')),
+    h('span', { class: 'pad-name' }, name || 'Nothing yet'),
+    onClear ? h('button', { class: 'pad-clear', title: 'Clear', 'aria-label': 'Clear ' + label, onclick: onClear }, 'Clear') : null);
+  const facePick = (title, cur, set) => {
+    let d;
+    const grid = h('div', { class: 'face-grid pad-faces' }, ...faces.map((n, i) => h('button', { 'aria-pressed': String(n === cur), title: n, onclick: () => { set(n); d.close(); } },
+      h('img', { src: ctx.faceThumb(i), alt: '', style: 'width:100%;aspect-ratio:1.25' }), h('span', {}, n))));
+    d = pop(title, grid);
+  };
+  const faceImg = n => (n && faceIndex(n) >= 0 ? h('img', { src: ctx.faceThumb(faceIndex(n)), alt: '' }) : null);
+  const rows = () => {
+    const motions = ctx.motions();
+    const faceRow = h('div', { class: 'pad-row' },
+      ...FACE_SLOTS.map(([s, l]) => slotBox(l, faceImg(pad.faces[s]), pad.faces[s],
+        () => facePick(`Face on ${l}`, pad.faces[s], n => { pad.faces[s] = n; save(); draw(); }), () => { pad.faces[s] = null; save(); draw(); })),
+      slotBox('Let go', faceImg(pad.calm), pad.calm, () => facePick('Face when you let go (while recording)', pad.calm, n => { pad.calm = n; save(); draw(); })));
+    const presetRow = h('div', { class: 'pad-row' }, ...PRESET_SLOTS.map(([s, l]) => {
+      const row = motions.find(r => r.id === pad.presets[s]);
+      return slotBox(l, row ? ctx.picture(row) : null, row?.name, () => {
+        let d; const p = ctx.motionPicker(motions, { page: 12, value: pad.presets[s], onPick: r => { pad.presets[s] = r.id; save(); d.close(); draw(); } });
+        d = pop(`Motion preset on ${l} (plays from the playhead)`, p.el);
+      }, () => { pad.presets[s] = null; save(); draw(); });
+    }));
+    const modeChips = h('div', { class: 'chips', role: 'tablist', 'aria-label': 'Body mode' }, ...MODES.filter(m => m[0] !== 'camera').map(([m, n, , arrow]) =>
+      h('button', { role: 'tab', 'aria-pressed': String(shown === m), 'aria-selected': String(shown === m), onclick: () => { shown = m; draw(); } }, `${n} (D-pad ${arrow})`)));
+    const axisRows = AXES.map(([a, label]) => {
+      const map = pad.body[shown][a], [mn, mx] = map.id ? ctx.limits(map.id) : [-180, 180];
+      const num = (key, title) => h('input', { type: 'number', step: 1, min: mn, max: mx, value: map[key], 'aria-label': `${label}: ${title}`, title: `${title} (the rig allows ${mn} to ${mx})`, style: 'width:5.5em',
+        onchange: e => { map[key] = Math.max(mn, Math.min(mx, Number(e.target.value) || 0)); e.target.value = map[key]; save(); } });
+      const x = a.endsWith('x');
+      return h('div', { class: 'pad-axis' }, h('b', {}, label),
+        h('select', { 'aria-label': label + ' moves', onchange: e => { map.id = e.target.value || null; if (map.id) { const [a0, b0] = ctx.limits(map.id); map.lo = Math.max(a0, Math.min(b0, map.lo)); map.hi = Math.max(a0, Math.min(b0, map.hi)); } save(); draw(); } },
+          h('option', { value: '' }, 'Nothing'), ...BODY_CONTROLS.map(id => h('option', { value: id, selected: id === map.id }, partLabel(id)))),
+        h('span', { class: 'hint' }, x ? 'Pushed left' : 'Pushed down'), num('lo', x ? 'value when pushed left' : 'value when pushed down'), h('span', { class: 'hint' }, '°'),
+        h('span', { class: 'hint' }, x ? 'Pushed right' : 'Pushed up'), num('hi', x ? 'value when pushed right' : 'value when pushed up'), h('span', { class: 'hint' }, '°'),
+        map.id ? h('span', { class: 'hint' }, `rig: ${mn} to ${mx}`) : null,
+        h('button', { title: 'Swap the two directions', onclick: () => { [map.lo, map.hi] = [map.hi, map.lo]; save(); draw(); } }, 'Swap'));
+    });
+    const rng = (label, key, min, max, step, title, unit) => {
+      const out = h('span', { class: 'hint' }, pad[key] + unit);
+      return h('label', { class: 'pad-axis', title }, h('b', {}, label),
+        h('input', { type: 'range', min, max, step, value: pad[key], 'aria-label': label, oninput: e => { pad[key] = Number(e.target.value); out.textContent = pad[key] + unit; save(); } }), out);
+    };
+    return [
+      h('div', { class: 'pad-row' }, status),
+      h('p', { class: 'hint' }, 'D-pad: ← camera · ↑ arms · ↓ legs · → torso. Touchpad: record from the playhead and stop. Options: save the camera angle. Create: ease to the next saved angle (the first is the home shot). A stick pressed in moves slowly and eased; on its own it is swift. The PS button is not used.'),
+      h('h3', {}, 'Faces: hold the shoulder button'), faceRow,
+      h('h3', {}, 'Motion presets: tap the shape button'), presetRow,
+      h('h3', {}, 'Body: what the sticks move, and how far'),
+      h('div', { class: 'pad-row' }, modeChips,
+        h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: pad.follow, onchange: e => { pad.follow = e.target.checked; save(); } }), 'Elbows and knees bend with the swing')),
+      h('p', { class: 'hint' }, 'Centred, a stick leaves Bunny\'s own animation (and your webcam take) alone. Pushed, it moves him toward these values, never past what the rig allows. The head is not here: it follows the camera.'),
+      ...axisRows,
+      h('h3', {}, 'Feel'),
+      h('div', { class: 'pad-row' }, rng('Camera speed', 'camSpeed', 0.3, 2, 0.1, 'How fast the camera orbits and pushes in', '×'),
+        rng('Swift (stick alone)', 'swift', 0.02, 0.3, 0.01, 'Seconds to catch up with the stick when it is not pressed in', ' s'),
+        rng('Slow (stick pressed in)', 'slow', 0.2, 1.5, 0.05, 'Seconds to catch up with the stick while it is pressed in', ' s')),
+      h('div', { class: 'row', style: 'margin-top:14px;gap:8px' }, h('button', { class: 'primary', onclick: () => dlg.close() }, 'Done'),
+        h('button', { title: 'Put every button and range back to the defaults for this scene', onclick: () => { Object.assign(pad, clone(DEFAULT_PAD)); save(); draw(); } }, 'Reset to defaults')),
+    ];
+  };
+  const inner = h('div', {});
+  const draw = () => { inner.replaceChildren(...rows()); tick(); };
+  const dlg = h('dialog', { class: 'pad-dialog' }, h('h2', {}, 'DualSense live'), inner);
+  draw();
+  const onMode = () => { if (mode !== 'camera' && dlg.open) { shown = mode; draw(); } };
+  listeners.add(onMode);
+  dlg.addEventListener('close', () => { clearInterval(timer); listeners.delete(onMode); dlg.remove(); });
   document.body.append(dlg); dlg.showModal();
+  return dlg;
 }

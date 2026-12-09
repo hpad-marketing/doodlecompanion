@@ -53,7 +53,7 @@ import * as MUSE from './music/engine.js';
 import * as MUSS from './music/song.js';
 import * as RP from './ripple.js';
 import { musicTool } from './music/tool.js';
-import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture } from './libview.js';
+import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture, faceThumb } from './libview.js';
 
 const $ = s => document.querySelector(s) || DOCK.query(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -469,6 +469,8 @@ const sceneFrames = () => scene.shots.reduce((n, s) => n + s.length, 0);
 function current(id) {
   if(timelineTake?.phase==='review' && timelineTake.shot===project && timelineTake.audition) return valueAt({...project,...timelineTake.after},id,frame);
   if (playing && !webcamRecording) return valueAt(project, id, frame);
+  const pb = PAD.liveBody();   // DualSense live: the limbs being driven right now
+  if (pb && id in pb) return pb[id];
   return webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : id in preview ? preview[id] : valueAt(project, id, frame);
 }
 
@@ -5273,11 +5275,16 @@ async function exportTakeNow({ from = null, to = null, width = null, height = nu
 }
 // DualSense live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
 PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () => data.face.faces, frame: () => frame, playing: () => playing,
-  togglePlay: () => togglePlay(), refresh: () => { apply(); drawTracks(); },
+  togglePlay: () => togglePlay(), refresh: () => { apply(); drawTracks(); }, label: id => LABEL[id] || id,
+  faceThumb: i => faceThumb(data, i), picture: row => libPicture(h, row), motionPicker: (rows, opts) => motionPicker(h, rows, opts),
   camNow: home => Object.fromEntries(['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'].map(k => [k, home ? valueAt(project, 'cam.' + k, 0) : current('cam.' + k)])),
+  snapshot: () => JSON.parse(JSON.stringify(T().tracks)),
+  base: (id, snap) => (webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : snap ? valueAt({ ...T(), tracks: snap }, id, frame) : valueAt(project, id, frame)),
+  limits: id => { const c = data.controls.find(c => TRACK_IDS[c.name] === id); return c ? [c.min, c.max] : [-180, 180]; },
   key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
-  dropCamKeys: (a, b) => { for (const k of ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz']) { const tr = T().tracks['cam.' + k]; if (tr) T().tracks['cam.' + k] = tr.filter(x => x.f < a || x.f > b); } },
-  pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion').map(r => [r.id, r.name || r.id]),
+  dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
+  hud: show => document.body.classList.toggle('pad-rec', !show), chipHost: () => document.querySelector('#dock-canvas .dock-title'),
+  pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
   if (!project.webcamLoop || timelineTake) throw Error('Mark In and Out before exporting a range.');
@@ -5600,7 +5607,7 @@ function loop() {
     view.setEarMotion(idleOf(project).earWeight, t / 1000, project.uid + ':live');
     if (was !== previewIdleSignature || view.earsMoving()) { view.pose(vals); syncCostars(); }
   }
-  if (!takeRunning()) { const was = JSON.stringify(PAD.liveCam()); PAD.padTick(t); if (JSON.stringify(PAD.liveCam()) !== was && !playing) apply(); }
+  if (!takeRunning()) { const was = JSON.stringify([PAD.liveCam(), PAD.liveBody()]); PAD.padTick(t); if (!playing && JSON.stringify([PAD.liveCam(), PAD.liveBody()]) !== was) apply(); }
   const drew = view.renderIfChanged(alwaysRedraw);
   if (drew) perf('3D view', performance.now() - t);
   publishObs(view, t);

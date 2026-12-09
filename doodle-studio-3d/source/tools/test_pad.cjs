@@ -1,6 +1,9 @@
-// DualSense live mode with a stand-in controller (navigator.getGamepads stubbed): the left stick
-// orbits the camera live without keying, R1 keys the mapped face, the touchpad records a take that
-// becomes camera + face keys over the recorded range only, and the take exports. Run: node tools/test_pad.cjs
+// DualSense live mode with a stand-in controller (navigator.getGamepads stubbed). Camera mode: the
+// left stick orbits live without keying; R1/L2 key the mapped faces; the touchpad records a take that
+// becomes camera + face keys over the recorded range only. Arms mode (D-pad ↑): the left stick drives
+// the left arm up to its range limit and no further, the limit set in the panel holds, the viewport
+// labels are hidden while recording and the mode chip sits outside the frame. One Ctrl+Z per take.
+// Run: node tools/test_pad.cjs
 const { spawn } = require('child_process'), path = require('path');
 const { chromium } = require('playwright');
 const port = 54399;
@@ -19,41 +22,69 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     window.__press = (i, on) => { pad.buttons[i] = { pressed: on, value: on ? 1 : 0 }; };
     navigator.getGamepads = () => [pad];
   });
+  const tap = async i => { await p.evaluate(i => __press(i, true), i); await wait(150); await p.evaluate(i => __press(i, false), i); await wait(150); };
   try {
     await p.goto(`http://127.0.0.1:${port}/`);
     await p.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 90000 });
     const st = () => p.evaluate(() => ds3d.state());
-    await p.evaluate(() => { ds3d.setShot({ length: 240 }); ds3d.goto(10); });
-    const keysBefore = JSON.stringify((await st()).keyed?.['cam.yaw'] || null);
-    await p.evaluate(() => { __pad.axes[0] = 1; });
-    await wait(1200);
-    await p.evaluate(() => { __pad.axes[0] = 0; });
-    await wait(600);
-    ok(JSON.stringify((await st()).keyed?.['cam.yaw'] || null) === keysBefore, 'stopped: the stick moves the camera without keying');
-    await p.evaluate(() => __press(5, true)); await wait(150); await p.evaluate(() => __press(5, false)); await wait(150);
-    const s1 = await st();
+    const kk = (s, id) => (s.keyed?.[id] || []).map(([f, v]) => ({ f, v }));
+    await p.evaluate(() => { ds3d.setShot({ length: 300 }); ds3d.goto(10); });
+    await wait(300);
+    ok(await p.evaluate(() => { const c = document.querySelector('.pad-chip'), f = document.querySelector('#frame'); if (!c) return false; const a = c.getBoundingClientRect(), b = f.getBoundingClientRect(); return !f.contains(c) && (a.left >= b.right || a.right <= b.left || a.bottom <= b.top || a.top >= b.bottom); }),
+      'the mode chip shows and sits outside the frame');
+    // camera mode
+    await p.evaluate(() => { __pad.axes[0] = 1; }); await wait(1000); await p.evaluate(() => { __pad.axes[0] = 0; }); await wait(400);
+    ok(!(await st()).keyed?.['cam.yaw'], 'stopped: the stick moves the camera without keying');
+    ok((await p.evaluate(() => ds3d.padState().live?.yaw || 0)) > 10, 'the camera really orbited');
+    await tap(5);
     const laugh = await p.evaluate(() => fetch('bunny3d.json').then(r => r.json()).then(j => j.face.faces.indexOf('03 Laughing')));
-    const ek = (s1.keyed?.expression || []).map(([f, v]) => ({ f, v })).find(k => k.f === 10);
-    ok(ek && ek.v === laugh, 'R1 keys the mapped face (03 Laughing) at the playhead: ' + JSON.stringify(ek));
-    // record: touchpad, fly for a while, touchpad again
-    await p.evaluate(() => __press(17, true)); await wait(120); await p.evaluate(() => __press(17, false));
+    ok(kk(await st(), 'expression').find(k => k.f === 10)?.v === laugh, 'R1 keys 03 Laughing at the playhead');
+    await tap(17);
+    ok(await p.evaluate(() => document.body.classList.contains('pad-rec') && getComputedStyle(document.querySelector('#hud')).visibility === 'hidden'), 'recording: the viewport labels are hidden');
+    ok(/REC/.test(await p.evaluate(() => document.querySelector('.pad-chip').textContent)), 'the chip says REC');
     await p.evaluate(() => { __pad.axes[0] = -0.8; __pad.axes[3] = -0.6; });
     await wait(500); await p.evaluate(() => __press(6, true)); await wait(400); await p.evaluate(() => __press(6, false));
-    await wait(1200);
+    await wait(1100);
     await p.evaluate(() => { __pad.axes[0] = 0; __pad.axes[3] = 0; });
-    await p.evaluate(() => __press(17, true)); await wait(120); await p.evaluate(() => __press(17, false)); await wait(400);
-    const s2 = await st();
-    const kk = id => (s2.keyed?.[id] || []).map(([f, v]) => ({ f, v }));
-    const yk = kk('cam.yaw'), dk = kk('cam.dist');
-    ok(yk.length >= 5 && yk.every(k => k.f >= 10), `the take keyed the camera over the recorded range only (${yk.length} yaw keys, frames ${yk[0]?.f}–${yk[yk.length - 1]?.f})`);
-    ok(yk.length >= 2 && yk[yk.length - 1].v < yk[0].v, 'left stick left: yaw goes down over the take');
-    ok(dk.length >= 2 && dk[dk.length - 1].v < dk[0].v, 'right stick up: the camera pushes in');
-    const ex = kk('expression').filter(k => k.f > 10);
-    ok(ex.length >= 2, 'L2 during the take keyed a face and the calm face on release: ' + JSON.stringify(ex));
-    const fA = (await st()).frame; await wait(400);
-    ok((await st()).frame === fA, 'playback stopped with the take');
+    await tap(17); await wait(300);
+    ok(await p.evaluate(() => !document.body.classList.contains('pad-rec')), 'the labels come back after the take');
+    let s = await st();
+    const yk = kk(s, 'cam.yaw'), dk = kk(s, 'cam.dist');
+    ok(yk.length >= 5 && yk.every(k => k.f >= 10), `camera keyed over the recorded range only (${yk.length} keys, ${yk[0]?.f}–${yk.at(-1)?.f})`);
+    ok(yk.at(-1).v < yk[0].v && dk.at(-1).v < dk[0].v, 'left stick left turns the camera, right stick up pushes in');
+    ok(kk(s, 'expression').filter(k => k.f > 10).length >= 2, 'L2 keyed shocked, letting go keyed the calm face');
+    ok(!s.keyed?.armL, 'camera mode never touches the arms');
+    // arms mode
+    await tap(12);
+    ok(/Arms/.test(await p.evaluate(() => document.querySelector('.pad-chip').textContent)), 'D-pad ↑ switches the sticks to the arms');
+    await p.evaluate(() => ds3d.goto(120)); await wait(200);
+    await tap(17);
+    await p.evaluate(() => { __pad.axes[0] = -1; }); await wait(1300); await p.evaluate(() => { __pad.axes[0] = 0; }); await wait(500);
+    await tap(17); await wait(300);
+    s = await st();
+    const ak = kk(s, 'armL');
+    ok(ak.length >= 4 && Math.max(...ak.map(k => k.v)) > 90 && Math.max(...ak.map(k => k.v)) <= 120, `left stick left raises the left arm, up to the 120° limit (max ${Math.max(...ak.map(k => k.v))})`);
+    ok(ak.every(k => k.f >= 120), 'arm keys only over the take');
+    ok(!kk(s, 'cam.yaw').some(k => k.f > 120), 'arms mode leaves the camera keys alone');
+    ok(Math.abs(ak.at(-1).v) < 20, 'letting go of the stick brings the arm back to his own pose');
+    // the panel: set the limit lower, pictures everywhere, rows
+    await p.evaluate(async () => { const m = await import('/src/pad-live.js'); m.padDialog(); });
+    await wait(300);
+    ok(await p.locator('.pad-dialog .pad-slot img').count() >= 5, 'every face slot shows the face picture');
+    await p.locator('.pad-dialog .pad-axis').filter({ hasText: 'Left stick ← →' }).locator('input[type=number]').first().fill('50');
+    await p.locator('.pad-dialog .pad-axis').filter({ hasText: 'Left stick ← →' }).locator('input[type=number]').first().dispatchEvent('change');
+    await p.locator('.pad-dialog .pad-slot').first().locator('.pad-pic').click(); await wait(200);
+    ok(await p.locator('.pad-pop .face-grid img').count() > 50, 'clicking a face slot opens the face pictures');
+    await p.locator('.pad-pop .face-grid button', { hasText: '22 Love' }).click(); await wait(200);
+    ok(/22 Love/.test(await p.locator('.pad-dialog .pad-slot').first().textContent()), 'the slot now shows the picked face');
+    await p.locator('.pad-dialog button', { hasText: 'Done' }).click(); await wait(200);
+    ok(await p.evaluate(() => ds3d.padState().mapping.body.arms.lx.lo) === 50 && await p.evaluate(() => ds3d.padState().mapping.faces.R1) === '22 Love', 'the panel saved the new limit and face for this scene');
+    await p.evaluate(() => ds3d.goto(200)); await wait(200);
+    await tap(17); await p.evaluate(() => { __pad.axes[0] = -1; }); await wait(1200); await p.evaluate(() => { __pad.axes[0] = 0; }); await tap(17); await wait(300);
+    const ak2 = kk(await st(), 'armL').filter(k => k.f >= 200);
+    ok(ak2.length && Math.max(...ak2.map(k => k.v)) <= 50.01, `the new 50° limit holds (max ${Math.max(...ak2.map(k => k.v))})`);
     await p.evaluate(() => ds3d.undo());
-    ok(!((await st()).keyed?.['cam.yaw']), 'one Ctrl+Z removes the whole take');
+    ok(!kk(await st(), 'armL').some(k => k.f >= 200), 'one Ctrl+Z removes that whole take');
     ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   } catch (e) { ok(false, String(e && e.stack || e)); }
   finally { await br.close(); dev.kill(); }

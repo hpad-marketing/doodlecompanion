@@ -258,3 +258,24 @@ dialog::backdrop{background:rgba(31,31,29,.45)}
 #render-progress .rp-track{height:8px;margin:6px 0 4px;border:2px solid var(--fg,#1F1F1D);border-radius:6px;overflow:hidden}
 #render-progress .rp-fill{height:100%;width:0;background:var(--fg,#1F1F1D);transition:width .6s ease}
 #render-progress .rp-detail{white-space:normal}
+
+/* DualSense live: mode chip outside the frame, panel in rows, every slot a picture (brand colours only) */
+body.pad-rec #hud{visibility:hidden}
+.pad-chip{display:inline-flex;align-items:center;min-height:30px;background:#1F1F1D;color:#E0A64B;font:800 12px system-ui;padding:0 9px;border-radius:2px;white-space:nowrap}
+.pad-chip.rec{background:#E0A64B;color:#1F1F1D;outline:2px solid #1F1F1D;outline-offset:-2px}
+.pad-dialog{max-width:min(1100px,94vw);width:1100px;background:var(--bg);color:var(--fg);border:var(--line)}
+.pad-pop{max-width:min(980px,92vw);width:980px;max-height:86vh;background:var(--bg);color:var(--fg);border:var(--line)}
+.pad-row{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
+.pad-status{font-weight:800;font-size:13px;padding:4px 8px;border:var(--line);border-radius:2px}
+.pad-status.on{background:var(--fg);color:var(--bg)}
+.pad-slot{display:flex;flex-direction:column;align-items:center;gap:4px;width:150px;padding:6px;border:var(--line);border-radius:2px}
+.pad-key{font:900 16px system-ui}
+.pad-pic{width:132px;height:106px;padding:2px;display:grid;place-items:center;overflow:hidden}
+.pad-pic img,.pad-pic video,.pad-pic canvas{max-width:100%;max-height:100%;display:block}
+.pad-name{font-size:12px;font-weight:700;text-align:center;min-height:2.4em}
+.pad-clear{min-height:24px;font-size:12px}
+.pad-axis{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0}
+.pad-axis>b{min-width:9.5em}
+.pad-faces{max-height:64vh;overflow:auto}
+.dock-title .pad-chip{min-height:20px;margin:0 6px 0 auto;font-size:11px}
+.dock-title .pad-chip:not([style*="none"]) + .dock-btns{margin-left:0}
