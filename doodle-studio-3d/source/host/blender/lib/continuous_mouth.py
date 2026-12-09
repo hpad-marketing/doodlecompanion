@@ -154,7 +154,7 @@ def _mouth_detail(arm, objects, source, box, kind):
             driver.expression={
                 'teeth':'t < .5 or o <= .08',
                 'lower_teeth':'t < .5 or a != 5 or o <= .08',
-                'tongue':'(o < .14 and a != 4) or a in (2,5)',
+                'tongue':'not (a == 4)',
             }[kind]
             gate=group.nodes.new('FunctionNodeBooleanMath');gate.operation='AND'
             group.links.new(named.outputs['Attribute'],gate.inputs[0]);group.links.new(compare.outputs[0],gate.inputs[1])
@@ -186,6 +186,8 @@ def ensure(arm):
         box=(min(vertices[i].co.x for i in ids),min(vertices[i].co.z for i in ids),max(vertices[i].co.x for i in ids),max(vertices[i].co.z for i in ids))
         _deform(ob,ids,box,arm)
         _mouth_detail(arm,objects,ob,box,'teeth')
+        # the tongue shows only when it is performed (webcam tongue-out or the Tongue out button, mouthAct 4),
+        # never on its own during speech (user, 2026-12-09)
         _mouth_detail(arm,objects,ob,box,'tongue')
         _mouth_detail(arm,objects,ob,box,'lower_teeth')
         _ready.add(token)

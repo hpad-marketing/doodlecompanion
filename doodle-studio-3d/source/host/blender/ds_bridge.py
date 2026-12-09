@@ -329,6 +329,7 @@ if stage_items is not None and not LIVE:
         _scenery, _ = rules_scene.classify(arm, cast, objs.values())
         # small props the user placed (a 7 cm apple on a table) rest too; tiny set dressing is left alone
         _lifted = constraints.props_on_floor([o for o in _scenery if o.dimensions.z >= 0.08 or o.get('ds_item') is not None], arm.matrix_world.translation.z, log)
+        constraints.flat_on_floor(_scenery, arm.matrix_world.translation.z, log)
         # seated (podcast mode): when the chair's stroke is rested on the floor, he rises with it
         stage.follow_seat(shot, arm, _lifted or [], log)
     except Exception as e:

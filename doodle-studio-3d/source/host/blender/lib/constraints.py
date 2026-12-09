@@ -361,6 +361,30 @@ def props_on_floor(pieces, ground, log=None):
     return lifted
 
 
+def flat_on_floor(pieces, ground, log=None):
+    """A rug or mat lies flat on the floor, so its outline's lower edge sits right at the floor and
+    flickers in and out of it as a broken line (user, 2026-12-09: "the carpet kept jittering").
+    Lift it just enough that the whole stroke rests on the floor, measured from the floor plane."""
+    lifted = []
+    for ob in pieces:
+        if ob.type != 'MESH' or ob.hide_render or _animated_location(ob) or ob.dimensions.z >= 0.08:
+            continue
+        if not any(w in ob.name.lower() for w in ('rug', 'carpet', 'mat')):
+            continue
+        lo = collision.drawn_zmin([ob])
+        if lo is None:
+            continue
+        d = ground + collision.FLOOR_AIR - lo
+        if d <= 2e-4 or d > 0.05:
+            continue
+        ob.location.z += d
+        bpy.context.view_layer.update()
+        lifted.append((ob.name, round(d * 100, 2)))
+    if lifted and log:
+        log('rules: rug resting on the floor ' + ', '.join(f'{n} (+{cm} cm)' for n, cm in lifted))
+    return lifted
+
+
 # ---------------------------------------------------------------- nothing blocks the face (or the body under it)
 CLEAR_PARTS = ('head', 'shirt')   # the face and the body under it: never hidden behind a prop
 CLEAR_MARGIN = 2                  # extra steps past the first clear spot, so edges don't kiss

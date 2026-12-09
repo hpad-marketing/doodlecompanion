@@ -13,7 +13,9 @@ export function toothBand(box, lower = false) {
   return [[-.29,.409],[-.19,.462],[0,.498],[.19,.462],[.29,.409],[.27,.25],[.16,.21],[-.16,.21],[-.27,.25]].map(([x,z])=>[cx+x*w,cz+(lower?-z:z)*h]);
 }
 
-export const tongueVisible = (open, act) => (open >= .12 && (act === 6 || act === 8)) || act === 4;
+// The tongue shows only when performed: webcam tongue-out or the Tongue out button set mouthAct 4.
+// Lip sync never draws it on its own (user, 2026-12-09: no yellow shape over the mouth while talking).
+export const tongueVisible = (open, act) => act === 4;
 export function tongueShape(box, act = 0) {
   const cx = (box[0] + box[2]) / 2, cz = (box[1] + box[3]) / 2;
   const w = box[2] - box[0], h = box[3] - box[1];
