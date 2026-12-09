@@ -4305,8 +4305,8 @@ function buildTimelineTools() {
   const L = editLayer >= 0 ? project.layers?.[editLayer] : null;
   const lw = L && (() => { const w = h('input', { type: 'number', min: 0, max: 200, step: 5, value: Math.round((L.weight ?? 1) * 100), style: 'width:56px', title: 'How strongly this layer adds on top, in percent', 'aria-label': 'Layer weight percent' }); w.addEventListener('change', () => { pushUndo('Layer weight'); L.weight = Math.max(0, Math.min(2, Number(w.value) / 100)); dirty = true; apply(); }); return w; })();
   const advancedRow=h('div', { class: 'tl-row' },
-      g('Play', ib('start', 'First frame (Home)', () => goto(0)), ib('prevkey', 'Previous key (↑ or ;)', () => stepKey(-1)), ib('prev', 'Previous frame (← or ,)', () => goto(frame - 1)), ib(playing ? 'pause' : 'play', 'Play / pause (Space)', togglePlay, 'play-btn'),
-        ib('next', 'Next frame (→ or .)', () => goto(frame + 1)), ib('nextkey', 'Next key (↓ or \')', () => stepKey(1)), ib('end', 'Last frame (End)', () => goto(project.length - 1)),
+      g('Play', ib('start', 'First frame (Home)', () => gotoAndShow(0)), ib('prevkey', 'Previous key (↑ or ;)', () => stepKey(-1)), ib('prev', 'Previous frame (← or ,)', () => gotoAndShow(frame - 1)), ib(playing ? 'pause' : 'play', 'Play / pause (Space)', togglePlay, 'play-btn'),
+        ib('next', 'Next frame (→ or .)', () => gotoAndShow(frame + 1)), ib('nextkey', 'Next key (↓ or \')', () => stepKey(1)), ib('end', 'Last frame (End)', () => gotoAndShow(project.length - 1)),
         ib('loop', 'Loop playback (L)', () => { loopPlay = !loopPlay; buildTimelineTools(); toast(loopPlay ? 'Playback loops' : 'Playback stops at the end'); }, 'loop-btn', loopPlay)),
       g('Time', time, h('span', { class: 'of tl-duration', title: 'Scene length' }, '/ ' + timelineTime(sceneFrames() / scene.fps, 2))),
       g('Length', box, lenFrames, h('span', { class: 'of' }, 'f'), lenSecs, h('span', { class: 'of' }, 's')),
@@ -4396,12 +4396,29 @@ function bindTimelineScrub(box) {
     const keyFrames = visibleKeyFrames(box);
     const marking=e.shiftKey&&!!lane.closest('.ruler');
     const anchor=marking?scrubFrameAt(e.clientX,lane,pxPerFrame(),keyFrames):null;
-    let x = e.clientX, pending = null, lastFrame = null;
+    let x = e.clientX, pending = null, lastFrame = null, edgeTicket = null, edgeSince = 0;
+    // dragged past either end of the visible lane: scroll the view so the playhead follows it,
+    // down to frame 0 at the start (it never runs into the track names)
+    const edge = () => {
+      edgeTicket = null;
+      const r = box.getBoundingClientRect(), from = r.left + trackNameWidth(), to = r.left + box.clientWidth;
+      const out = x < from ? from - x : x > to - 12 ? x - to + 12 : 0;
+      if (!out) { edgeSince = 0; return; }
+      // speeds up the longer it is held, so a long take gets back to the start in about a second
+      const now = performance.now(); if (!edgeSince) edgeSince = now;
+      const dx = Math.sign(x - from) * Math.min(80 + box.scrollWidth / 25, (8 + out / 2) * (1 + (now - edgeSince) / 150));
+      const before = box.scrollLeft;
+      box.scrollLeft = Math.max(0, before + dx);
+      if (box.scrollLeft !== before) { lastFrame = null; seek(); drawPlayhead(); }
+      edgeTicket = w.requestAnimationFrame(edge);
+    };
     const seek = () => {
       pending = null;
       const ruler = box.querySelector('.ruler .lane');
       if (!ruler) return;
-      const f = scrubFrameAt(x, ruler, pxPerFrame(), keyFrames);
+      // only frames in the visible lane count, so the playhead rides its edge, never the names
+      const ppf = pxPerFrame(), firstSeen = Math.ceil(box.scrollLeft / ppf), lastSeen = Math.floor((box.scrollLeft + box.clientWidth - trackNameWidth() - 1) / ppf);
+      const f = Math.max(Math.min(firstSeen, project.length - 1), Math.min(lastSeen, scrubFrameAt(x, ruler, ppf, keyFrames)));
       if (f === lastFrame) return;
       lastFrame = f;
       if(marking){
@@ -4417,6 +4434,7 @@ function bindTimelineScrub(box) {
       if (ev.pointerId !== id) return;
       x = ev.clientX;
       if (pending === null) pending = w.requestAnimationFrame(seek);
+      if (edgeTicket === null) edgeTicket = w.requestAnimationFrame(edge);
     };
     const finish = ev => {
       if (ev.pointerId != null && ev.pointerId !== id) return;
@@ -4426,6 +4444,7 @@ function bindTimelineScrub(box) {
       box.removeEventListener('lostpointercapture', finish);
       w.removeEventListener('blur', finish);
       if (pending !== null) w.cancelAnimationFrame(pending);
+      if (edgeTicket !== null) { w.cancelAnimationFrame(edgeTicket); edgeTicket = 0; }
       if (ev.type === 'pointerup') { x = ev.clientX; seek(); }
       if (box.hasPointerCapture(id)) box.releasePointerCapture(id);
       if(marking&&ev.type==='pointerup'&&lastFrame!==null&&lastFrame!==anchor)
@@ -4994,9 +5013,30 @@ function keyEl(id,k,ppf,owner=T()) {
   return el;
 }
 
+// The playhead lives in the scrolled lanes, so frames scrolled out of view sit under the sticky
+// track names. Cut it at the lane's visible start: it never draws over the names or the divider.
+function clipPlayhead(ph, x) {
+  const box = $('#tracks');
+  const cut = (box ? box.scrollLeft : 0) + trackNameWidth() - (x - 1);
+  ph.style.visibility = cut >= 2 ? 'hidden' : '';
+  ph.style.clipPath = cut > -6 ? `inset(0 -8px 0 ${Math.max(0, cut)}px)` : '';
+}
+// Jump the playhead and bring the view with it at once: Home scrolls back to the very start.
+function gotoAndShow(f) {
+  goto(f);
+  const box = $('#tracks');
+  if (!box) return;
+  const before = box.scrollLeft;
+  if (frame === 0) box.scrollLeft = 0; else centreOn(frame);
+  if (box.scrollLeft !== before) drawTracks(); else drawPlayhead();
+}
 function drawPlayhead() {
   const ph = $('#playhead');
-  if (ph) ph.style.left = `${trackNameWidth() + (voiceCursor == null ? frame : voiceCursorTime() * project.fps) * pxPerFrame()}px`;
+  if (ph) {
+    const at = Math.max(0, voiceCursor == null ? frame : voiceCursorTime() * project.fps), x = trackNameWidth() + at * pxPerFrame();
+    ph.style.left = `${x}px`;
+    clipPlayhead(ph, x);
+  }
   const box = $('#frame-box');
   if (box && box.ownerDocument.activeElement !== box) box.value = frame;
   const time = $('#timeline-time');
@@ -5503,8 +5543,8 @@ function keyHandler(e) {
     if (c && !e.shiftKey && lk === 'v' && lastCopy === 'keys' && keyClip?.length) { e.preventDefault(); pasteSelectedKeys(); return; }
     if (!c && !e.altKey && (k === ';' || k === 'ArrowUp')) { e.preventDefault(); stepKey(-1); return; }
     if (!c && !e.altKey && (k === "'" || k === 'ArrowDown')) { e.preventDefault(); stepKey(1); return; }
-    if (!c && k === ',') { goto(frame - 1); return; }
-    if (!c && k === '.') { goto(frame + 1); return; }
+    if (!c && k === ',') { gotoAndShow(frame - 1); return; }
+    if (!c && k === '.') { gotoAndShow(frame + 1); return; }
     if (!c && k === '\\') { setZoom(1); return; }
     if (c && (k === '=' || k === '+' || k === '-') && inTl) { e.preventDefault(); setZoom(tlZoom * (k === '-' ? 1 / 1.5 : 1.5)); return; }
     if (!c && !e.shiftKey && !e.altKey && /^[1-9]$/.test(k) && TABS[Number(k) - 1]) { setTab(TABS[Number(k) - 1][0]); return; }
@@ -5544,10 +5584,10 @@ function keyHandler(e) {
     else if (k === 'PageUp') { e.preventDefault(); selectShot(Math.max(0, scene.active - 1)); }
     else if (k === 'PageDown') { e.preventDefault(); selectShot(Math.min(scene.shots.length - 1, scene.active + 1)); }
     else if (k === ' ') { e.preventDefault(); togglePlay(); }
-    else if (k === 'ArrowLeft') goto(frame - 1);
-    else if (k === 'ArrowRight') goto(frame + 1);
-    else if (k === 'Home') goto(0);
-    else if (k === 'End') goto(project.length - 1);
+    else if (k === 'ArrowLeft') gotoAndShow(frame - 1);
+    else if (k === 'ArrowRight') gotoAndShow(frame + 1);
+    else if (k === 'Home') gotoAndShow(0);
+    else if (k === 'End') gotoAndShow(project.length - 1);
     else if (k.toLowerCase() === 'k') e.shiftKey ? keyGroup(CAM_IDS) : keyGroup(BUNNY_IDS.concat(FACE_IDS));
     else if (k === 'Delete' || k === 'Backspace') deleteSelected();
     else if (k.toLowerCase() === 'f') frameBunny();
