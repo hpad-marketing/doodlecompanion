@@ -73,6 +73,8 @@ def setup(shot, log):
             except Exception as e:  # a piece renamed in a library update must not stop the render
                 log(f'stage: no piece {pid!r} in {st["set"]}: {e}')
         moved = move_pieces(st.get('pieces') or {})
+        if st.get('room'):
+            reshape_room(st['room'], log)
         done.append('set ' + st['set'] + (' (%d pieces moved)' % moved if moved else ''))
     if st.get('time'):
         dl.set_time(st['time'])
@@ -147,6 +149,41 @@ def move_pieces(pieces):
             elif ob.get('dsl_on') == pid:
                 ob.location = (ob.location.x + at[0], ob.location.y + at[1], ob.location.z + at[2])
     return n
+
+
+def room_shape(room):
+    """stage.room {depth, width}: multipliers on the set's floor plan, clamped like the editor's."""
+    room = room or {}
+    d = min(3.0, max(0.6, float(room.get('depth') or 1)))
+    w = min(2.5, max(0.6, float(room.get('width') or 1)))
+    return d, w
+
+
+def reshape_room(room, log):
+    """Push the back of the room away (depth) and spread it (width), as the editor's Room shape
+    sliders do: the shell scales about the character, pieces behind him move out with it, and a
+    piece standing on another moves with its base. Pieces in front of him stay put."""
+    d, w = room_shape(room)
+    if d == 1 and w == 1:
+        return
+    coll = bpy.data.collections.get('Doodle Set')
+    obs = list(coll.all_objects) if coll else [o for o in bpy.data.objects if o.get('dsl_set')]
+    shift = {}
+    for ob in obs:
+        if ob.get('dsl_prop') and not ob.get('dsl_shell') and not ob.get('dsl_on') and ob.parent is None:
+            x, y = ob.location.x, ob.location.y
+            shift[ob['dsl_prop']] = (x * (w - 1), y * (d - 1) if y > 0 else 0.0)
+    for ob in obs:
+        if ob.get('dsl_shell'):
+            ob.scale = (ob.scale.x * w, ob.scale.y * d, ob.scale.z)
+        elif ob.parent is None:
+            sh = shift.get(ob.get('dsl_on') or ob.get('dsl_prop'))
+            if sh:
+                ob.location = (ob.location.x + sh[0], ob.location.y + sh[1], ob.location.z)
+            if ob.get('dsl_prop') and ob.dimensions.x > 2.0:   # wall-long pieces (skirting) stretch with the room
+                ob.scale = (ob.scale.x * w, ob.scale.y, ob.scale.z)
+    bpy.context.view_layer.update()
+    log(f'room shape: depth x{d:.2f}, width x{w:.2f}')
 
 
 def halftone(cells=60):

@@ -262,6 +262,10 @@ function useScene(sc) {
 const podCtx = () => ({ ...libCtx(), libCtx, speciesScale: () => data?.species_scale || 1,
   setCam: cam => { for (const [k, v] of Object.entries(cam)) { setKey(project, 'cam.' + k, frame, v); delete preview['cam.' + k]; } apply(); },
   importAsset: (a = {}) => importAssetNow(a).catch(e => toast(e.message, 6000)),
+  cam: () => ({ lens: current('cam.lens'), dist: current('cam.dist') }),
+  // dolly zoom: a new lens, with the camera moved so the subject keeps its size on screen
+  dollyZoom: lens => { const l0 = current('cam.lens') || 50, d0 = current('cam.dist') || 2.5, l = Math.min(135, Math.max(18, lens));
+    for (const [k, v] of [['cam.lens', l], ['cam.dist', +(d0 * l / l0).toFixed(4)]]) { setKey(project, k, frame, v); delete preview[k]; } apply(); drawTracks(); },
   reloadLibrary: () => loadLibrary(api, true).then(() => { buildPanel(); apply(); }) });
 function podcastNow(a = {}) {
   if (a.action === 'install') return api('podcast-install', {}).then(async r => { await loadLibrary(api, true); if (tab === 'stage') buildPanel(); return r; });
@@ -4116,7 +4120,8 @@ function updateHud() {
     h('span', {}, `F${frame}`), ...(macroRec.on ? [h('span', { class: 'rule bad', title: 'Menu commands are being recorded' }, '● Recording macro')] : []), ...(fpsText() ? [h('span', {}, fpsText() + (parseInt(fpsText()) < 30 && heavy() ? ' · heavy: ' + heavy() : ''))] : []),
     ...(ruleLights && rules ? [
       h('span', { class: 'rule ' + (rules.clips.length ? 'bad' : 'ok'), title: rules.clips.length ? 'Inside the head: ' + rules.clips.join(', ') : 'Hands and arms clear of the head' }, rules.clips.length ? '✗ Arm in head' : '✓ No clip'),
-      h('span', { class: 'rule ' + (rules.belowFloor || rules.inAir ? 'bad' : 'ok'), title: `Lowest foot ${Math.round(rules.feet * 100)} cm from the floor` }, rules.belowFloor ? '✗ Feet in floor' : rules.inAir ? '✗ In the air' : '✓ Grounded'),
+      seatNow() ? h('span', { class: 'rule ok', title: 'Podcast mode: he sits on the chair seat, so his feet are off the floor on purpose' }, '✓ Seated')
+        : h('span', { class: 'rule ' + (rules.belowFloor || rules.inAir ? 'bad' : 'ok'), title: `Lowest foot ${Math.round(rules.feet * 100)} cm from the floor` }, rules.belowFloor ? '✗ Feet in floor' : rules.inAir ? '✗ In the air' : '✓ Grounded'),
       h('span', { class: 'rule ' + ((project.ink ?? 100) === 100 ? 'ok' : 'bad'), title: 'Line weight equals Bunny\'s everywhere' }, (project.ink ?? 100) === 100 ? '✓ Line weight' : `✗ Line ${project.ink}%`)] : []),
     ...(balanceOn && balanceNow ? [h('span', { class: 'rule ' + (balanceNow.balanced === false ? 'bad' : 'ok'), title: 'Centre of gravity over the feet' }, balanceNow.balanced == null ? 'Balance: off the floor' : balanceNow.balanced ? '✓ Balanced' : `✗ Off balance ${balanceNow.offCm} cm`)] : []),
     ...(editLayer >= 0 && project.layers?.[editLayer] ? [h('span', {}, 'Keying: ' + T().name)] : []), ...(ikOn ? [h('span', {}, 'IK drag')] : []),
@@ -5831,7 +5836,7 @@ function loop() {
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
     renderPartsPreview: () => renderParts(project, { code: project.code, audio: null, shot: bridge(project) }).map(x => ({ code: x.code, range: x.range || null, set: x.shot.stage?.set || null, frames: x.shot.frames.length })),
     setStage(patch, shotOnly) {
-      const bad = Object.keys(patch).filter(k => !['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet', 'teethEnabled'].includes(k));
+      const bad = Object.keys(patch).filter(k => !['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet', 'teethEnabled', 'room'].includes(k));
       if (bad.length) throw Error('Unknown stage keys: ' + bad.join(', '));
       const r = setStage(libCtx(), patch, !!shotOnly);
       if (tab === 'library') buildPanel();

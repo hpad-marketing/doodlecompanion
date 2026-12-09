@@ -384,6 +384,13 @@ Watch out: 85 of 90 props are clean in hand. The cake, lantern, light bulb, skat
 
 The room is kept calm, with its back wall well behind him. It starts with the chair, the boom mic, two posters, a leafy plant, and a sideboard holding a mushroom lamp, a rubber duck and toy blocks. A third poster, a mini cactus, a globe lamp, a robot figure and a round rug are switchable pieces that start off. You change it like any other set: click a piece to move, turn or scale it, right-click it to hide it, or add any library prop. Renders keep the chair and mic exactly where you put them, so no rule pushes them away from him. The mic is the one piece allowed in front of him, and only if it covers neither his mouth nor his eyes.
 
+**Room shape** sits under the podcast card and works on any set:
+- **Depth** pushes the back wall, and everything behind him, further away. Drag it the other way to pull them closer.
+- **Width** spreads the room wider or narrower.
+- **Lens** zooms the background. A long lens flattens the room and brings it close, and a wide lens pushes it away. The camera moves with the lens, so he stays the same size.
+
+The chair, the mic and anything in front of him stay put. Double-click a slider to reset it. The render matches the 3D view. For assistants, it's `set_stage {stage: {room: {depth, width}}}`.
+
 **My assets** are models you bring in yourself:
 - **Import OBJ…** copies an .obj into `DeepInDoodles\My assets` and places it beside him from frame 0. It draws in the doodle look: flat mustard, ink outline and crease lines. Materials named ink, black or line turn into ink.
 - **From Blender:** open the shot with **Open in Blender**, model something, select it and click **Send to Doodle Studio** in the 3D view header. The model is saved to My assets and appears in the app where it stood. Blender then rebuilds the shot with it in the doodle look.
