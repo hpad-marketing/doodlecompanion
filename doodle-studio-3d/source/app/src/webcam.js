@@ -194,7 +194,7 @@ export function openWebcam(ctx, services = {}) {
     ctx.changed();
   };
   expressionSensitivity.addEventListener('change', saveFaceSettings);
-  eyeInput.addEventListener('change', () => { eyeSamples = []; eyeLeeway.value = ['left','right'].includes(eyeInput.value) ? 65 : 0; eyeLevel.textContent = 'Open-eye allowance: ' + eyeLeeway.value + '%'; saveFaceSettings(); say(eyeInput.value === 'left' ? 'Your right eye is ignored. Your left eye controls Bunny’s eyelids.' : 'Eye control updated.'); });
+  eyeInput.addEventListener('change', () => { eyeSamples = []; gazeTracker.reset(); eyeLeeway.value = ['left','right'].includes(eyeInput.value) ? 65 : 0; eyeLevel.textContent = 'Open-eye allowance: ' + eyeLeeway.value + '%'; saveFaceSettings(); say(eyeInput.value === 'left' ? 'Your right eye is ignored. Your left eye controls Bunny’s eyelids.' : 'Eye control updated.'); });
   tiltMode.addEventListener('change', () => { saveFaceSettings(); faceSmooth = null; say(tiltMode.value === 'upright' ? 'Resting tilt is neutral. Bunny follows sideways tilts, turns and nods from that alignment.' : 'Bunny follows your full sideways camera tilt, including your resting angle.'); });
   headAmount.addEventListener('change', saveFaceSettings); smoothAmount.addEventListener('change', saveFaceSettings);
   mouthSensitivity.addEventListener('change', () => { saveFaceSettings(); mouthTracker.reset(); });
@@ -324,9 +324,13 @@ export function openWebcam(ctx, services = {}) {
     gazePercent.textContent = gazeAmount.value + '%';
     ctx.changed();
   };
+  let lastRawGaze = null;
+  const locked = () => !!ctx.gazeLock?.();
   const gazeRadio = (enabled, label) => h('label', {},
-    h('input', { type: 'radio', name: 'wc-eye-gaze', checked: gazeEnabled() === enabled, onchange: e => {
+    h('input', { type: 'radio', name: 'wc-eye-gaze', checked: enabled === 'center' ? locked() : !locked() && gazeEnabled() === enabled, onchange: e => {
       if (!e.target.checked) return;
+      ctx.gazeLock?.(enabled === 'center');
+      if (enabled === 'center') { gazeStatus.textContent = 'Centred'; gazeTracker.reset(); ctx.changed(); return; }
       gazeSettings().trackGaze = enabled;
       gazeAmount.disabled = !enabled;
       gazeStatus.textContent = enabled ? 'Center' : 'Off';
@@ -336,7 +340,15 @@ export function openWebcam(ctx, services = {}) {
     } }), ' ' + label);
   const gazeControls = h('fieldset', { class: 'wc-gaze-controls' },
     h('legend', {}, 'Eye gaze'),
-    h('div', { class: 'row' }, gazeRadio(true, 'On'), gazeRadio(false, 'Off'), gazeStatus),
+    h('div', { class: 'row' }, gazeRadio(true, 'Track my eyes'), gazeRadio('center', 'Centred (always into the camera)'), gazeRadio(false, 'Off'), gazeStatus),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', title: 'Look straight into your webcam, then press: this becomes "looking at the camera" for the eye you chose', onclick: () => {
+        if (!lastRawGaze || !faceCenter) return say('No eyes seen yet: start the webcam and look into it.');
+        faceCenter.gazeBy = { ...faceCenter.gazeBy, [eyeInput.value]: { ...lastRawGaze } }; gazeTracker.reset();
+        scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed(); say('Eyes centred: this is now "looking at the camera".');
+      } }, 'I’m looking at the camera: centre eyes'),
+      h('label', { class: 'wc-check', title: 'His head and eyes turn to the camera wherever it moves (the sticks, a saved angle, a keyed move). Your face still drives the mouth, brows and expressions.' },
+        h('input', { type: 'checkbox', checked: !!ctx.followCam?.(), onchange: e => { ctx.followCam?.(e.target.checked); ctx.changed(); } }), ' Follow camera (head and eyes)')),
     h('label', { class: 'row', title: 'Lower values require a bigger look to move the character’s eyes. 0% keeps the eyes centered.' },
       'Movement', gazeAmount, gazePercent));
   function setFaceCenter(value) {
@@ -654,10 +666,19 @@ export function openWebcam(ctx, services = {}) {
               faceCenter = { ...faceCenter, headSpan: face.raw.headSpan };
               scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed();
             }
-            if (gazeEnabled()) {
-              face.values.gaze = gazeTracker.step(face.raw.gaze, faceCenter?.gaze, true, Number(gazeAmount.value) / 100);
+            // the gaze centre belongs to the eye being read: a centre taken with the other eye (or both) is
+            // what left a squinting eye off-centre when Use my left / right eye was switched
+            const eyeKey = eyeInput.value;
+            if (face.raw.gaze && !faceCenter.gazeBy?.[eyeKey]) { faceCenter.gazeBy = { ...faceCenter.gazeBy, [eyeKey]: { ...face.raw.gaze } }; scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed(); }
+            lastRawGaze = face.raw.gaze;
+            const gazeOv = ctx.gazeOverride?.();
+            if (gazeOv != null) { face.values.gaze = gazeOv; gazeStatus.textContent = gazeOv === 0 ? 'Centred' : GAZE_NAMES[gazeOv]; }
+            else if (gazeEnabled()) {
+              face.values.gaze = gazeTracker.step(face.raw.gaze, faceCenter.gazeBy?.[eyeKey], true, Number(gazeAmount.value) / 100);
               gazeStatus.textContent = GAZE_NAMES[face.values.gaze];
             } else delete face.values.gaze;
+            const headOv = ctx.headOverride?.();   // Follow camera: his head points at the camera, not where yours does
+            if (headOv) Object.assign(face.values, headOv);
             originalPreview ??= ctx.previewSnapshot();
             const alpha = 1 - Number(smoothAmount.value) / 100;
             for (const id of ['headYaw', 'headNod', 'rot', 'headForward', 'browL', 'browR']) face.values[id] = (faceSmooth?.[id] ?? face.values[id]) * (1 - alpha) + face.values[id] * alpha;

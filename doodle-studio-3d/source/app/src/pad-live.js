@@ -35,7 +35,9 @@ export const DEFAULT_PAD = {
   body: BODY_DEFAULT, follow: true,
   camSpeed: 1, swift: 0.08, slow: 0.6,
   saveVideo: true,
-  touchGaze: true, headGaze: 8,   // touchpad: a finger aims the gaze, the head turns up to this many degrees with it
+  touchGaze: true, headGaze: 8,
+  gazeMode: 'webcam',   // 'webcam': the webcam tracks his eyes; 'center': his eyes stay on the camera (the touchpad can still aim them)
+  followCam: false,     // head and eyes follow the camera wherever it goes   // touchpad: a finger aims the gaze, the head turns up to this many degrees with it
   psRecord: true,   // the PS button starts and stops recording too (the touchpad always does)
 };
 const CAM = ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'];
@@ -51,18 +53,60 @@ let saving = false, lastSecs = -1;
 // ---------------------------------------------------------------- touchpad: gaze. A finger aims his eyes (and a little of his head) at that
 // part of the screen and the gaze holds when it lifts; a click brings him back to looking into the camera.
 const GAZE_GRID = [5, 3, 6, 1, 0, 2, 7, 4, 8];   // screen grid order: up-left, up, up-right / left, centre, right / down-left, down, down-right
-let headAim = { yaw: 0, nod: 0 }, headOff = { yaw: 0, nod: 0 }, gazeCell = -1, clickAt = 0, hid = null;
+let headAim = { yaw: 0, nod: 0 }, headOff = { yaw: 0, nod: 0 }, gazeCell = -1, clickAt = 0, hid = null, touchAim = null;
 function aimGaze(x, y) {
   const pad = padOf(ctx.scene());
   if (pad.touchGaze === false) return;
   const col = x < 1 / 3 ? 0 : x < 2 / 3 ? 1 : 2, row = y < 1 / 3 ? 0 : y < 2 / 3 ? 1 : 2, cell = row * 3 + col;
   const amt = pad.headGaze ?? 8;
   headAim = { yaw: +((x - 0.5) * 2 * amt).toFixed(2), nod: +((y - 0.5) * 2 * amt * 0.6).toFixed(2) };
+  touchAim = GAZE_GRID[cell];
   if (cell !== gazeCell) { gazeCell = cell; ctx.key('gaze', ctx.frame(), GAZE_GRID[cell], 'hold'); ctx.refresh(); }
 }
 function lookAtCamera() {
-  headAim = { yaw: 0, nod: 0 };
+  headAim = { yaw: 0, nod: 0 }; touchAim = null;
   gazeCell = 4; ctx.key('gaze', ctx.frame(), 0, 'hold'); ctx.refresh();
+}
+// what the webcam performance should use instead of its own eye and head tracking (null = its own)
+export function gazeOverride() {
+  if (!ctx) return null;
+  const pad = padOf(ctx.scene());
+  return touchAim != null ? touchAim : pad.gazeMode === 'center' || pad.followCam ? 0 : null;
+}
+// the same two switches from the webcam Performance panel: no argument reads, a boolean sets
+export function gazeLock(on) { const sc = ctx.scene(), pad = padOf(sc); if (on === undefined) return pad.gazeMode === 'center'; pad.gazeMode = on ? 'center' : 'webcam'; sc.pad = clone(pad); ctx.refresh(); return on; }
+export function followCam(on) { const sc = ctx.scene(), pad = padOf(sc); if (on === undefined) return !!pad.followCam; pad.followCam = !!on; sc.pad = clone(pad); ctx.refresh(); return on; }
+export function headOverride() {
+  return ctx && padOf(ctx.scene()).followCam && 'headYaw' in body ? { headYaw: body.headYaw, headNod: body.headNod } : null;
+}
+// every frame: the touchpad's head offset, and Follow camera (head and eyes on the live camera, neck
+// first; past the neck's limit the body turns, eased, like Look at camera's re-plant)
+let followTurn = 0, followWas = false;
+function liveHead(dt) {
+  const pad = padOf(ctx.scene()), follow = !!pad.followCam;
+  headOff = { yaw: approach(headOff.yaw, headAim.yaw, dt, 0.15), nod: approach(headOff.nod, headAim.nod, dt, 0.15) };
+  const clampTo = (id, v) => { const [mn, mx] = ctx.limits(id); return Math.max(mn, Math.min(mx, v)); };
+  if (follow) {
+    const f = ctx.frame(), L = ctx.liveLook(live || ctx.camNow(), f);
+    let need = L.rel - followTurn;
+    if (Math.abs(need) > L.yawMax) followTurn = approach(followTurn, L.rel - Math.sign(need) * L.yawMax * 0.5, dt, 0.3);   // re-plant
+    else if (Math.abs(L.rel) < L.yawMax * 0.5) followTurn = approach(followTurn, 0, dt, 1.2);                           // drift back home when the neck can do it alone
+    need = L.rel - followTurn;
+    body.headYaw = clampTo('headYaw', Math.max(-L.yawMax, Math.min(L.yawMax, need)) + headOff.yaw);
+    body.headNod = clampTo('headNod', L.nod + headOff.nod);
+    if (Math.abs(followTurn) > 0.05) body.turn = clampTo('turn', ctx.base('turn', baseSnap) + followTurn); else delete body.turn;
+    liveFrame = f; followWas = true;
+    return;
+  }
+  if (followWas) { followWas = false; followTurn = 0; for (const id of ['headYaw', 'headNod', 'turn']) delete body[id]; ctx.refresh(); }
+  if (!headAim.yaw && !headAim.nod && Math.abs(headOff.yaw) < 0.05 && Math.abs(headOff.nod) < 0.05) {
+    headOff = { yaw: 0, nod: 0 };
+    if ('headYaw' in body || 'headNod' in body) { if (rec) { body.headYaw = ctx.base('headYaw', baseSnap); body.headNod = ctx.base('headNod', baseSnap); keyAll(ctx.frame()); } delete body.headYaw; delete body.headNod; }
+    return;
+  }
+  body.headYaw = clampTo('headYaw', ctx.base('headYaw', baseSnap) + headOff.yaw);
+  body.headNod = clampTo('headNod', ctx.base('headNod', baseSnap) + headOff.nod);
+  liveFrame = ctx.frame();
 }
 const touchGest = gestures(e => { if (!ctx) return; if (e.type === 'move') aimGaze(e.x, e.y); else if (e.type === 'click') lookAtCamera(); });
 export const touchConnected = () => hid;
@@ -128,6 +172,7 @@ function startRecording() {
   baseSnap = ctx.snapshot();   // "centred" means the animation as it was before this take, not the keys it is writing
   touched = new Set(Object.keys(body));
   keyAll(f);
+  { const pad = padOf(ctx.scene()); if (touchAim == null && (pad.gazeMode === 'center' || pad.followCam)) ctx.key('gaze', f, 0, 'hold'); }   // eyes on the camera for this take
   ctx.hud(false);
   showChip();
   if (!ctx.playing()) ctx.togglePlay();
@@ -187,6 +232,7 @@ export function padTick(now) {
   if (!recBtn || !recBtn.isConnected) showChip();
   if (rec && (!ctx.playing() || ctx.frame() < rec.lastF)) { stopRecording(rec.lastF); return; }   // the playhead reached the end (or looped)
   if (rec) { const s = Math.floor((ctx.frame() - rec.from) / (ctx.project()?.fps || 30)); if (s !== lastSecs) { lastSecs = s; recLabel(); } }
+  liveHead(dt);   // touchpad gaze and Follow camera work with the webcam alone too
   if (!g) { prevButtons = []; if (chip) chip.style.display = 'none'; return; }
   if (!chip || chip.style.display === 'none' || !chip.isConnected) showChip();
   const prev = prevButtons, b = g.buttons.map(x => x.pressed || x.value > 0.5), down = i => b[i] && !prev[i], up = i => !b[i] && prev[i];
@@ -243,18 +289,6 @@ export function padTick(now) {
   if (pad.psRecord !== false && down(BTN.ps)) toggleRecord();
   if (down(BTN.touchpad)) { touchGest.press(true); clickAt = now; }
   if (up(BTN.touchpad)) { if (pad.psRecord === false && now - clickAt > 600) toggleRecord(); else touchGest.press(false); }
-  // gaze from the touchpad: the head turns a little toward it, easing
-  const hy = approach(headOff.yaw, headAim.yaw, dt, 0.15), hn = approach(headOff.nod, headAim.nod, dt, 0.15);
-  if (hy !== headOff.yaw || hn !== headOff.nod || headAim.yaw || headAim.nod) {
-    headOff = { yaw: hy, nod: hn };
-    const still = !headAim.yaw && !headAim.nod && Math.abs(hy) < 0.05 && Math.abs(hn) < 0.05;
-    for (const [id, v] of [['headYaw', hy], ['headNod', hn]]) {
-      if (still) { if (id in body) { body[id] = ctx.base(id, baseSnap); keyAll(ctx.frame()); delete body[id]; } continue; }
-      const [mn, mx] = ctx.limits(id); body[id] = Math.max(mn, Math.min(mx, ctx.base(id, baseSnap) + v));
-    }
-    if (still) headOff = { yaw: 0, nod: 0 };
-    liveFrame = ctx.frame();
-  }
   for (const [slot] of FACE_SLOTS) { if (down(BTN[slot])) pressFace(slot); else if (up(BTN[slot])) releaseFace(); }
   for (const [slot, label] of PRESET_SLOTS) if (down(BTN[slot])) {
     const id = padOf(ctx.scene()).presets[slot];
@@ -284,7 +318,7 @@ export function padTick(now) {
 // ---------------------------------------------------------------- the panel: everything in rows, every slot a picture
 // Animate › DualSense live… and older callers: open the Pad workspace
 export function padDialog() { return ctx.openPadTab?.(); }
-export const PAD_SECTIONS = [['record', 'Record & touchpad'], ['faces', 'Faces & presets'], ['sticks', 'Sticks & limits']];
+export const PAD_SECTIONS = [['record', 'Record & gaze'], ['faces', 'Faces & presets'], ['sticks', 'Sticks & limits']];
 // the Pad workspace: one section at a time, everything in rows, every slot a picture
 export function padPanel(section = 'record') {
   const { h } = ctx, sc = ctx.scene(), pad = padOf(sc), faces = ctx.faces();
@@ -368,9 +402,15 @@ export function padPanel(section = 'record') {
         h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: pad.touchGaze !== false, onchange: e => { pad.touchGaze = e.target.checked; save(); draw(); } }), 'A finger on the touchpad aims his gaze'),
         rng('Head turns with it', 'headGaze', 0, 20, 1, 'How far his head follows the gaze, in degrees (0 = eyes only)', '°'),
         hid ? h('span', { class: 'pad-status on' }, '● Touchpad connected') : h('button', { onclick: async () => { const r = await connectTouchpad(); if (!r) ctx.toast('No DualSense touchpad found: plug the controller in by USB or pair it, then try again.', 5000); draw(); } }, 'Connect touchpad')),
-      h('p', { class: 'hint' }, 'Move a finger to where he should look: the gaze holds when you lift it. Click the touchpad to bring his eyes back to the camera. Keyed at the playhead, and through the take while recording.'));
+      h('p', { class: 'hint' }, 'Move a finger to where he should look: the gaze holds when you lift it. Click the touchpad to bring his eyes back to the camera. Keyed at the playhead, and through the take while recording.'),
+      h('div', { class: 'pad-row' }, h('b', {}, 'Eyes'),
+        h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Eyes' }, ...[['webcam', 'Webcam tracks my eyes'], ['center', 'Centred: always into the camera']].map(([v, n]) =>
+          h('button', { role: 'radio', 'aria-checked': String((pad.gazeMode || 'webcam') === v), 'aria-pressed': String((pad.gazeMode || 'webcam') === v), onclick: () => { pad.gazeMode = v; save(); draw(); } }, n))),
+        h('label', { class: 'row', style: 'gap:6px', title: 'His head and eyes turn to the camera wherever it moves; past the neck\'s limit his body turns too, eased' },
+          h('input', { type: 'checkbox', checked: !!pad.followCam, onchange: e => { pad.followCam = e.target.checked; save(); } }), 'Follow camera: head and eyes')),
+      h('p', { class: 'hint' }, 'Centred ignores the webcam\'s eye tracking (handy if one eye wanders); your head, mouth and body still drive him. The touchpad still aims his eyes on top of either.'));
     const parts = {
-      record: [h('h3', {}, 'Recording: like OBS'), recRow(), h('h3', {}, 'Touchpad: gaze'), touchRow],
+      record: [h('h3', {}, 'Recording: like OBS'), recRow(), h('h3', {}, 'Eyes, gaze and head'), touchRow],
       faces: [h('h3', {}, 'Faces: hold the shoulder button'), faceRow, h('h3', {}, 'Motion presets: tap the shape button'), presetRow],
       sticks: [h('h3', {}, 'Body: what the sticks move, and how far'),
         h('div', { class: 'pad-row' }, modeChips,

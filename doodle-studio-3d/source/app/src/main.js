@@ -6,7 +6,7 @@ import { timelineVoiceEdit, voiceWav24, resampleVoiceClipboard, readTimelineVoic
 import { createVoiceRecorder, base64Of } from './voice-recorder.js';
 import * as THREE from 'three';
 import { Viewport } from './viewport.js';
-import { cameraPresetsPanel, bindCameraPresets } from './camera-presets.js';
+import { cameraPresetsPanel, bindCameraPresets, liveLook } from './camera-presets.js';
 import { carouselPanel, bindOverlay, finishCarousel, carouselOf, exportCarousel, SIZES, KINDS, TAILS } from './carousel.js';
 import { TRACK_IDS } from './rig.js';
 import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, locationSpans, locationsUsed, renderPieces, chunkSize, setLocation, removeLocation, MAX_LOCATIONS, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
@@ -1886,6 +1886,7 @@ function webcamDialog(initialMode, cameraTemplate = null) {
     handClearance: () => handClearance?.unresolved.length ? 'Head clearance needs a less extreme pose' : handClearance?.limited.length ? 'Hands kept clear of head' : '',
     cameraTemplate, reopen: template => webcamDialog(template.setup.webcamMode || template.calibration?.mode || 'follow', template), seek: goto,
     poses: A2.poses, pushUndo, capturePose: capture,
+    gazeOverride: () => PAD.gazeOverride(), headOverride: () => PAD.headOverride(), gazeLock: on => PAD.gazeLock(on), followCam: on => PAD.followCam(on),
     motionCount: () => libraryRows().filter(r => r.category === 'motion' && r.kind === 'ds').length,
     stopPerformancePreview: libPreviewStop,
     browsePerformances: async () => {
@@ -5287,7 +5288,7 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () =>
   key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
   dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
   hud: show => document.body.classList.toggle('pad-rec', !show), api,
-  saveTake: range => exportTakeNow({ range, record: true }), chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'),
+  saveTake: range => exportTakeNow({ range, record: true }), chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), liveLook: (cam, f) => liveLook(cam, f),
   pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
