@@ -478,6 +478,12 @@ else {
       backgroundColor: '#E0A64B', show: false, autoHideMenuBar: true,
       webPreferences: { preload: path.join(appDir, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
     main.removeMenu();
+    // DualSense touchpad (pad-touch.js): the page reads the controller's raw HID reports for swipes and drags.
+    // Only Sony controllers (vendor 0x054C) are allowed, and only for the app's own page.
+    const SONY = 0x054c, ours = o => String(o || '').startsWith(`http://127.0.0.1:${PORT}`);
+    main.webContents.session.setDevicePermissionHandler(d => d.deviceType === 'hid' && d.device?.vendorId === SONY && ours(d.origin));
+    main.webContents.session.setPermissionCheckHandler((wc, perm, origin) => (perm === 'hid' ? ours(origin) : true));
+    main.webContents.session.on('select-hid-device', (e, details, cb) => { e.preventDefault(); cb(details.deviceList.find(d => d.vendorId === SONY)?.deviceId || ''); });
     main.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`http://127.0.0.1:${PORT}/`)) e.preventDefault(); });
     // only the viewport pop-out may open, and it goes to the second screen: the Kamvas pen display stays the primary
     main.webContents.setWindowOpenHandler(({ frameName, features }) => {

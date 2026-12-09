@@ -2100,7 +2100,7 @@ const MENUS = [
     ['Lip sync from the voice (this shot)', () => lipsyncFromAudio().catch(e => toast(e.message, 5000))], ['Lip sync from the voice (every shot)', () => lipsyncFromAudio({ all: true }).catch(e => toast(e.message, 5000))],
     ['Audio drives a control…', () => audioDriveDialog()], ['Mark beats from the audio', () => markBeats()],
     ['Retime shot…', () => { const x = prompt('Speed: below 1 is slower, above 1 is faster (e.g. 0.8 or 1.25). Keys after the playhead move.', '1'); if (x) retime(animCtx(), 1 / Number(x), frame); }], '-',
-    ['Playblast (viewport video)', () => playblast(animCtx()).catch(e => toast(e.message, 5000))], ['DualSense live…', () => PAD.padDialog()], '-',
+    ['Playblast (viewport video)', () => playblast(animCtx()).catch(e => toast(e.message, 5000))], ['DualSense live (Pad workspace)', () => setTab('pad')], '-',
     ['IK drag on / off', () => toggleIk(), 'I'], ['Pin a hand or foot…', () => pinDialog()], ['Motion path…', () => pick2('Motion path', [...PATHS, ['', 'Off']], showPath)], ['Fix popping arcs on the path', () => fixArcs()], '-',
     ['Time warp…', () => warpDialog()], ['Moving hold from the playhead…', () => holdPrompt()], ['Euler filter (no 360° flips)', () => toast(`Euler filter: ${A2.eulerFilter(anim2Ctx()).fixed} flips unwound`)], '-',
     ['Add animation layer', () => newLayer()], ['Copy keys (this shot)', () => copyKeysNow(), 'Ctrl+Shift+C'], ['Paste keys at the playhead', () => { try { pasteKeysNow(); } catch (e) { toast(e.message); } }, 'Ctrl+Shift+V'],
@@ -2165,8 +2165,8 @@ function refreshQuickbar() { const q = $('#quickbar'); if (q) q.replaceChildren(
 function closeMenus() { document.querySelectorAll('#menubar .menu.open').forEach(m => { m.classList.remove('open'); m.querySelector('button').setAttribute('aria-expanded', 'false'); }); }
 
 // ---------------------------------------------------------------- side panel: workspaces, each with a section row (as in the 2D app)
-const TABS = [['pose', 'Pose'], ['face', 'Face'], ['animate', 'Animate'], ['camera', 'Camera'], ['stage', 'Stage'], ['library', 'Library'], ['carousel', 'Carousel'], ['render', 'Render'], ['materials', 'Materials'], ['audio', 'Audio'], ['music', 'Music'], ['draw', 'Draw']];
-const sub = { face: 'expressions', animate: 'motions', camera: 'lens', stage: 'set', library: 'prop', render: 'output', audio: 'babble', music: 'easy' };
+const TABS = [['pose', 'Pose'], ['face', 'Face'], ['animate', 'Animate'], ['camera', 'Camera'], ['stage', 'Stage'], ['library', 'Library'], ['carousel', 'Carousel'], ['render', 'Render'], ['materials', 'Materials'], ['audio', 'Audio'], ['music', 'Music'], ['draw', 'Draw'], ['pad', 'Pad']];
+const sub = { face: 'expressions', animate: 'motions', camera: 'lens', stage: 'set', library: 'prop', render: 'output', audio: 'babble', music: 'easy', pad: 'record' };
 const SUBS = {
   pose: () => shownParts().map(([id, n]) => [id, n]),
   face: () => [['expressions', 'Expressions'], ['eyes', 'Gaze, blink & mouth'], ['mouthsets', 'Mouth sets'], ['idle', 'Idle life']],
@@ -2178,6 +2178,7 @@ const SUBS = {
   materials: () => [],
   audio: () => [['record', 'Microphone & editing'], ['babble', 'Babble voice'], ['effects', 'Voice effects'], ['transcribe', 'Transcribe'], ['voice', 'Voice & lip sync'], ['music', 'Music & beats']],
   draw: () => [],
+  pad: () => PAD.PAD_SECTIONS,
   music: () => MUS.VIEWS,
   render: () => [['output', 'Shot & output'], ['post', 'Look & finish'], ['blender', 'Blender, autosave & cache']],
 };
@@ -2295,6 +2296,8 @@ function buildPanel() {
     c.append(MUS.panel(s));
   } else if (tab === 'draw') {
     c.append(drawingsPanel());
+  } else if (tab === 'pad') {
+    c.append(PAD.padPanel(s));
   } else if (tab === 'animate') {
     if (s === 'motions') c.append(libraryBrowser(libCtx(), { cats: [['motion', 'Motions'], ['expression', 'Faces']], cat: ['motion', 'expression'].includes(libUi.cat) ? libUi.cat : 'motion', side: true }));
     else c.append(h('div', { class: 'ws three' }, ...shelves('animate:' + s).map(x => h('div', { class: 'col' }, x))));
@@ -5284,7 +5287,7 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () =>
   key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
   dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
   hud: show => document.body.classList.toggle('pad-rec', !show), api,
-  saveTake: range => exportTakeNow({ range, record: true }), chipHost: () => document.querySelector('#dock-canvas .dock-title'),
+  saveTake: range => exportTakeNow({ range, record: true }), chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'),
   pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
@@ -5741,6 +5744,7 @@ function loop() {
     },
     location: a => locationAct(a),
     exportTake: a => exportTakeNow(a || {}),
+    padTab: section => setTab('pad', section || 'record'),
     padState: () => ({ connected: PAD.padConnected()?.id || null, live: PAD.liveCam(), recording: PAD.padRecording(), mapping: PAD.padOf(scene) }),
     undoStats: () => ({ ...hist.sizes(), bytes: hist.bytes(), changeLog: claude.list().length }),
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)

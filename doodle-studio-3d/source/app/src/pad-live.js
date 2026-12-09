@@ -12,6 +12,8 @@
 //        refresh(), motions(), motionPicker(rows, opts), picture(row), useMotion(id), hud(show), chipHost() }
 
 // Standard Gamepad mapping (Chrome/Electron, DualSense over USB or Bluetooth). PS (16) can start and stop recording (scene.pad.psRecord).
+import { gestures, connectTouch } from './pad-touch.js';
+
 export const BTN = { cross: 0, circle: 1, square: 2, triangle: 3, L1: 4, R1: 5, L2: 6, R2: 7, create: 8, options: 9, L3: 10, R3: 11, up: 12, down: 13, left: 14, right: 15, ps: 16, touchpad: 17 };
 export const MODES = [['camera', 'Camera', 'left', '←'], ['arms', 'Arms', 'up', '↑'], ['legs', 'Legs', 'down', '↓'], ['torso', 'Torso', 'right', '→']];
 export const FACE_SLOTS = [['R1', 'R1'], ['R2', 'R2'], ['L1', 'L1'], ['L2', 'L2']];
@@ -33,6 +35,7 @@ export const DEFAULT_PAD = {
   body: BODY_DEFAULT, follow: true,
   camSpeed: 1, swift: 0.08, slow: 0.6,
   saveVideo: true,
+  touchGaze: true, headGaze: 8,   // touchpad: a finger aims the gaze, the head turns up to this many degrees with it
   psRecord: true,   // the PS button starts and stops recording too (the touchpad always does)
 };
 const CAM = ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'];
@@ -42,9 +45,34 @@ const clone = o => JSON.parse(JSON.stringify(o));
 let baseSnap = null, ctx = null, mode = 'camera', live = null, body = {}, touched = new Set(), rec = null, last = 0, prevButtons = [];
 let vel = { yaw: 0, pitch: 0, dolly: 0, slide: 0 }, stick = { lx: 0, ly: 0, rx: 0, ry: 0 }, bookmarks = [], bmIndex = -1, glide = null, liveFrame = -1, chip = null, recBtn = null;
 const listeners = new Set();
-export function initPad(c) { ctx = c; }
+export function initPad(c) { ctx = c; if (navigator.hid) navigator.hid.getDevices().then(d => { if (d.some(x => x.vendorId === 0x054c)) connectTouchpad(); }).catch(() => {}); }
 export function toggleRecord() { if (saving) return ctx.toast('Still saving the last recording…', 2500); rec ? stopRecording() : startRecording(); }
 let saving = false, lastSecs = -1;
+// ---------------------------------------------------------------- touchpad: gaze. A finger aims his eyes (and a little of his head) at that
+// part of the screen and the gaze holds when it lifts; a click brings him back to looking into the camera.
+const GAZE_GRID = [5, 3, 6, 1, 0, 2, 7, 4, 8];   // screen grid order: up-left, up, up-right / left, centre, right / down-left, down, down-right
+let headAim = { yaw: 0, nod: 0 }, headOff = { yaw: 0, nod: 0 }, gazeCell = -1, clickAt = 0, hid = null;
+function aimGaze(x, y) {
+  const pad = padOf(ctx.scene());
+  if (pad.touchGaze === false) return;
+  const col = x < 1 / 3 ? 0 : x < 2 / 3 ? 1 : 2, row = y < 1 / 3 ? 0 : y < 2 / 3 ? 1 : 2, cell = row * 3 + col;
+  const amt = pad.headGaze ?? 8;
+  headAim = { yaw: +((x - 0.5) * 2 * amt).toFixed(2), nod: +((y - 0.5) * 2 * amt * 0.6).toFixed(2) };
+  if (cell !== gazeCell) { gazeCell = cell; ctx.key('gaze', ctx.frame(), GAZE_GRID[cell], 'hold'); ctx.refresh(); }
+}
+function lookAtCamera() {
+  headAim = { yaw: 0, nod: 0 };
+  gazeCell = 4; ctx.key('gaze', ctx.frame(), 0, 'hold'); ctx.refresh();
+}
+const touchGest = gestures(e => { if (!ctx) return; if (e.type === 'move') aimGaze(e.x, e.y); else if (e.type === 'click') lookAtCamera(); });
+export const touchConnected = () => hid;
+export const feedTouch = pts => touchGest.touch(pts);   // fingers from the HID reader (and tests)
+// the finger position needs the controller's raw data (WebHID): connects by itself once allowed, or from the Pad tab's button
+export async function connectTouchpad() {
+  if (hid) return hid;
+  try { hid = await connectTouch(feedTouch); } catch (e) { hid = null; ctx?.toast?.('Touchpad: ' + e.message, 4000); }
+  return hid;
+}
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 function recLabel() {
   if (!recBtn) return;
@@ -118,6 +146,12 @@ function stopRecording(f = ctx.frame()) {
   Promise.resolve(ctx.saveTake({ in: r.from, out: f }))
     .catch(e => ctx.toast('The recording kept its keys, but the video did not save: ' + e.message, 8000))
     .finally(() => { saving = false; recLabel(); });
+}
+// the take replaces the old keys of whatever it moved, up to the playhead
+function clearAhead(f) {
+  if (!rec || f <= rec.lastF) return;
+  const ids = [...touched].flatMap(id => (id === 'cam' ? CAM.map(c => 'cam.' + c) : [id]));
+  ctx.dropKeys(ids, rec.lastF + 1, f); rec.lastF = f;
 }
 function keyAll(f) {
   if (live) { for (const k of CAM) ctx.key('cam.' + k, f, +live[k].toFixed(4), 'linear'); touched.add('cam'); }
@@ -205,8 +239,22 @@ export function padTick(now) {
     live.tx += Math.cos(r) * s; live.ty += Math.sin(r) * s;
     liveFrame = ctx.frame();
   }
-  // record: touchpad always; the PS button too when switched on (Steam or Game Bar may also catch it)
-  if (down(BTN.touchpad) || (pad.psRecord !== false && down(BTN.ps))) toggleRecord();
+  // PS records (when switched on; otherwise a long press on the touchpad does). The touchpad click goes to the gesture reader: back to the camera
+  if (pad.psRecord !== false && down(BTN.ps)) toggleRecord();
+  if (down(BTN.touchpad)) { touchGest.press(true); clickAt = now; }
+  if (up(BTN.touchpad)) { if (pad.psRecord === false && now - clickAt > 600) toggleRecord(); else touchGest.press(false); }
+  // gaze from the touchpad: the head turns a little toward it, easing
+  const hy = approach(headOff.yaw, headAim.yaw, dt, 0.15), hn = approach(headOff.nod, headAim.nod, dt, 0.15);
+  if (hy !== headOff.yaw || hn !== headOff.nod || headAim.yaw || headAim.nod) {
+    headOff = { yaw: hy, nod: hn };
+    const still = !headAim.yaw && !headAim.nod && Math.abs(hy) < 0.05 && Math.abs(hn) < 0.05;
+    for (const [id, v] of [['headYaw', hy], ['headNod', hn]]) {
+      if (still) { if (id in body) { body[id] = ctx.base(id, baseSnap); keyAll(ctx.frame()); delete body[id]; } continue; }
+      const [mn, mx] = ctx.limits(id); body[id] = Math.max(mn, Math.min(mx, ctx.base(id, baseSnap) + v));
+    }
+    if (still) headOff = { yaw: 0, nod: 0 };
+    liveFrame = ctx.frame();
+  }
   for (const [slot] of FACE_SLOTS) { if (down(BTN[slot])) pressFace(slot); else if (up(BTN[slot])) releaseFace(); }
   for (const [slot, label] of PRESET_SLOTS) if (down(BTN[slot])) {
     const id = padOf(ctx.scene()).presets[slot];
@@ -228,16 +276,17 @@ export function padTick(now) {
     const f = ctx.frame();
     for (const id of Object.keys(body)) touched.add(id);
     if (live) touched.add('cam');
-    if (f > rec.lastF) {
-      const ids = [...touched].flatMap(id => (id === 'cam' ? CAM.map(c => 'cam.' + c) : [id]));
-      ctx.dropKeys(ids, rec.lastF + 1, f); rec.lastF = f;
-    }
+    clearAhead(f);
     if (f - rec.lastKey >= KEY_EVERY) keyAll(f);
   }
 }
 
 // ---------------------------------------------------------------- the panel: everything in rows, every slot a picture
-export function padDialog() {
+// Animate › DualSense live… and older callers: open the Pad workspace
+export function padDialog() { return ctx.openPadTab?.(); }
+export const PAD_SECTIONS = [['record', 'Record & touchpad'], ['faces', 'Faces & presets'], ['sticks', 'Sticks & limits']];
+// the Pad workspace: one section at a time, everything in rows, every slot a picture
+export function padPanel(section = 'record') {
   const { h } = ctx, sc = ctx.scene(), pad = padOf(sc), faces = ctx.faces();
   let shown = mode === 'camera' ? 'arms' : mode;
   const save = () => { sc.pad = clone(pad); ctx.refresh(); };
@@ -258,7 +307,7 @@ export function padDialog() {
         h('button', { onclick: async () => { try { const r = await ctx.api('pick-record-folder', {}); show(r.folder); } catch (e) { ctx.toast(e.message, 5000); } } }, 'Change…'),
         h('button', { title: 'Back to the scene\'s own takes folder', onclick: async () => { const r = await ctx.api('pick-record-folder', { clear: true }); show(r.folder); } }, 'Default')),
       h('div', { class: 'pad-row' },
-        h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: pad.psRecord !== false, onchange: e => { pad.psRecord = e.target.checked; save(); } }), 'PS button starts and stops recording'),
+        h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: pad.psRecord !== false, onchange: e => { pad.psRecord = e.target.checked; save(); } }), 'PS button starts and stops recording (off: hold the touchpad click for a second instead)'),
         steamNote),
       h('p', { class: 'hint' }, 'Press ● Rec in the Canvas header (or the touchpad), perform with the controller, your webcam or both, then press Stop. The MP4 with your voice saves itself to this folder as Scene_take_001, 002 and so on. What you did also stays on the timeline as keys you can tweak.'));
   };
@@ -311,32 +360,40 @@ export function padDialog() {
       return h('label', { class: 'pad-axis', title }, h('b', {}, label),
         h('input', { type: 'range', min, max, step, value: pad[key], 'aria-label': label, oninput: e => { pad[key] = Number(e.target.value); out.textContent = pad[key] + unit; save(); } }), out);
     };
+    const buttons = h('div', { class: 'pad-row pad-map' }, ...[['PS', pad.psRecord !== false ? 'Record / stop' : 'Not used'], ['Touchpad', pad.touchGaze !== false ? 'Finger: aim gaze · Click: back to camera' : 'Click: back to camera'],
+      ['D-pad', '← camera · ↑ arms · ↓ legs · → torso'], ['Sticks', 'Alone: swift · Pressed in: slow, eased'], ['Options', 'Save camera angle'], ['Create', 'Ease to next angle']]
+      .map(([k, v]) => h('span', { class: 'pad-key' }, h('b', {}, k), ' ', v)));
+    const touchRow = h('div', {},
+      h('div', { class: 'pad-row' },
+        h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: pad.touchGaze !== false, onchange: e => { pad.touchGaze = e.target.checked; save(); draw(); } }), 'A finger on the touchpad aims his gaze'),
+        rng('Head turns with it', 'headGaze', 0, 20, 1, 'How far his head follows the gaze, in degrees (0 = eyes only)', '°'),
+        hid ? h('span', { class: 'pad-status on' }, '● Touchpad connected') : h('button', { onclick: async () => { const r = await connectTouchpad(); if (!r) ctx.toast('No DualSense touchpad found: plug the controller in by USB or pair it, then try again.', 5000); draw(); } }, 'Connect touchpad')),
+      h('p', { class: 'hint' }, 'Move a finger to where he should look: the gaze holds when you lift it. Click the touchpad to bring his eyes back to the camera. Keyed at the playhead, and through the take while recording.'));
+    const parts = {
+      record: [h('h3', {}, 'Recording: like OBS'), recRow(), h('h3', {}, 'Touchpad: gaze'), touchRow],
+      faces: [h('h3', {}, 'Faces: hold the shoulder button'), faceRow, h('h3', {}, 'Motion presets: tap the shape button'), presetRow],
+      sticks: [h('h3', {}, 'Body: what the sticks move, and how far'),
+        h('div', { class: 'pad-row' }, modeChips,
+          h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: pad.follow, onchange: e => { pad.follow = e.target.checked; save(); } }), 'Elbows and knees bend with the swing')),
+        h('p', { class: 'hint' }, 'Centred, a stick leaves Bunny\'s own animation (and your webcam take) alone. Pushed, it moves him toward these values, never past what the rig allows. The head is not here: it follows the camera.'),
+        ...axisRows,
+        h('h3', {}, 'Feel'),
+        h('div', { class: 'pad-row' }, rng('Camera speed', 'camSpeed', 0.3, 2, 0.1, 'How fast the camera orbits and pushes in', '×'),
+          rng('Swift (stick alone)', 'swift', 0.02, 0.3, 0.01, 'Seconds to catch up with the stick when it is not pressed in', ' s'),
+          rng('Slow (stick pressed in)', 'slow', 0.2, 1.5, 0.05, 'Seconds to catch up with the stick while it is pressed in', ' s'))],
+    };
     return [
-      h('div', { class: 'pad-row' }, status),
-      h('p', { class: 'hint' }, 'D-pad: ← camera · ↑ arms · ↓ legs · → torso. Touchpad (or PS, if switched on): record from the playhead and stop. Options: save the camera angle. Create: ease to the next saved angle (the first is the home shot). A stick pressed in moves slowly and eased; on its own it is swift.'),
-      h('h3', {}, 'Recording: like OBS'), recRow(),
-      h('h3', {}, 'Faces: hold the shoulder button'), faceRow,
-      h('h3', {}, 'Motion presets: tap the shape button'), presetRow,
-      h('h3', {}, 'Body: what the sticks move, and how far'),
-      h('div', { class: 'pad-row' }, modeChips,
-        h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: pad.follow, onchange: e => { pad.follow = e.target.checked; save(); } }), 'Elbows and knees bend with the swing')),
-      h('p', { class: 'hint' }, 'Centred, a stick leaves Bunny\'s own animation (and your webcam take) alone. Pushed, it moves him toward these values, never past what the rig allows. The head is not here: it follows the camera.'),
-      ...axisRows,
-      h('h3', {}, 'Feel'),
-      h('div', { class: 'pad-row' }, rng('Camera speed', 'camSpeed', 0.3, 2, 0.1, 'How fast the camera orbits and pushes in', '×'),
-        rng('Swift (stick alone)', 'swift', 0.02, 0.3, 0.01, 'Seconds to catch up with the stick when it is not pressed in', ' s'),
-        rng('Slow (stick pressed in)', 'slow', 0.2, 1.5, 0.05, 'Seconds to catch up with the stick while it is pressed in', ' s')),
-      h('div', { class: 'row', style: 'margin-top:14px;gap:8px' }, h('button', { class: 'primary', onclick: () => dlg.close() }, 'Done'),
-        h('button', { title: 'Put every button and range back to the defaults for this scene', onclick: () => { Object.assign(pad, clone(DEFAULT_PAD)); save(); draw(); } }, 'Reset to defaults')),
+      h('div', { class: 'pad-row' }, status), buttons,
+      ...(parts[section] || parts.record),
+      h('div', { class: 'row', style: 'margin-top:14px;gap:8px' },
+        h('button', { title: 'Put every button and range back to the defaults for this scene', onclick: () => { Object.assign(pad, clone(DEFAULT_PAD)); save(); draw(); } }, 'Reset Pad to defaults')),
     ];
   };
-  const inner = h('div', {});
-  const draw = () => { inner.replaceChildren(...rows()); tick(); };
-  const dlg = h('dialog', { class: 'pad-dialog' }, h('h2', {}, 'DualSense live'), inner);
+  const wrap = h('div', { class: 'pad-panel' });
+  const draw = () => { if (wrap.querySelector('select:focus, input:focus')) return; wrap.replaceChildren(...rows()); tick(); };
   draw();
-  const onMode = () => { if (mode !== 'camera' && dlg.open) { shown = mode; draw(); } };
+  const onMode = () => { if (!wrap.isConnected) return listeners.delete(onMode); if (mode !== 'camera' && section === 'sticks') { shown = mode; draw(); } };
   listeners.add(onMode);
-  dlg.addEventListener('close', () => { clearInterval(timer); listeners.delete(onMode); dlg.remove(); });
-  document.body.append(dlg); dlg.showModal();
-  return dlg;
+  const stop = setInterval(() => { if (!wrap.isConnected) { clearInterval(timer); clearInterval(stop); listeners.delete(onMode); } }, 2000);
+  return wrap;
 }
