@@ -24,7 +24,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     window.__press = (i, on) => { pad.buttons[i] = { pressed: on, value: on ? 1 : 0 }; };
     navigator.getGamepads = () => [pad];
   });
-  const tap = async i => { await p.evaluate(i => __press(i, true), i); await wait(150); await p.evaluate(i => __press(i, false), i); await wait(150); };
+  // held long enough for a slow CI frame to see it (a 150 ms tap could fall between two frames)
+  const tap = async i => { await p.evaluate(i => __press(i, true), i); await wait(400); await p.evaluate(i => __press(i, false), i); await wait(250); };
   try {
     await p.goto(`http://127.0.0.1:${port}/`);
     await p.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 90000 });
