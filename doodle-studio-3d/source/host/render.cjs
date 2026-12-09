@@ -26,6 +26,8 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
   const queue = [];
   const blender = () => [settings.get().blender, ...BLENDER_GUESSES].find(p => p && fs.existsSync(p));
   const libraryDir = () => settings.get().libraryDir;
+  // My assets: OBJs the user imports or sends from Blender (podcast mode and any room)
+  const assetsDir = () => path.join(settings.get().rendersRoot, 'My assets');
   const safe = n => String(n || 'Untitled scene').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'Untitled scene';
   const base = name => safe(name).replace(/\s+/g, '_');
 
@@ -85,7 +87,7 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
       if (!exe) return resolve({ code: -1, error: 'Blender was not found. Set its path in Render › Blender location.' });
       const log = fs.createWriteStream(logFile);
       // the Doodle Library (sets, props, outfits) is read from its folder on this PC
-      const p = spawn(exe, ['--python-exit-code','1',...args], { windowsHide: true, env: { ...process.env, DSL_LIBRARY: libraryDir(), DSL_BUNNY: path.join(appDir, 'blender') } });
+      const p = spawn(exe, ['--python-exit-code','1',...args], { windowsHide: true, env: { ...process.env, DSL_LIBRARY: libraryDir(), DSL_BUNNY: path.join(appDir, 'blender'), DS3D_ASSETS: assetsDir() } });
       j.proc = p;
       let rules = null;
       const onData = d => {
@@ -415,6 +417,6 @@ module.exports = ({ appDir, settings, notify, onIdle = () => {} }) => {
     },
     blender,
     // Open in Blender (mirror.cjs) builds the shot from the same character file and library
-    blendFor, withMaster, env: () => ({ DSL_LIBRARY: libraryDir(), DSL_BUNNY: path.join(appDir, 'blender') }),
+    blendFor, withMaster, env: () => ({ DSL_LIBRARY: libraryDir(), DSL_BUNNY: path.join(appDir, 'blender'), DS3D_ASSETS: assetsDir() }), assetsDir,
   };
 };

@@ -6,6 +6,7 @@
 // PC (Library › 3D models) and cached.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -167,6 +168,20 @@ export class Stage {
     this.models.set(id, { state: 'loading' });
     this.loader.load(url, g => { this.models.set(id, { state: 'ready', scene: g.scene }); this.dirty = true; this.ctx.changed(); },
       undefined, e => { this.models.set(id, { state: 'missing', error: String(e?.message || e) }); this.ctx.changed(); });
+  }
+  // My assets models come straight from DeepInDoodles\\My assets (no Blender conversion needed)
+  fetchObj(id, file) {
+    this.models.set(id, { state: 'loading' });
+    (this.objLoader ||= new OBJLoader()).load('/assets/' + encodeURIComponent(file), g => {
+      // OBJ is y-up; the stage is Blender's z-up, so stand it up the way Blender's OBJ import does
+      g.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshBasicMaterial(); o.userData.ds_asset = id; } });
+      g.rotation.x = Math.PI / 2;
+      const root = new THREE.Group(); root.add(g);
+      // origin at the bottom centre, like the Blender import, so `at` stands it on the floor
+      const b = new THREE.Box3().setFromObject(root), c = b.getCenter(new THREE.Vector3());
+      g.position.set(-c.x, -c.y, -b.min.z);
+      this.models.set(id, { state: 'ready', scene: root }); this.dirty = true; this.ctx.changed();
+    }, undefined, e => { this.models.set(id, { state: 'missing', error: String(e?.message || e) }); this.ctx.changed(); });
   }
   status() {
     const v = [...this.models.values()];
@@ -390,6 +405,12 @@ export class Stage {
 
   build(it, kind, cat, want) {
     const name = it.id.split(':')[1];
+    if (kind === 'asset') {   // an imported .obj (My assets): drawn in the Doodle look like any scenery piece
+      const m = this.models.get(it.id);
+      if (!m) this.fetchObj(it.id, name);
+      if (m?.state === 'ready') return this.doodle(m.scene);
+      return this.textSprite(m?.state === 'missing' ? 'Model missing' : 'Loading model…', 0.12, { box: true });
+    }
     if (cat === 'prop' || cat === 'scenery') {
       const m = this.models.get(it.id);
       if (!m) want.push(it.id);

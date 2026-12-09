@@ -155,7 +155,7 @@ export function setStage(ctx, patch, shotOnly = false) {
   }
   ctx.pushUndo();
   for (const [k, v] of Object.entries(patch)) {
-    if (k === 'set' && v !== target.set) delete target.setProps;   // pieces belong to their room
+    if (k === 'set' && v !== target.set) { delete target.setProps; delete target.seat; delete target.mode; }   // pieces, the seat he sits in and the room's mode (podcast, whiteboard) belong to their room
     if (v == null || v === '' || v === false && k !== 'shadows' && k !== 'teethEnabled') delete target[k]; else target[k] = v;
   }
   ctx.changed();
