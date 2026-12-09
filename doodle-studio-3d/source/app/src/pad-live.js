@@ -500,7 +500,7 @@ export function padPanel() {
   const small = new Set(['triangle', 'circle', 'cross', 'square', 'create', 'options', 'L1', 'L2', 'R1', 'R2']);
   const pb = (k, cls) => h('button', { class: 'pad-b ' + cls, 'data-key': k, 'aria-pressed': String(inspect === k), title: `${KEYS[k][0]}: ${sub(k)}`, 'aria-label': `${KEYS[k][0]}: ${sub(k)}`, onclick: () => { inspect = k; inspectCalm = false; draw(); } },
     FACE_SLOTS.some(f => f[0] === k) && faceImg(pad.faces[k]) ? faceImg(pad.faces[k]) : null, h('b', {}, KEYS[k][0]),
-    small.has(k) ? (PRESET_SLOTS.some(f => f[0] === k) ? h('span', { class: 'pad-tiny' }, { resetPose: 'Reset', eyes: 'Eyes', boardPart: 'Part', boardCut: 'Board', boardBack: 'Back', none: '' }[pad.actions[k]] ?? (pad.presets[k] ? '●' : '')) : null) : h('span', {}, sub(k)));
+    small.has(k) ? (PRESET_SLOTS.some(f => f[0] === k) ? h('span', { class: 'pad-tiny' }, { resetPose: 'Reset', eyes: 'Eyes', boardPart: 'Part', boardCut: 'Board', boardBack: 'Back', none: '' }[pad.actions[k]] ?? (pad.presets[k] ? 'Motion' : 'Empty')) : null) : h('span', {}, sub(k)));
   // a plain outline of the DualSense behind the buttons (drawn, not a photo: one ink line, brand colours)
   const outline = () => { const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'pad-outline'); svg.setAttribute('aria-hidden', 'true');
