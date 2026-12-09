@@ -154,7 +154,7 @@ def _mouth_detail(arm, objects, source, box, kind):
             driver.expression={
                 'teeth':'t < .5 or o <= .08',
                 'lower_teeth':'t < .5 or a != 5 or o <= .08',
-                'tongue':'(o < .14 and a != 4) or a in (2,5)',
+                'tongue':'not ((o >= .12 and a in (6,8)) or a == 4)',
             }[kind]
             gate=group.nodes.new('FunctionNodeBooleanMath');gate.operation='AND'
             group.links.new(named.outputs['Attribute'],gate.inputs[0]);group.links.new(compare.outputs[0],gate.inputs[1])
