@@ -10,6 +10,13 @@ export function eyeBlink(raw, settings = {}) {
   const allowance = Number.isFinite(input) ? clamp(input / 100, 0, .88) : single ? .65 : 0;
   return clamp(Math.round(clamp((raw - allowance) / ((single ? .98 : 1) - allowance), 0, 1) * 4), 0, 4);
 }
+// Scrunched eyes: a squint (or cheeks pushed up in a big laugh) lowers Bunny's lids a step or two. The eyes and
+// the lid-tucked pupils keep their size; only the lid comes down. Off when his eyes are set to stay open.
+export function squintLids(squint, cheek, settings = {}) {
+  if (settings.eyeInput === 'open' || settings.squint === false) return 0;
+  const s = Math.max(squint || 0, (cheek || 0) * .9), on = clamp(Number(settings.squintAt ?? 45) / 100, .2, .9);
+  return s < on ? 0 : s < on + .22 ? 1 : 2;
+}
 export const EMOTIONS = { neutral: '00 Neutral', smile: '01 Happy', sad: '06 Sad', frown: '04 Angry', surprised: '09 Shock' };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -71,7 +78,13 @@ export function readFace(result, faces, settings = {}) {
   if (!result.faceLandmarks?.[0] || !result.faceBlendshapes?.[0]) return null;
   const b = Object.fromEntries(result.faceBlendshapes[0].categories.map(c => [c.categoryName, c.score]));
   const mean = (a, c) => ((b[a] || 0) + (b[c] || 0)) / 2;
-  const smile = mean('mouthSmileLeft', 'mouthSmileRight'), frown = mean('mouthFrownLeft', 'mouthFrownRight');
+  const smileRead = mean('mouthSmileLeft', 'mouthSmileRight'), frown = mean('mouthFrownLeft', 'mouthFrownRight');
+  // The smile score sags when the head tips up or turns (the model sees the mouth at an angle), which made a
+  // held grin, and its teeth, drop out mid-take. Lift it back by how far the head is off the resting angle.
+  const pm = result.facialTransformationMatrixes?.[0]?.data;
+  const nodNow = pm ? Math.atan2(-pm[9], Math.hypot(pm[8], pm[10])) * 180 / Math.PI : 0, yawNow = pm ? Math.atan2(pm[8], pm[10]) * 180 / Math.PI : 0;
+  const poseOff = clamp(Math.abs(nodNow - (settings.center?.headNod ?? nodNow)) / 45 + Math.abs(yawNow - (settings.center?.headYaw ?? yawNow)) / 70, 0, .45);
+  const smile = clamp(smileRead / (1 - poseOff), 0, 1);
   // MediaPipe labels are the person's anatomical left/right. The video is
   // mirrored only for display, so compensation must use the unmirrored labels.
   const eye = (left, right) => settings.eyeInput === 'left' ? (b[left] || 0) :
@@ -79,7 +92,10 @@ export function readFace(result, faces, settings = {}) {
   const brow = eye('browDownLeft', 'browDownRight'), jaw = b.jawOpen || 0;
   const browSide = side => clamp((b.browInnerUp||0)*.6+(b['browOuterUp'+side]||0)*.75-(b['browDown'+side]||0)*.9,-1,1);
   const browSample={L:browSide('Left'),R:browSide('Right')};
-  const brows={L:calibratedBrow(browSample.L,'L',settings.brows),R:calibratedBrow(browSample.R,'R',settings.brows)};
+  // Uncalibrated, a full frown only reads about -0.4 here (browDown rarely passes .5), which drew a small dent.
+  // Frowns get 2.4x so a real scowl reaches -1; raises keep 1.3x. Calibration (rest/raised/furrow) still wins.
+  const browGain=v=>settings.brows?.channels?.length?v:clamp(v<0?v*2.4:v*1.3,-1,1);
+  const brows={L:browGain(calibratedBrow(browSample.L,'L',settings.brows)),R:browGain(calibratedBrow(browSample.R,'R',settings.brows))};
   const selectedBrow = settings.eyeInput === 'left' ? brows.L : settings.eyeInput === 'right' ? brows.R : null;
   const mouth = mouthSample(result), open = mouthOpening(mouth, settings.mouth) ?? 0;
   const sensitivity = clamp(Number(settings.expressionSensitivity ?? 150)/100,.5,3);
@@ -95,7 +111,9 @@ export function readFace(result, faces, settings = {}) {
   const poutSample = { shrug:b.mouthShrugLower || 0, roll:b.mouthRollLower || 0, depth };
   const pout = detectPout(poutSample, { open, jaw, smile, frown, cornerDrop, sensitivity,
     rest:settings.center?.pout, holding:settings.holdingPout });
-  const emotion = open > .84 && smile < .35 ? 'surprised' : smile > .40/sensitivity ? 'smile' : pout ? 'sad' : furrow ? 'frown' : downMouth ? 'sad' : 'neutral';
+  // hysteresis: a smile starts above .40 but, once on, holds until it drops below .24, so it doesn't flicker
+  const smileOn = (settings.smileHeld ? .24 : .40) / sensitivity;
+  const emotion = open > .84 && smile < .35 ? 'surprised' : smile > smileOn ? 'smile' : pout ? 'sad' : furrow ? 'frown' : downMouth ? 'sad' : 'neutral';
   const m = result.facialTransformationMatrixes?.[0]?.data;
   const raw = m ? { headYaw: Math.atan2(m[8], m[10]) * 180 / Math.PI,
     headNod: Math.atan2(-m[9], Math.hypot(m[8], m[10])) * 180 / Math.PI,
@@ -118,7 +136,7 @@ export function readFace(result, faces, settings = {}) {
     rot: clamp(-(raw.rot - (settings.tiltMode === 'follow' ? 0 : (center.rot || 0))) * amount, -16, 16) || 0,
     mouthAct,
     expression: mouthAct ? 0 : Math.max(0, faces.indexOf(settings.map?.[emotion] || (emotion === 'frown' ? settings.map?.angry : null) || EMOTIONS[emotion])),
-    blink: eyeBlink(eye('eyeBlinkLeft', 'eyeBlinkRight'), settings), gaze: 0,
+    blink: Math.max(eyeBlink(eye('eyeBlinkLeft', 'eyeBlinkRight'), settings), squintLids(eye('eyeSquintLeft', 'eyeSquintRight'), mean('cheekSquintLeft', 'cheekSquintRight'), settings)), gaze: 0,
     mouth: mouthDrawing(open), mouthOpen: open, mouthWidth: 1, mouthTeeth: (emotion === 'smile' ? settings.mouth?.smileTeeth !== false : emotion === 'sad' ? !!settings.mouth?.sadTeeth : emotion === 'frown' ? !!settings.mouth?.frownTeeth : false) ? 1 : 0, browL: selectedBrow ?? brows.L, browR: selectedBrow ?? brows.R, speechMode: 0,
   };
   return { values, raw, emotion, smile, frown, pout, jaw, mouthSample: mouth, browSample, eyeSample: { L: b.eyeBlinkLeft || 0, R: b.eyeBlinkRight || 0 } };

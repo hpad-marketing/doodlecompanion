@@ -543,10 +543,11 @@ function setValue(id, v, { record = true, now = true } = {}) {
 }
 
 // a key at the playhead in the base or the layer being edited, so the final pose shows v
-function keyAt(id, v) {
+const MOUTH_LEAD_IDS = new Set(['mouth', 'mouthOpen', 'mouthWidth', 'mouthTeeth', 'mouthAct']);
+function keyAt(id, v, f = frame) {
   const target = timelineTake?.phase === 'recording' ? project.layers?.[timelineTake.recordLayer] || T() : T();
   const t = DISCRETE.has(id) && !target.take ? project : target;
-  setKey(t, id, frame, project.layers?.length ? +A2.keyValue(project, t, id, frame, v).toFixed(3) : v);
+  setKey(t, id, f, project.layers?.length ? +A2.keyValue(project, t, id, f, v).toFixed(3) : v);
 }
 let tracksQueued = false;
 function scheduleTracks() { if (tracksQueued) return; tracksQueued = true; requestAnimationFrame(() => { tracksQueued = false; drawTracks(); }); }
@@ -2025,14 +2026,18 @@ function webcamDialog(initialMode, cameraTemplate = null) {
     },
     restorePreview: saved => { for (const id of Object.keys(preview)) delete preview[id]; Object.assign(preview, saved); apply(); },
     changed: () => { dirty = true; }, refresh: () => { apply(); drawTracks(); updateHud(); },
-    applyPose: (values, record) => {
+    applyPose: (values, record, { mouthLeadMs = 0 } = {}) => {
       if (playing && !webcamRecording) return;
+      // the mouth is read a camera frame plus the model's time late; in a take it is keyed that much earlier,
+      // so a fast vowel lands on the frame where it was spoken (never before the take starts)
+      const lead = Math.max(0, Math.round(mouthLeadMs / 1000 * (project.fps || scene.fps || 30)));
+      const mouthFrame = Math.max(timelineTake?.start ?? 0, frame - lead);
       const known = new Set(ids());
       const safe = limitHands({ ...valuesNow(), ...values, ...webcamMotionOverlay });
       for (const [id, v] of Object.entries({ ...values, ...safe.changed })) {
         if (!known.has(id) || !captureAllows(id) || !Number.isFinite(v)) continue;
         setValue(id, v, { record: false, now: false });
-        if (record && (!(webcamMotionOverlay && id in webcamMotionOverlay) || id in safe.changed)) { keyAt(id, v); delete preview[id]; dirty = true; }
+        if (record && (!(webcamMotionOverlay && id in webcamMotionOverlay) || id in safe.changed)) { keyAt(id, v, MOUTH_LEAD_IDS.has(id) ? mouthFrame : frame); delete preview[id]; dirty = true; }
       }
       apply(); if (record) scheduleTracks();
     },
