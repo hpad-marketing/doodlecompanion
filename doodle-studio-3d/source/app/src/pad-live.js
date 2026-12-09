@@ -153,7 +153,7 @@ export function padOf(scene) {
 }
 export function padConnected() {
   const pads = (navigator.getGamepads?.() || []).filter(Boolean);
-  return pads.find(g => /dualsense|wireless controller|054c/i.test(g.id)) || pads[0] || null;
+  return pads.find(g => /dualsense|dualshock|wireless controller|054c/i.test(g.id)) || pads[0] || null;
 }
 // what the 3D view should show right now instead of the keyed values (null when the controller is idle)
 export const liveCam = () => live;
@@ -382,7 +382,7 @@ export function padPanel() {
   let shown = mode === 'camera' ? 'arms' : mode;
   const save = () => { sc.pad = clone(pad); ctx.refresh(); };
   const status = h('span', { class: 'pad-status' });
-  const tick = () => { const g = padConnected(); status.title = g ? g.id : ''; status.textContent = g ? '● DualSense connected' : 'Not connected: plug in the DualSense (or pair it) and press any button.'; status.classList.toggle('on', !!g); };
+  const tick = () => { const g = padConnected(); status.title = g ? g.id : ''; status.textContent = g ? (/09cc|05c4|0ba0|dualshock/i.test(g.id) ? '● PS4 controller connected' : '● PS5 controller connected') : 'Not connected: plug in the PS4/PS5 controller (or pair it) and press any button.'; status.classList.toggle('on', !!g); };
   const timer = setInterval(tick, 1000);
   // where recordings go: one folder for every scene, picked once and remembered (an app setting)
   const faceImg = n => (n && faceIndex(n) >= 0 ? h('img', { src: ctx.faceThumb(faceIndex(n)), alt: '' }) : null);
