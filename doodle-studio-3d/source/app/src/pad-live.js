@@ -367,7 +367,7 @@ export function padPanel() {
   let shown = mode === 'camera' ? 'arms' : mode;
   const save = () => { sc.pad = clone(pad); ctx.refresh(); };
   const status = h('span', { class: 'pad-status' });
-  const tick = () => { const g = padConnected(); status.textContent = g ? '● Connected: ' + g.id.replace(/\s*\(.*$/, '') : 'Not connected: plug in the DualSense (or pair it) and press any button.'; status.classList.toggle('on', !!g); };
+  const tick = () => { const g = padConnected(); status.title = g ? g.id : ''; status.textContent = g ? '● DualSense connected' : 'Not connected: plug in the DualSense (or pair it) and press any button.'; status.classList.toggle('on', !!g); };
   const timer = setInterval(tick, 1000);
   // where recordings go: one folder for every scene, picked once and remembered (an app setting)
   const faceImg = n => (n && faceIndex(n) >= 0 ? h('img', { src: ctx.faceThumb(faceIndex(n)), alt: '' }) : null);
@@ -504,7 +504,7 @@ export function padPanel() {
         h('button', { role: 'radio', 'aria-checked': String((pad.gazeMode || 'webcam') === v), 'aria-pressed': String((pad.gazeMode || 'webcam') === v), title: v === 'center' ? 'Always into the camera; the webcam\'s eye tracking is ignored (your head, mouth and body still drive him). The touchpad can still aim them.' : 'The webcam reads your eyes', onclick: () => { pad.gazeMode = v; save(); draw(); } }, n)))),
       check('Follow camera', pad.followCam, v => { pad.followCam = v; }, 'His head and eyes turn to the camera wherever it moves; past the neck\'s limit his body turns too, eased'),
       h('button', { class: 'pad-mic', 'data-key': 'mic', 'aria-pressed': String(inspect === 'mic'), title: 'Microphone: pick it, check the level, set the voice sound', onclick: () => { inspect = 'mic'; draw(); } },
-        pad.mic === false ? 'Mic off' : '🎙 ' + (ctx.mic?.()?.label()?.replace(/^.*\((.*)\).*$/, '$1') || 'Mic'), pad.mic === false ? null : h('span', { class: 'pad-meter' }, h('i'))),
+        pad.mic === false ? null : h('span', { class: 'pad-meter' }, h('i')), h('span', { class: 'pad-mic-name' }, pad.mic === false ? 'Mic off' : (ctx.mic?.()?.label()?.replace(/^.*\((.*)\).*$/, '$1') || 'Mic'))),
       h('button', { class: 'pad-mini', title: 'Put every button and range back to the defaults for this scene', onclick: () => { Object.assign(pad, clone(DEFAULT_PAD)); save(); draw(); } }, 'Reset')),
     h('div', { class: 'pad-main' }, controller(), h('div', { class: 'pad-insp' }, ...inspector())),
   ];

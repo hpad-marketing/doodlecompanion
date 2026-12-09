@@ -345,10 +345,12 @@ body.pad-rec #hud{visibility:hidden}
 .pad-ctl .pad-b[aria-pressed=true]{background:#1F1F1D}
 .pad-tiny{font-size:9px;opacity:.85}
 /* Pad: mic button with a live level, and the mic inspector meter */
-.pad-mic{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;font:inherit;cursor:pointer;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pad-mic{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;font:inherit;cursor:pointer;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pad-mic[aria-pressed=true]{border-color:#E0A64B;box-shadow:inset 0 0 0 1px #E0A64B}
-.pad-meter{display:inline-block;width:46px;height:6px;border-radius:3px;background:rgba(127,127,127,.25);overflow:hidden;flex:none}
+.pad-meter{display:inline-block;width:46px;height:6px;border-radius:3px;background:rgba(31,31,29,.22);overflow:hidden;flex:none}
 .pad-meter.big{width:180px;height:10px;border-radius:5px}
 .pad-meter i{display:block;height:100%;width:0;background:#E0A64B;transition:width 60ms linear}
 .pad-meter i.hot{background:#d2452f}
 .pad-db{min-width:9ch;font-variant-numeric:tabular-nums}
+.pad-mic-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pad-mic[aria-pressed=true] .pad-meter{background:rgba(243,208,142,.3)}

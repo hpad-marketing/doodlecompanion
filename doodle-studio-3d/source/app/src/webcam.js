@@ -352,7 +352,7 @@ export function openWebcam(ctx, services = {}) {
       h('button', { type: 'button', title: 'Look straight into your webcam, then press: this becomes "looking at the camera" for the eye you chose', onclick: () => {
         if (!lastRawGaze || !faceCenter) return say('No eyes seen yet: start the webcam and look into it.');
         faceCenter.gazeBy = { ...faceCenter.gazeBy, [eyeInput.value]: { ...lastRawGaze } }; gazeTracker.reset();
-        scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed(); say('Eyes centred: this is now "looking at the camera".');
+        persistCenter(); ctx.changed(); say('Eyes centred: this is now "looking at the camera".');
       } }, 'I’m looking at the camera: centre eyes'),
       h('label', { class: 'wc-check', title: 'His head and eyes turn to the camera wherever it moves (the sticks, a saved angle, a keyed move). Your face still drives the mouth, brows and expressions.' },
         h('input', { type: 'checkbox', checked: !!ctx.followCam?.(), onchange: e => { ctx.followCam?.(e.target.checked); ctx.changed(); } }), ' Follow camera (head and eyes)')),
@@ -365,8 +365,10 @@ export function openWebcam(ctx, services = {}) {
     try { localStorage.setItem('ds3d.webcam.faceCenter.' + character, JSON.stringify(faceCenter)); } catch {}
     ctx.changed();
   }
+  // the scene's centre and the per-character copy in localStorage move together, so a new scene never starts from a stale centre
+  function persistCenter() { if (!faceCenter) return; scene.webcamFaceSettings.center = { ...faceCenter }; try { localStorage.setItem('ds3d.webcam.faceCenter.' + character, JSON.stringify(faceCenter)); } catch {} }
   if (!faceCenter) { try { faceCenter = JSON.parse(localStorage.getItem('ds3d.webcam.faceCenter.' + character) || 'null') || JSON.parse(localStorage.getItem('ds3d.webcam.templates') || '[]').find(t => t.character === character && t.name === 'My Bunny performance')?.calibration?.faceCenter || null; } catch {} }
-  if (faceCenter && !scene.webcamFaceSettings.center) { scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed(); }
+  if (faceCenter && !scene.webcamFaceSettings.center) { persistCenter(); ctx.changed(); }
   const calibrateNeutral = h('button', { class: 'primary', onclick: () => {
     const armsReady = mode === 'tabletop' && tableInput.arms?.length > 0 || mode === 'mimic' && bodyInput?.torso && bodyInput.arms.length === 2;
     if (!faceRaw && !armsReady) return say('Start the camera and show your face, or both shoulders, elbows and wrists.');
@@ -623,7 +625,7 @@ export function openWebcam(ctx, services = {}) {
   }
   function restoreTemplateCalibration(template) {
     const c = template.calibration; if (!c) return;
-    originalPreview ??= ctx.previewSnapshot(); faceCenter = scene.webcamFaceSettings.center || c.faceCenter || faceCenter;
+    originalPreview ??= ctx.previewSnapshot(); faceCenter = scene.webcamFaceSettings.center || c.faceCenter || faceCenter; if (scene.webcamFaceSettings.center) try { localStorage.setItem('ds3d.webcam.faceCenter.' + character, JSON.stringify(faceCenter)); } catch {}
     const rest = { ...ctx.rigValues(), ...c.bunnyRest };
     if (mode === 'tabletop' && c.table?.arms?.length === 2) { tableEngine = bodyRetarget(c.table, rest, ctx.range, c.restPolicy === 'lowered-v2' && keepArms.checked, DESK_POSE, true); ctx.applyPose(armValues(tableEngine.values), false); }
     if (mode === 'mimic' && c.body) { bodyEngine = bodyRetarget(c.body, rest, ctx.range, keepBody.checked, {}, true); ctx.applyPose(bodyEngine.values, false); }
@@ -672,12 +674,12 @@ export function openWebcam(ctx, services = {}) {
             faceRaw = face.raw; faceCenter ||= { ...face.raw };
             if (!(faceCenter.headSpan > .02) && face.raw.headSpan > .02) {
               faceCenter = { ...faceCenter, headSpan: face.raw.headSpan };
-              scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed();
+              persistCenter(); ctx.changed();
             }
             // the gaze centre belongs to the eye being read: a centre taken with the other eye (or both) is
             // what left a squinting eye off-centre when Use my left / right eye was switched
             const eyeKey = eyeInput.value;
-            if (face.raw.gaze && !faceCenter.gazeBy?.[eyeKey]) { faceCenter.gazeBy = { ...faceCenter.gazeBy, [eyeKey]: { ...face.raw.gaze } }; scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed(); }
+            if (face.raw.gaze && !faceCenter.gazeBy?.[eyeKey]) { faceCenter.gazeBy = { ...faceCenter.gazeBy, [eyeKey]: { ...face.raw.gaze } }; persistCenter(); ctx.changed(); }
             lastRawGaze = face.raw.gaze;
             const gazeOv = ctx.gazeOverride?.();
             if (gazeOv != null) { face.values.gaze = gazeOv; gazeStatus.textContent = gazeOv === 0 ? 'Centred' : GAZE_NAMES[gazeOv]; }
