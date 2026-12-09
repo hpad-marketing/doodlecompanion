@@ -226,11 +226,26 @@ function clearAhead(f) {
   ctx.dropKeys(ids, rec.lastF + 1, f); rec.lastF = f;
 }
 // △○✕□: each runs one action, chosen in the Pad tab: a motion preset, reset the pose, or eyes back to the camera
-export const SHAPE_ACTIONS = [['motion', 'Motion preset'], ['resetPose', 'Reset pose'], ['eyes', 'Eyes to camera'], ['none', 'Nothing']];
+export const SHAPE_ACTIONS = [['motion', 'Motion preset'], ['resetPose', 'Reset pose'], ['eyes', 'Eyes to camera'], ['boardPart', 'Whiteboard: next part'], ['boardCut', 'Whiteboard: cut to board'], ['boardBack', 'Whiteboard: back to presenter'], ['none', 'Nothing']];
 function runShape(slot, label) {
   const pad = padOf(ctx.scene()), act = pad.actions?.[slot] || 'motion';
   if (act === 'resetPose') return resetPose();
   if (act === 'eyes') return lookAtCamera();
+  if (act === 'boardPart') { try { const r = ctx.whiteboard?.({ action: 'cue', frame: ctx.frame() }); if (r?.message) ctx.toast(r.message, 2000); } catch (e) { ctx.toast(e.message, 3000); } return; }
+  if (act === 'boardCut' || act === 'boardBack') {
+    // a hard cut: while flying or recording the live camera jumps there (and keeps flying from it)
+    try {
+      const to = ctx.whiteboard?.({ action: 'angle', which: act === 'boardCut' ? 'board' : 'presenter' })?.cam;
+      if (!to) return;
+      if (live || rec) {
+        const was = { ...(live || ctx.camNow()) }, f = ctx.frame();
+        live = { ...was, ...to }; glide = null;
+        if (rec) { if (f > 0) for (const k of CAM) ctx.key('cam.' + k, f - 1, +was[k].toFixed(4), 'hold'); keyAll(f); }
+      }
+      else ctx.whiteboard({ action: act === 'boardCut' ? 'cut_board' : 'cut_presenter', frame: ctx.frame() });
+    } catch (e) { ctx.toast(e.message, 3000); }
+    return;
+  }
   if (act !== 'motion') return;
   const id = pad.presets[slot];
   if (!id) return ctx.toast(`${label} has no motion preset yet: pick one in the Pad tab`, 3500);
@@ -485,7 +500,7 @@ export function padPanel() {
   const small = new Set(['triangle', 'circle', 'cross', 'square', 'create', 'options', 'L1', 'L2', 'R1', 'R2']);
   const pb = (k, cls) => h('button', { class: 'pad-b ' + cls, 'data-key': k, 'aria-pressed': String(inspect === k), title: `${KEYS[k][0]}: ${sub(k)}`, 'aria-label': `${KEYS[k][0]}: ${sub(k)}`, onclick: () => { inspect = k; inspectCalm = false; draw(); } },
     FACE_SLOTS.some(f => f[0] === k) && faceImg(pad.faces[k]) ? faceImg(pad.faces[k]) : null, h('b', {}, KEYS[k][0]),
-    small.has(k) ? (PRESET_SLOTS.some(f => f[0] === k) ? h('span', { class: 'pad-tiny' }, { resetPose: 'Reset', eyes: 'Eyes', none: '' }[pad.actions[k]] ?? (pad.presets[k] ? '●' : '')) : null) : h('span', {}, sub(k)));
+    small.has(k) ? (PRESET_SLOTS.some(f => f[0] === k) ? h('span', { class: 'pad-tiny' }, { resetPose: 'Reset', eyes: 'Eyes', boardPart: 'Part', boardCut: 'Board', boardBack: 'Back', none: '' }[pad.actions[k]] ?? (pad.presets[k] ? '●' : '')) : null) : h('span', {}, sub(k)));
   // a plain outline of the DualSense behind the buttons (drawn, not a photo: one ink line, brand colours)
   const outline = () => { const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'pad-outline'); svg.setAttribute('aria-hidden', 'true');

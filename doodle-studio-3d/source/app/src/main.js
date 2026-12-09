@@ -54,6 +54,9 @@ import * as MUSS from './music/song.js';
 import * as RP from './ripple.js';
 import { musicTool } from './music/tool.js';
 import * as POD from './podcast.js';
+import * as WB from './whiteboard.js';
+import * as WBUI from './whiteboard-ui.js';
+import { WhiteboardStage } from './whiteboard3d.js';
 import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture, faceThumb } from './libview.js';
 
 const $ = s => document.querySelector(s) || DOCK.query(s);
@@ -270,6 +273,74 @@ function podcastNow(a = {}) {
   if (tab === 'stage' || tab === 'pose') buildPanel();
   apply(); drawTracks();
   return r;
+}
+// ---------------------------------------------------------------- whiteboard mode (whiteboard.js, whiteboard-ui.js, whiteboard3d.js)
+function syncBoard() {
+  if (!wbStage) return;
+  const shown = { ...project, drawings: (project.drawings || []).filter(d => !isolated('d:' + d.id)) };
+  wbStage.sync(shown, stageOf(scene, project, frame), frame, project.fps || scene.fps, { hidden: isolated('lead') && !String(solo || '').startsWith('d:') });
+}
+function bunnyBox() {
+  const pts = view.bodyPoints(null, 6);
+  let minX = 9, maxX = -9, top = 0;
+  for (const p of pts) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); top = Math.max(top, p.z); }
+  return pts.length ? { minX, maxX, top } : { minX: -0.3, maxX: 0.3, top: 1.1 };
+}
+const camNow = f => Object.fromEntries(CAM_IDS.map(id => [id.slice(4), valueAt(project, id, f)]));
+const wbCtx = () => ({ h, scene: () => scene, project: () => project, frame: () => frame, pushUndo, toast,
+  changed: () => { dirty = true; apply(); drawTracks(); updateHud(); },
+  rebuild: () => { if (tab === 'stage' || tab === 'draw') buildPanel(); },
+  setStage: patch => setStage(libCtx(), patch, false), stageNow: () => stageOf(scene, project, frame),
+  wb: wbStage, bunnyBox, aspect: () => scene.width / scene.height, lens: () => Math.max(24, Math.min(50, Math.round(current('cam.lens')))),
+  setCam: cam => { for (const [k, v] of Object.entries(cam)) { setKey(project, 'cam.' + k, frame, v); delete preview['cam.' + k]; } apply(); },
+  cutTo: (name, values, F) => { (scene.angles ||= {})[name] = { ...camNow(F), ...values }; F2.cutTo(f2Ctx(), name, F); },
+  pointArm: (side, P, F) => {
+    const limb = 'arm' + side, c = anim2Ctx(), v = c.valuesAt(F);
+    view.pose(v);
+    view.group.updateMatrixWorld();
+    const sh = new THREE.Vector3().copy(view.rig.bones.get(`upper_arm_fk.${side}`).headV).applyMatrix4(view.rig.A.get(`upper_arm_fk.${side}`) || new THREE.Matrix4()).applyMatrix4(view.group.matrixWorld);
+    const reach = A2.endPoint(view, { ...v, ['elbow' + side]: 0 }, limb).distanceTo(sh) * 0.9;
+    // out to his side toward the spot: never up past 30° (it would reach behind his head), never more
+    // than a little back (the board is behind him: the arm angles back just enough for the beam to land)
+    const to = new THREE.Vector3(...P).sub(sh), flat = Math.hypot(to.x, to.y);
+    let r = null, lift = Math.min(30, Math.atan2(to.z, flat) * 180 / Math.PI);
+    for (let k = 0; k < 4; k++, lift -= 10) {
+      const dir = new THREE.Vector3(to.x, Math.min(to.y, Math.abs(to.x) * 0.4), 0).normalize().multiplyScalar(Math.cos(lift * Math.PI / 180));
+      dir.z = Math.sin(lift * Math.PI / 180);
+      r = A2.solve(view, v, limb, dir.normalize().multiplyScalar(reach).add(sh), range, 24);
+      view.pose({ ...v, ...r.values });
+      if (!view.ruleCheck().clips.some(n => /arm|hand|cuff|sleeve/.test(n))) break;
+    }
+    for (const [id, val] of Object.entries(r.values)) setKey(project, id, F, val, 'ease');
+    view.pose(c.valuesAt(frame));
+    return { limb, missCm: +(r.error * 100).toFixed(1), lift: Math.round(lift) };
+  },
+  podcastOff: () => { if (POD.podcastAct(podCtx(), { action: 'status' }).on) { POD.podcastAct(podCtx(), { action: 'off' }); seatCache.key = null; } },
+  openDraw: () => { setTab('draw'); drawOnScreen('board'); } });
+function whiteboardNow(a = {}) {
+  const r = WBUI.act(wbCtx(), a);
+  if (tab === 'stage' || tab === 'draw') buildPanel();
+  apply(); drawTracks();
+  return r;
+}
+// the board's pictures for a render: one PNG per distinct look, numbered in order (Blender shows
+// them as an image sequence, whiteboard.py); br is the bridge shot, s the shot
+async function boardForRender(s, br) {
+  if (!br?.board) return br;
+  const b = WB.boardOf(s), [W, H] = WB.texSize(b), fps = s.fps || scene.fps;
+  const dir = `${await renderRootNow()}/${safeName(scene.name)}/work/board/${safeName(s.code || 'shot')}_${br.board.key}`;
+  const seen = new Map(), images = [];
+  for (const run of WB.boardRuns(s, s.length, fps)) {
+    if (!seen.has(run.sig)) {
+      const i = seen.size + 1;
+      const r = await api('write-file', { path: `${dir}/board_${String(i).padStart(4, '0')}.png`, data: pngOf(W, H, g => WB.paintBoard(g, W, H, s, run.t, fps)) });
+      seen.set(run.sig, { i, path: r.path });
+    }
+    const im = seen.get(run.sig);
+    images.push({ i: im.i, path: im.path, start: run.start, length: run.length });
+  }
+  br.board.images = images;
+  return br;
 }
 // a model made outside the library (.obj from any app, or modelled in Blender over the live link):
 // copied into DeepInDoodles\My assets, then placed like a scenery piece and drawn in the doodle look
@@ -626,6 +697,7 @@ function apply() {
   updateHud();
   overlayDraw?.();
   drawDrawings();
+  syncBoard();
   drawPost();
   BU?.draw();
   if (view3.onion || onionShown) { const t = performance.now(); drawOnion(animCtx()); onionShown = view3.onion; perf('onion skin', performance.now() - t); }
@@ -717,7 +789,7 @@ function captionWord(l, f) { const n = P.captionLines(l.text).flat().length; ret
 // the head's screen height (0 top, 1 bottom) in the live view, for caption placement
 function liveHeadY() { try { view.camera.updateMatrixWorld(); return (1 - view.headPoint().project(view.camera).y) / 2; } catch { return null; } }
 // ---------------------------------------------------------------- drawings (drawings.js): SVGs and hand lines on their own layer
-let drawStage = null, drawSel = 0, solo = null, draftPlate = null;
+let drawStage = null, wbStage = null, drawSel = 0, solo = null, draftPlate = null;
 const plateOptions = [['off', 'Show stage'], ['paper', 'Clean plate · Paper'], ['white', 'Clean plate · White'], ['mustard', 'Clean plate · Mustard']];
 const isolated = key => solo != null && solo !== key;
 function drawDrawings() {
@@ -735,7 +807,7 @@ async function drRun(a) { try { const r = await dr(a); if (r?.message) toast(r.m
 async function dr(a = {}) {
   const done = (r, message) => ({ ...r, message });
   const changed = () => { dirty = true; apply(); updateHud(); drawTracks(); if (tab === 'draw') buildPanel(); };
-  const list = () => DR.drawingsOf(project).map((d, i) => ({ index: i, id: d.id, name: d.name, layer: d.layer, x: d.x, y: d.y, size: d.size, rot: d.rot, depth: d.depth, frame: d.frame, build: d.build, until: d.until, noise: d.noise, boil: d.boil, colour: d.colour, plate: d.plate ?? null, strokes: d.strokes.length, placed: d.layer === 'scene' ? !!d.world : undefined }));
+  const list = () => DR.drawingsOf(project).map((d, i) => ({ index: i, id: d.id, name: d.name, layer: d.layer, x: d.x, y: d.y, size: d.size, rot: d.rot, depth: d.depth, frame: d.frame, build: d.build, until: d.until, noise: d.noise, boil: d.boil, colour: d.colour, plate: d.plate ?? null, strokes: d.strokes.length, placed: d.layer === 'scene' ? !!d.world : undefined, ...(d.layer === 'board' ? { buildOpts: WB.buildOf(d), noiseOpts: WB.noiseOf(d), parts: WB.partsOf(d).length } : {}) }));
   const fit = (art, size) => Math.min(size ?? 0.35, 0.85 * (scene.width / scene.height) / Math.max(0.1, art.aspect || 1));
   switch (a.action || 'list') {
     case 'list': return { drawings: list() };
@@ -745,12 +817,26 @@ async function dr(a = {}) {
       if (!text) throw Error('Give svg (the SVG text) or path (an .svg file on this PC)');
       const art = DR.parseSvg(text);
       pushUndo('Import SVG drawing');
-      const d = DR.add(project, art, { ...a, name: a.name || (a.path ? a.path.split(/[\\/]/).pop().replace(/\.svg$/i, '') : 'Drawing'), frame: a.frame ?? frame, size: fit(art, a.size) });
+      const onBoardLayer = a.layer === 'board';
+      const d = DR.add(project, art, { ...a, name: a.name || (a.path ? a.path.split(/[\\/]/).pop().replace(/\.svg$/i, '') : 'Drawing'), frame: a.frame ?? frame, size: onBoardLayer ? Math.min(a.size ?? 0.7, 0.9 * (WB.boardOf(project).w / WB.boardOf(project).h) / Math.max(0.1, art.aspect || 1)) : fit(art, a.size), ...(onBoardLayer ? { x: a.x ?? 0.5, y: a.y ?? 0.5, build: a.build ?? 48 } : {}) });
+      if (onBoardLayer) WB.setModifiers(d, a.buildOpts || {});
       if (d.layer === 'scene') DR.place(d, view);
       drawSel = DR.drawingsOf(project).length - 1; changed();
       return done({ index: drawSel, strokes: d.strokes.length, layer: d.layer }, `"${d.name}" drawn on ${d.layer === 'scene' ? 'in the 3D scene' : 'over the screen'} from frame ${d.frame} (${d.strokes.length} lines)`);
     }
     case 'draw': {
+      if (a.layer === 'board') {
+        // strokes in board fractions (y down), kept where they were drawn; times/parts for Drawing speed and Additive
+        const b = WB.boardOf(project), raw = (a.strokes || []).map(s => s.map(([x, y]) => [+x, +y])).filter(s => s.length > 1);
+        if (!raw.length) throw Error('Draw at least one line on the board');
+        const fit = WB.boardArt(raw, b.w / b.h);
+        pushUndo('Draw on the board');
+        const d = DR.add(project, fit.art, { ...a, layer: 'board', name: a.name || 'Board drawing', frame: a.frame ?? frame, x: fit.x, y: fit.y, size: Math.max(0.005, fit.size), until: a.until ?? null, build: a.build ?? 48, plate: null });
+        if (Array.isArray(a.times) && a.times.length === raw.length) d.times = a.times.map(([t0, l]) => [+t0, +l]);
+        WB.setModifiers(d, { ...(a.buildOpts || {}), ...(a.parts ? { parts: a.parts } : {}) });
+        drawSel = DR.drawingsOf(project).length - 1; changed();
+        return done({ index: drawSel, strokes: d.strokes.length }, `Board drawing builds from frame ${d.frame} (${WB.buildOf(d).mode})`);
+      }
       // strokes: [[[x, y], ...], ...] frame fractions, y down: hand lines become one drawing where they were drawn
       const raw = (a.strokes || []).map(s => s.map(([x, y]) => [x * scene.width / scene.height, y])).filter(s => s.length > 1);
       if (!raw.length) throw Error(a.fill ? 'Draw a shape with at least three points' : 'Draw at least one line');
@@ -786,7 +872,7 @@ function importSvg(layer = 'screen') {
   inp.click();
 }
 let closeDrawMode, drawTools;
-function drawOnScreen() {
+function drawOnScreen(startLayer = null) {
   if (closeDrawMode) return;
   if (timelineTake && timelineTake.phase !== 'review') {
     toast('Finish recording before drawing.');
@@ -802,12 +888,23 @@ function drawOnScreen() {
   let canvasMode = 'pencil';
   const select = (label, entries) => h('select', { 'aria-label': label },
     ...entries.map(([value, text]) => h('option', { value }, text)));
-  const layer = select('Drawing layer', [['screen','Screen overlay'],['scene','3D scene']]);
+  const boardOn = WB.isOn(stageOf(scene, project, frame));
+  const layer = select('Drawing layer', [['screen','Screen overlay'],['scene','3D scene'], ...(boardOn ? [['board','Whiteboard']] : [])]);
+  if (boardOn) layer.value = startLayer === 'board' || startLayer == null ? 'board' : startLayer;
+  // whiteboard: how it builds (Blender's Build modes), and where Additive parts break
+  const buildMode = select('Build mode', WB.BUILD_MODES.map(([v, n]) => [v, n]));
+  buildMode.value = drawNew.buildMode || 'sequential';
+  buildMode.addEventListener('change', () => { drawNew.buildMode = buildMode.value; });
+  const breaks = [];
+  const newPart = h('button', { type: 'button', title: 'Additive: what you draw next is the next part (it draws on at its own cue)', onclick: () => { if (strokes.length && !breaks.includes(strokes.length)) breaks.push(strokes.length); toast(`Part ${breaks.length + 1}: draw the next part`, 2000); } }, 'New part');
+  const boardOnly = [h('label', {class:'draw-tool-field'}, 'Build mode', buildMode), newPart];
+  const showBoardOnly = () => { for (const el of boardOnly) el.hidden = layer.value !== 'board'; };
   const plate = select('Drawing background', plateOptions);
   plate.value = 'paper';
   const previewPlate = () => { draftPlate = DR.plateColour(plate.value) ? plate.value : null; drawDrawings(); };
   plate.addEventListener('change', previewPlate);
-  layer.addEventListener('change', () => { plate.value = layer.value === 'scene' ? 'off' : 'paper'; previewPlate(); });
+  layer.addEventListener('change', () => { plate.value = layer.value === 'screen' ? 'paper' : 'off'; plate.disabled = layer.value === 'board'; showBoardOnly(); previewPlate(); });
+  if (layer.value === 'board') { plate.value = 'off'; plate.disabled = true; }
   const colour = select('Ink colour', [['ink','Ink'],['mustard','Mustard']]);
   const exposure = h('input', { type: 'checkbox', checked: drawNew.buildOn });
   const buildFrames = h('input', {type:'number', min:1, max:600, step:1, value:drawNew.build,
@@ -859,7 +956,8 @@ function drawOnScreen() {
       h('label', {class:'draw-tool-field'}, 'Build', exposure),
       h('label', {class:'draw-tool-field'}, 'Reveal frames', buildFrames),
       buildPreview,
-      control('Noise',shake,'noise',n=>n+'%')),
+      control('Noise',shake,'noise',n=>n+'%'),
+      ...boardOnly),
     section('Placement', h('label',{class:'draw-tool-field'},'Layer',layer), h('label',{class:'draw-tool-field'},'Background',plate)),
     h('footer',{class:'draw-workspace-footer'},save));
   const resize = new ResizeObserver(redraw);
@@ -878,6 +976,7 @@ function drawOnScreen() {
   resize.observe(cv);
   colour.addEventListener('change',redraw);
   tool('pencil');
+  showBoardOnly();
   previewPlate();
   redraw();
 
@@ -971,6 +1070,7 @@ function drawOnScreen() {
     history.push({ strokes: strokes.slice(), mode: canvasMode });
     if(mode !== 'erase') {
       current = [];
+      current.t0 = performance.now();
       current.shape = ['line','rectangle','ellipse'].includes(mode);
       strokes.push(current);
     }
@@ -989,6 +1089,7 @@ function drawOnScreen() {
       strokes.splice(0,strokes.length,...history.pop().strokes);
     }
     if (event === 'pointerup' && current && current.length > 1) mark(e);
+    if (current) current.t1 = performance.now();
     if (current && (event !== 'pointerup' || current.length < (canvasMode === 'fill' ? 3 : 2))) strokes.pop();
     if (current?.shape && current.every(([x,y]) => x === current[0][0] && y === current[0][1])) {
       if (strokes.at(-1) === current) strokes.pop();
@@ -1019,6 +1120,29 @@ function drawOnScreen() {
       const inGap = !characterClips.some(clip => frame >= clip.start && frame < clip.end);
       const gapEnd = characterClips.find(clip => clip.start > frame)?.start ?? project.length;
       const until = inGap ? gapEnd : Math.min(project.length, frame + Math.max(build, Math.round(scene.fps * 2)));
+      if (layer.value === 'board') {
+        // frame points onto the board (a line that leaves the board breaks there); stays to the end of the shot
+        const b = WB.boardOf(project), w = cv.clientWidth, hh = cv.clientHeight, out = [], times = [], parts = [];
+        const draftOne = pts => canvasMode === 'pressure' ? DR.pressureOutline(pts, w, hh, +width.value * Math.max(w, hh) / 1920, +smoothing.value / 100) : pts.shape ? pts : DR.smoothStroke(pts, +smoothing.value / 100);
+        let inPart = 0, t00 = null;
+        strokes.forEach((src, k) => {
+          if (breaks.includes(k) && inPart) { parts.push(inPart); inPart = 0; }
+          const path = draftOne(src);
+          if (path.length < 2) return;
+          const t0 = src.t0 ?? performance.now(), t1 = src.t1 ?? t0 + 300;
+          t00 ??= t0;
+          let cur = [];
+          const flush = () => { if (cur.length > 1) { out.push(cur); times.push([+((t0 - t00) / 1000).toFixed(3), +Math.max(0.05, (t1 - t0) / 1000).toFixed(3)]); inPart++; } cur = []; };
+          for (const [x, y] of path) { const hit = wbStage.frameToBoard(b, x, y); if (hit) cur.push([hit.u, hit.v]); else flush(); }
+          flush();
+        });
+        if (inPart) parts.push(inPart);
+        if (!out.length) throw Error('Draw on the board itself: those lines missed it');
+        await dr({ action: 'draw', layer: 'board', colour: colour.value, fill: canvasMode !== 'pencil', strokes: out, times, parts: buildMode.value === 'additive' && parts.length > 1 ? parts : undefined,
+          build: exposure.checked ? Math.max(1, drawNew.build) : 0, buildOpts: { mode: buildMode.value }, noise: drawNew.noise, boil: drawNew.boil, brushWidth: +width.value });
+        if (cv.isConnected) { strokes.length = history.length = breaks.length = 0; showDrawing(); cv.focus({ preventScroll: true }); }
+        return;
+      }
       await dr({action:'draw',layer:layer.value,colour:colour.value,depth:1,until,fill:canvasMode !== 'pencil',plate:plate.value,
         build: Math.min(build, until - frame),noise:drawNew.noise,boil:drawNew.boil,
         brushWidth:+width.value,strokes:draftPaths(cv.clientWidth,cv.clientHeight)});
@@ -1098,11 +1222,12 @@ function drawingsPanel() {
   const noiseSet = o => { d.noise = noiseWas; drRun({ action: 'set', index: i, ...o }); };
   const selectedDrawing = h('div', {}, cards,
     h('fieldset', {}, h('legend', {}, 'Modifiers'),
-      modifier('build', 'Build', num('Build frames', 'build', d.build, 1, 600, 1, 'Frames to reveal the drawing')),
-      modifier('noise', 'Noise', noiseRow(d.noise, d.boil, noiseSet, noiseLive))),
+      modifier('build', 'Build', d.layer === 'board' ? null : num('Build frames', 'build', d.build, 1, 600, 1, 'Frames to reveal the drawing')),
+      modifier('noise', 'Noise', d.layer === 'board' ? null : noiseRow(d.noise, d.boil, noiseSet, noiseLive)),
+      d.layer === 'board' ? WBUI.modifierRows(wbCtx(), d, i) : null),
     grp('Where',
       h('label', { class: 'dr-f' }, 'Background', background),
-      sel('Layer', 'layer', [['screen', 'On the screen'], ['scene', 'In the 3D scene']], 'On the screen: over everything, like a 2D cutaway. In the 3D scene: stands in the world, so characters can pass in front of it.'),
+      sel('Layer', 'layer', [['screen', 'On the screen'], ['scene', 'In the 3D scene'], ['board', 'On the whiteboard']], 'On the screen: over everything, like a 2D cutaway. In the 3D scene: stands in the world, so characters can pass in front of it. On the whiteboard: drawn on the board (Whiteboard mode).'),
       sel('Colour', 'colour', [['ink', 'Ink'], ['mustard', 'Mustard']], 'Brand colours only'),
       num('Brush size', 'brushWidth', DR.brushWidth(d.brushWidth), 1, 64, 0.01, 'Pixels on a 1920 px reference frame'),
       num('Across %', 'x', d.x, -50, 150, 1, 'Centre, left to right across the frame', 100), num('Down %', 'y', d.y, -50, 150, 1, 'Centre, top to bottom', 100),
@@ -2375,7 +2500,7 @@ function buildPanel() {
     } else if (s === 'presets') c.append(cameraPresetsPanel(presetCtx()));
     else c.append(h('div', { class: 'ws three' }, ...shelves('camera:' + s).map(x => h('div', { class: 'col' }, x))));
   } else if (tab === 'stage') {
-    if (s === 'set') c.append(POD.podcastCard(podCtx()), setPanel(libCtx()));
+    if (s === 'set') c.append(POD.podcastCard(podCtx()), WBUI.card(wbCtx()), setPanel(libCtx()));
     if (s === 'light') c.append(lightPanel(libCtx()));
     else if (s === 'wardrobe') c.append(wardrobePanel(libCtx()));
     else if (s === 'items') c.append(itemsPanel(libCtx()));
@@ -5340,10 +5465,10 @@ async function exportTakeNow({ from = null, to = null, width = null, height = nu
     : timelineRange();
   const name = filePath?.split(/[\\/]/).pop().replace(/\.ds3d$/i, '') || scene.name;
   return exportTake({ h, api, toast, view: () => view, scene: () => scene, project: () => project, range: timelineRange, goto, frame: () => frame, sceneStart,
-    setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null }, { range, width, height, record, mic });
+    setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null, mode: () => stageOf(scene, project, frame).mode || '' }, { range, width, height, record, mic });
 }
 // DualSense live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
-PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () => data.face.faces, frame: () => frame, playing: () => playing,
+PAD.initPad({ h, toast, scene: () => scene, project: () => project, whiteboard: a => whiteboardNow(a), faces: () => data.face.faces, frame: () => frame, playing: () => playing,
   togglePlay: () => togglePlay(), refresh: () => { apply(); drawTracks(); }, label: id => LABEL[id] || id,
   faceThumb: i => faceThumb(data, i), picture: row => libPicture(h, row), motionPicker: (rows, opts) => motionPicker(h, rows, opts),
   camNow: home => Object.fromEntries(['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'].map(k => [k, home ? valueAt(project, 'cam.' + k, 0) : current('cam.' + k)])),
@@ -5373,7 +5498,7 @@ async function renderMarkedRange() {
   if(scene!==owner||project!==shot)return;
   const name=filePath?.split(/[\\/]/).pop().replace(/\.ds3d$/i,'') || scene.name;
   const r=await api('render',{name,code:project.code+'-range-'+bounds.in+'-'+bounds.out,
-    shot:bridge(shot),range:bounds,fps:scene.fps,...frameSize([shot]),post,
+    shot:await boardForRender(shot, bridge(shot)),range:bounds,fps:scene.fps,...frameSize([shot]),post,
     audio:shot.audio?.path || null, sceneAudio:scene.audio?.path || null, ...rootReq()});
   toast(r.message || 'Range export started');pollRender();
 }
@@ -5385,6 +5510,8 @@ async function render(still = false, preview = false, stillFrame = null, previz 
   try {
     const post = still ? null : await buildPost([scene.active], false);
     const one = previz ? { ...bridge(project), previz: true } : bridge(project);
+    if (!still) await boardForRender(project, one);
+    else if (one.board) { const b = WB.boardOf(project), [W, H] = WB.texSize(b), F = stillFrame ?? frame, r = await api('write-file', { path: `${await renderRootNow()}/${safeName(scene.name)}/work/board/still_${one.board.key}_${F}.png`, data: pngOf(W, H, g => WB.paintBoard(g, W, H, project, F, project.fps || scene.fps)) }); one.board.images = [{ i: 1, path: r.path, start: 0, length: project.length }]; }
     if (still) one.stage = stageOf(scene, project, stillFrame ?? frame);   // a still shows the location of its frame
     const parts = still ? [] : renderParts(project, { code: project.code, audio: null, shot: one });
     const r = parts.length > 1
@@ -5402,7 +5529,9 @@ async function renderScene(preview = false, checked = false, previz = false) {
   scene.name = $('#shot-name').value || scene.name;
   try {
     const chunk = chunkSize(scene.shots.reduce((n, s) => n + s.length, 0), scene.fps);   // about four chunks over the whole scene
-    const shots = scene.shots.flatMap(s => renderParts(s, { code: s.code, audio: s.audio?.path || null, shot: previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s)) }, scene, chunk));
+    const bridged = [];
+    for (const s of scene.shots) bridged.push(await boardForRender(s, previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s))));
+    const shots = scene.shots.flatMap((s, i) => renderParts(s, { code: s.code, audio: s.audio?.path || null, shot: bridged[i] }, scene, chunk));
     const post = await buildPost(scene.shots.map((_, i) => i), true);
     const r = await api('render-scene', { name: scene.name, fps: scene.fps, ...frameSize(scene.shots), audio: scene.audio?.path || null, preview, shots, post, ...rootReq() });
     toast(r.message || 'Scene render started');
@@ -5702,6 +5831,7 @@ function loop() {
   BUNNY_IDS = PARTS.flatMap(p => p[2]);
   stage = new ST.Stage(view, stageCtx());
   drawStage = new DrawingStage(view);
+  wbStage = new WhiteboardStage(view, stage);
   buildMenu(); buildTabs(); buildRail(); buildCanvasTop(); bindViewport(); bindKeys(); bindTimelineWheel(); bindCameraPresets(presetCtx());
   DOCK.init({ icon, resized: () => { layout(); drawTracks(); }, toast, busy: () => playing || !!stage?.busy(), popOut: () => popOut(wfCtx()), pointerdownIn });
   // "group": frames the lead and every co-star together
@@ -5818,6 +5948,13 @@ function loop() {
     },
     location: a => locationAct(a),
     podcast: a => podcastNow(a || {}),
+    // whiteboard mode (whiteboard-ui.js act)
+    whiteboard: a => whiteboardNow(a || {}),
+    // checks for tests and Claude: the live board picture (ink pixels, a picture key), the render's pictures, the laser dot
+    whiteboardInk: () => { apply(); const c = wbStage.canvas, a = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] < 90) n++; return n; },
+    whiteboardPicture: () => { apply(); const c = wbStage.canvas, a = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let h1 = 7; for (let i = 0; i < a.length; i += 97) h1 = (h1 * 31 + a[i]) % 1000000007; return h1; },
+    whiteboardRuns: () => { const runs = WB.boardRuns(project, project.length, project.fps); return { pictures: new Set(runs.map(r => r.sig)).size, runs: runs.length, covered: runs.reduce((n, r) => n + r.length, 0) }; },
+    whiteboardDot: () => { apply(); const d = wbStage.dot; return { onBoard: !!d.visible, at: d.visible ? d.position.toArray().map(v => +v.toFixed(3)) : null }; },
     importAsset: a => importAssetNow(a || {}),
     exportTake: a => exportTakeNow(a || {}),
     padTab: key => { const r = setTab('pad'); if (key) PAD.padInspect(key); return r; },

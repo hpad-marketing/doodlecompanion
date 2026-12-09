@@ -15,10 +15,11 @@ export const CORNER = 0.035;  // board corner radius (m), as in whiteboard.py
 // ---------------------------------------------------------------- the pointer props (shared numbers with whiteboard.py)
 // along the hand: 0 at the fist (60% down the hand bone), + toward the fingertips. Metres.
 export const PROPS = {
-  stick: { back: 0.06, front: 0.56, r0: 0.017, r1: 0.011, tip: 0.016 },     // a thin wooden pointer, ink tip
-  laser: { back: 0.05, front: 0.115, r0: 0.018, r1: 0.018, cap: 0.022, button: 0.009 },   // a pen-sized laser pointer
+  stick: { back: 0.06, front: 0.56, r0: 0.022, r1: 0.015, tip: 0.02 },     // a thin wooden pointer, ink tip
+  laser: { back: 0.05, front: 0.115, r0: 0.02, r1: 0.02, cap: 0.044, button: 0.009 },   // a pen-sized laser pointer
 };
 export const FIST_AT = 0.6;
+export const DOT_R = 0.012, RING_R = 0.017;   // the laser dot: a mustard disc on an ink one
 
 function roundedRect(w, h, r, n = 6) {
   const pts = [], c = [[w / 2 - r, h / 2 - r, 0], [-w / 2 + r, h / 2 - r, 90], [-w / 2 + r, -h / 2 + r, 180], [w / 2 - r, -h / 2 + r, 270]];
@@ -53,16 +54,16 @@ export class WhiteboardStage {
     this.floorLine = new LineSegments2(new LineSegmentsGeometry(), this.lineMat); this.floorLine.onBeforeRender = sync; this.floorLine.raycast = () => {};
     this.root.add(this.edge, this.floorLine);
     this.dot = new THREE.Group();
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.018, 24), new THREE.MeshBasicMaterial({ color: MUSTARD.clone(), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
-    disc.rotation.x = Math.PI / 2;
-    const ring = new LineSegments2(new LineSegmentsGeometry().setPositions(roundedRect(0.036, 0.036, 0.018, 8).flatMap((p, i, a) => i ? [...this.dotXZ(a[i - 1]), ...this.dotXZ(p)] : []).slice(0)), this.lineMat);
-    ring.onBeforeRender = sync;
-    this.dot.add(disc, ring); this.dot.visible = false;
+    for (const [r, c, lift] of [[DOT_R, MUSTARD, -4], [RING_R, INK, -2]]) {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(r, 24), new THREE.MeshBasicMaterial({ color: c.clone(), polygonOffset: true, polygonOffsetFactor: lift, polygonOffsetUnits: lift * 2 }));
+      m.rotation.x = Math.PI / 2; m.raycast = () => {};
+      this.dot.add(m);
+    }
+    this.dot.visible = false;
     this.root.add(this.dot);
     this.prop = null; this.propKind = null;
     this.sig = ''; this.geoSig = '';
   }
-  dotXZ([x, y]) { return [x, -0.002, y]; }
 
   // the board's line in texture px at this camera: Bunny's ink on screen, measured across the board
   measureLine(b) {
@@ -116,7 +117,7 @@ export class WhiteboardStage {
     if (kind === 'stick') {
       const tip = new THREE.Mesh(new THREE.SphereGeometry(P.tip, 16, 10), ink); tip.position.y = P.front; g.add(tip);
     } else {
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(P.cap / 2 + 0.002, P.cap / 2 + 0.002, 0.03, 20), ink); cap.position.y = P.front - 0.015; g.add(cap);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(P.cap / 2 + 0.002, P.cap / 2 + 0.002, 0.03, 20), ink);   // the ink nose the beam leaves from cap.position.y = P.front - 0.015; g.add(cap);
       const btn = new THREE.Mesh(new THREE.SphereGeometry(P.button, 12, 8), ink); btn.position.set(0, P.front - 0.06, P.r0 * 0.9); g.add(btn);
     }
     const wrap = new THREE.Group(); wrap.add(g);
@@ -136,7 +137,7 @@ export class WhiteboardStage {
     return new THREE.Matrix4().makeBasis(x, y, z).setPosition(head);
   }
   syncProp(b) {
-    const kind = b.pointer && WB.BOARD_DEFAULT && ['stick', 'laser'].includes(b.pointer) ? b.pointer : null;
+    const kind = ['stick', 'laser'].includes(b.pointer) ? b.pointer : null;
     if (kind !== this.propKind) {
       if (this.prop) this.view.scene.remove(this.prop);
       this.prop = kind ? this.buildProp(kind) : null; this.propKind = kind;
@@ -144,7 +145,7 @@ export class WhiteboardStage {
     }
     this.dot.visible = false;
     if (!this.prop) return;
-    const side = b.hand === 'R' ? 'R' : 'L', rest = this.holdFrame(side);
+    const side = b.hand === 'L' ? 'L' : 'R', rest = this.holdFrame(side);
     if (!rest) { this.prop.visible = false; return; }
     this.prop.visible = this.view.group.visible;
     const A = this.view.rig.A.get('DEF-hand.' + side) || new THREE.Matrix4();
@@ -181,36 +182,39 @@ export class WhiteboardStage {
 // ---------------------------------------------------------------- layout: board beside Bunny, framed for the shot's aspect
 // bunny: { minX, maxX, top } of the posed lead in the world; aspect = width / height of the frame.
 // The board fills about 75% of a landscape frame's width (80% of a portrait one) and stands on the
-// wall behind him, on the side of the hand that holds the pointer (his left = screen right).
-export function layout(bunny, aspect, side = 'L') {
+// wall behind him, on the side of the hand that holds the pointer (Doodle Studio's sides: R = screen right).
+export function layout(bunny, aspect, side = 'R') {
   const portrait = aspect < 1;
   const h = portrait ? 1.05 : 1.12, w = portrait ? Math.min(1.6, h * 1.35) : 1.9;
-  const s = side === 'R' ? -1 : 1;
+  const s = side === 'L' ? -1 : 1;
   const edge = s > 0 ? bunny.maxX : bunny.minX;
-  const gap = portrait ? -0.1 : 0.06;   // portrait: he stands a little in front of its near edge
+  const gap = portrait ? -0.1 : -0.1;   // he stands a little in front of its near edge, so the board can fill most of the frame
   const x = edge + s * (gap + w / 2);
   const z = Math.max(h / 2 + 0.42, Math.min(bunny.top - 0.05, 1.3) - h / 2 + 0.55 * h);
   return { at: [+x.toFixed(3), 0.42, +z.toFixed(3)], w: +w.toFixed(3), h: +h.toFixed(3) };
 }
-// a camera (Doodle Studio's yaw/pitch/dist/lens/target model) that shows board + presenter with the
-// board ~75-80% of the frame's width: front on, level, aimed between them. vfovOf(lens) gives the
-// vertical field of view in degrees for this frame.
+// a camera (Doodle Studio's yaw/pitch/dist/lens/target model) that shows board + presenter, front on
+// and level (eye level, no tilt), the board about 76% of the frame's width (80% portrait). The target
+// sits on his plane (y = 0); the board is farther away, so every point is checked at its own depth and
+// the camera backs off until he and the whole board fit, then the shot is centred on them.
+const fovs = (aspect, lens) => {
+  const r = Math.PI / 180, vfov = aspect < 1 ? 2 * Math.atan(18 / lens) : 2 * Math.atan(Math.tan(Math.atan(18 / lens)) / aspect);
+  return { tanV: Math.tan(vfov / 2), tanH: Math.tan(vfov / 2) * aspect, r };
+};
 export function framing(b, bunny, aspect, lens = 35) {
-  const r = Math.PI / 180, vfov = (aspect < 1 ? 2 * Math.atan(18 / lens) : 2 * Math.atan(Math.tan(Math.atan(18 / lens)) / aspect)) / r;
-  const hfov = 2 * Math.atan(Math.tan(vfov * r / 2) * aspect) / r;
-  const left = Math.min(b.at[0] - b.w / 2, bunny.minX) - 0.08, right = Math.max(b.at[0] + b.w / 2, bunny.maxX) + 0.08;
-  const want = Math.max((right - left), b.w / (aspect < 1 ? 0.84 : 0.78));
-  const top = Math.max(b.at[2] + b.h / 2, bunny.top) + 0.08, bottom = -0.05, tallWant = (top - bottom);
-  const depth = b.at[1];
-  const distW = want / 2 / Math.tan(hfov * r / 2), distH = tallWant / 2 / Math.tan(vfov * r / 2);
-  const dist = Math.max(distW, distH) + depth;
-  const tx = (left + right) / 2, tz = (top + bottom) / 2;
-  return { yaw: 0, pitch: 0, roll: 0, lens, dist: +dist.toFixed(3), tx: +tx.toFixed(3), ty: 0, tz: +tz.toFixed(3) };
+  const { tanV, tanH } = fovs(aspect, lens), yb = b.at[1], k = 0.95;
+  const xs = [[b.at[0] - b.w / 2, yb], [b.at[0] + b.w / 2, yb], [bunny.minX - 0.04, 0], [bunny.maxX + 0.04, 0]];
+  const zs = [[b.at[2] + b.h / 2 + 0.04, yb], [b.at[2] - b.h / 2 - 0.04, yb], [bunny.top + 0.06, 0], [-0.04, 0]];
+  let D = Math.max(0.5, b.w / ((aspect < 1 ? 0.8 : 0.76) * 2 * tanH) - yb);
+  const span = (pts, tan) => { let lo = -1e9, hi = 1e9; for (const [v, y] of pts) { const h = k * (D + y) * tan; lo = Math.max(lo, v - h); hi = Math.min(hi, v + h); } return [lo, hi]; };
+  for (let i = 0; i < 80; i++) { const [a, c] = span(xs, tanH), [e, f] = span(zs, tanV); if (a <= c && e <= f) break; D *= 1.04; }
+  const [a, c] = span(xs, tanH), [e, f] = span(zs, tanV);
+  return { yaw: 0, pitch: 0, roll: 0, lens, dist: +D.toFixed(3), tx: +((a + c) / 2).toFixed(3), ty: 0, tz: +((e + f) / 2).toFixed(3) };
 }
 // the board alone, filling the frame (the cut-to-board angle)
 export function boardShot(b, aspect, lens = 50) {
-  const r = Math.PI / 180, vfov = (aspect < 1 ? 2 * Math.atan(18 / lens) : 2 * Math.atan(Math.tan(Math.atan(18 / lens)) / aspect)) / r;
-  const hfov = 2 * Math.atan(Math.tan(vfov * r / 2) * aspect) / r;
-  const dist = Math.max(b.w * 1.06 / 2 / Math.tan(hfov * r / 2), b.h * 1.06 / 2 / Math.tan(vfov * r / 2));
-  return { yaw: 0, pitch: 0, roll: 0, lens, dist: +(dist + b.at[1]).toFixed(3), tx: b.at[0], ty: 0, tz: b.at[2] };
+  const { tanV, tanH } = fovs(aspect, lens);
+  // the camera's target stays on his plane (y = 0): the board is b.at[1] farther
+  const dist = Math.max(b.w * 1.06 / 2 / tanH, b.h * 1.06 / 2 / tanV) - b.at[1];
+  return { yaw: 0, pitch: 0, roll: 0, lens, dist: +dist.toFixed(3), tx: b.at[0], ty: 0, tz: b.at[2] };
 }

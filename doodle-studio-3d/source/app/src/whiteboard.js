@@ -7,7 +7,7 @@
 //
 //   stage.mode = 'whiteboard'                  the mode switch (scene or shot stage, like a set)
 //   shot.board = { at: [x, y, z] board centre (m), w, h (m), colour: 'cream'|'mustard',
-//                  backdrop: 'wall'|'set', pointer: null|'stick'|'laser', hand: 'L'|'R',
+//                  backdrop: 'wall'|'set', pointer: null|'stick'|'laser', hand: 'R'|'L' (Doodle Studio sides: R = screen right),
 //                  texW: texture width px, lineTex: Bunny's line in texture px (set by Fit) }
 //   drawing.layer = 'board'                    x, y, size are board fractions (y down)
 //   drawing.buildOpts = { mode, transition, time, delay, speed, maxGap, align, factorKeys,
@@ -19,7 +19,7 @@
 import { COLOURS, INK_PX_1920, BOIL_PX_1920, WAVE_PX_1920, brushWidth, local, hash, modifierEnabled, drawingsOf } from './drawings.js';
 
 export const BOARD_COLOURS = { cream: '#F5E6C4', mustard: COLOURS.mustard };   // cream = yellow-white mix, never white
-export const BOARD_DEFAULT = { at: [1.15, 0.42, 1.02], w: 1.9, h: 1.12, colour: 'cream', backdrop: 'wall', pointer: 'stick', hand: 'L', texW: 2560, lineTex: null };
+export const BOARD_DEFAULT = { at: [1.15, 0.42, 1.02], w: 1.9, h: 1.12, colour: 'cream', backdrop: 'wall', pointer: 'stick', hand: 'R', texW: 2560, lineTex: null };
 export const WALL_GAP = 0.012;   // the board stands this far off the wall (m)
 export const isOn = st => st?.mode === 'whiteboard';
 export function boardOf(shot) {
@@ -47,6 +47,15 @@ export const buildOf = d => ({ ...BUILD_DEFAULT, ...(d.buildOpts || {}) });
 export const noiseOf = d => ({ ...NOISE_DEFAULT, ...(d.noiseOpts || {}) });
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pathLen = s => { let L = 0; for (let i = 1; i < s.length; i++) L += Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]); return L; };
+// stroke lengths in the drawing's own units (height 1), cached per drawing shape
+const lensMemo = new WeakMap();
+export function lensOf(d) {
+  const key = `${d.aspect}|${d.rot || 0}`, m = lensMemo.get(d.strokes);
+  if (m?.key === key) return m.lens;
+  const lens = local(d).map(pathLen);
+  lensMemo.set(d.strokes, { key, lens });
+  return lens;
+}
 
 // stroke groups for Additive: d.parts = [n strokes, ...]; by default every stroke is its own part
 export function partsOf(d, n = d.strokes.length) {
@@ -177,7 +186,7 @@ export function paintDrawing(g, d, t, W, H, line, fps = 30) {
   const base = local(d), S = d.size * H, cx = d.x * W, cy = d.y * H;
   const px = base.map(s => s.map(([x, y]) => [cx + x * S, cy - y * S]));
   const lens = px.map(pathLen);
-  const st = buildAt(d, t, lens, fps);
+  const st = buildAt(d, t, lensOf(d), fps);
   if (!st) return 0;
   const o = buildOf(d), width = line * brushWidth(d.brushWidth) / INK_PX_1920, colour = COLOURS[d.colour] || COLOURS.ink;
   const pxPerUnit = Math.max(W, H) / 1920;
@@ -233,7 +242,7 @@ export function boardSig(shot, t, fps = 30) {
     if (!modifierEnabled(d, 'build')) phase = 'all';
     else if (o.time === 'percentage') phase = 'p' + factorAt(o.factorKeys, t).toFixed(4);
     else {
-      const lens = d.strokes.map(pathLen), span = buildSpan(d, lens, fps);
+      const span = buildSpan(d, lensOf(d), fps);
       phase = span ? (t <= span[0] ? 'pre' : t >= span[1] ? 'post' : 't' + t) : 'all';
       if (o.restrict && (t < o.restrict[0] || t > o.restrict[1])) phase = 'all';
     }
@@ -314,7 +323,7 @@ export function hitBoard(b, o, v) {
 export function forBridge(shot, st, images) {
   if (!isOn(st)) return null;
   const b = boardOf(shot);
-  const out = { at: b.at, w: b.w, h: b.h, colour: BOARD_COLOURS[b.colour], backdrop: b.backdrop, pointer: b.pointer || null, hand: b.hand === 'R' ? 'R' : 'L', gap: WALL_GAP };
+  const out = { at: b.at, w: b.w, h: b.h, colour: BOARD_COLOURS[b.colour], backdrop: b.backdrop, pointer: b.pointer || null, hand: b.hand === 'L' ? 'L' : 'R', gap: WALL_GAP };
   if (images?.length) out.images = images;
   return out;
 }
