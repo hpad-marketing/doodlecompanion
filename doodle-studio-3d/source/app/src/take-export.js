@@ -24,7 +24,7 @@ const clock = s => { s = Math.max(0, Math.round(s)); return s >= 60 ? `${Math.fl
 
 // returns { path, wav, frames, took, msPerFrame } or null when cancelled
 // record: a performance recording, saved into the recordings folder picked once (else the scene's takes folder)
-export async function exportTake(ctx, { range = null, width = null, height = null, quiet = false, record = false } = {}) {
+export async function exportTake(ctx, { range = null, width = null, height = null, quiet = false, record = false, mic = null } = {}) {
   if (running) throw Error('A take is already exporting.');
   const scene = ctx.scene(), shot = ctx.project(), view = ctx.view();
   const r = range || ctx.range();
@@ -33,8 +33,9 @@ export async function exportTake(ctx, { range = null, width = null, height = nul
   const W = Math.round((width || scene.width || 1080) / 2) * 2, H = Math.round((height || scene.height || 1920) / 2) * 2;
   const fps = shot.fps || scene.fps || 30, frames = to - from + 1;
   // the same voice the Blender render uses: the shot's own, else the scene's from this shot's start
-  const audio = shot.audio?.path || scene.audio?.path || null;
-  const audioFrom = shot.audio?.path ? from / fps : (ctx.sceneStart() + from) / scene.fps;
+  // a Pad recording brings its own live mic take (a scene-aligned WAV), which wins over the existing voice
+  const audio = mic?.path || shot.audio?.path || scene.audio?.path || null;
+  const audioFrom = !mic?.path && shot.audio?.path ? from / fps : (ctx.sceneStart() + from) / scene.fps;
   const job = { cancelled: false };
   running = job;
   const ui = quiet ? { set() {}, close() {} } : progressBox(ctx.h, () => { job.cancelled = true; ui.set('Cancelling…'); });
@@ -42,7 +43,7 @@ export async function exportTake(ctx, { range = null, width = null, height = nul
   const keep = ctx.frame();
   let id = null;
   try {
-    const t = await ctx.api('take-start', { name: ctx.name(), root: ctx.root() || undefined, width: W, height: H, fps, frames, audio, audioFrom, tag: shot.code || '', toRecordFolder: record });
+    const t = await ctx.api('take-start', { name: ctx.name(), root: ctx.root() || undefined, width: W, height: H, fps, frames, audio, audioFrom, tag: shot.code || '', toRecordFolder: record, micFx: mic?.path ? (mic.fx || 'profile') : null });
     id = t.id;
     ctx.setExporting(true);
     const bufs = [new Uint8Array(W * H * 4), new Uint8Array(W * H * 4)];

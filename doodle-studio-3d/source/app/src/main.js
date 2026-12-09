@@ -5267,7 +5267,7 @@ async function pickRenderRoot(what = 'Render') {
   });
 }
 // Export take: the marked range (else the whole shot) from the 3D view to MP4 + WAV, no Blender (take-export.js)
-async function exportTakeNow({ from = null, to = null, width = null, height = null, record = false, range: given = null } = {}) {
+async function exportTakeNow({ from = null, to = null, width = null, height = null, record = false, range: given = null, mic = null } = {}) {
   if (timelineTake) throw Error('Apply or discard the pending take before exporting.');
   if (playing) togglePlay();
   const fps = project.fps, range = given ? given : from != null || to != null
@@ -5275,7 +5275,7 @@ async function exportTakeNow({ from = null, to = null, width = null, height = nu
     : timelineRange();
   const name = filePath?.split(/[\\/]/).pop().replace(/\.ds3d$/i, '') || scene.name;
   return exportTake({ h, api, toast, view: () => view, scene: () => scene, project: () => project, range: timelineRange, goto, frame: () => frame, sceneStart,
-    setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null }, { range, width, height, record });
+    setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null }, { range, width, height, record, mic });
 }
 // DualSense live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
 PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () => data.face.faces, frame: () => frame, playing: () => playing,
@@ -5288,7 +5288,14 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () =>
   key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
   dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
   hud: show => document.body.classList.toggle('pad-rec', !show), api,
-  saveTake: range => exportTakeNow({ range, record: true }), chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, defaults(id)); drawTracks(); }, liveLook: (cam, f) => liveLook(cam, f),
+  saveTake: (range, mic) => exportTakeNow({ range, record: true, mic }),
+  // live mic for Pad recordings: the same recorder as the Voice panel, started while the timeline plays
+  mic: () => { voicePanel(); return voiceRecorder.live; },
+  micPrepare: () => { voicePanel(); return voiceRecorder.prepare(); },
+  micCancel: () => voiceRecorder.finish().catch(() => {}),
+  micStart: f => { voicePanel(); return voiceRecorder.begin({ whilePlaying: true, offsetSeconds: (sceneStart() + f) / scene.fps, baseVoicePath: null, timelineLayer: true }); },
+  // the voice layer joins the take's own undo step, so one Ctrl+Z removes the moves and the voice together
+  micStop: async () => { const take = await voiceRecorder.finish(); if (take) { appendAudioLayer(take.path, { offset: take.offset, seconds: take.seconds, kind: 'voice' }); drawTracks(); } return take; }, chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, defaults(id)); drawTracks(); }, liveLook: (cam, f) => liveLook(cam, f),
   pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
@@ -5651,6 +5658,7 @@ function loop() {
   if (scene.audio?.path) loadAudio(api, scene.audio.path).then(drawTracks).catch(() => {});
   window.ds3dLibraryExtra = () => EXTRA.map(({ ask, def, ...r }) => r);
   window.ds3d = {
+    audioLayers: () => (scene.soundtracks || []).map(({ kind, path, offset, seconds }) => ({ kind, path, offset, seconds })),
     get project() { return project; }, get scene() { return scene; }, set scene(s) { useScene(migrate(s)); }, goto, setValue, keyGroup, view, get frame() { return frame; }, get stage3d() { return stage; },
     // MCP surface (called by the desktop host)
     controls: () => [...BUNNY_IDS, ...FACE_IDS, ...CAM_IDS].map(id => {

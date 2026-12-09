@@ -14,7 +14,8 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
 const wait = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   await wait(1500);
-  const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  // a stand-in mic (Chromium's fake device beeps), so the live voice path runs end to end
+  const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
   const p = await (await br.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
   const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.addInitScript(() => {
@@ -57,7 +58,17 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     for (let t = 0; t < 480 && !fs.readdirSync(recDir).some(f => /\.mp4$/.test(f)); t++) await wait(500);
     await p.waitForFunction(() => !/Saving/.test(document.querySelector('.pad-recbtn').textContent), null, { timeout: 240000 });
     const saved = fs.readdirSync(recDir);
-    ok(saved.some(f => /_take_001\.mp4$/.test(f)), `stop saved the MP4 (no voice in this test scene, so no WAV) to the recordings folder (${saved.join(', ')})`);
+    ok(saved.some(f => /_take_001\.mp4$/.test(f)), `stop saved the MP4 to the recordings folder (${saved.join(', ')})`);
+    {
+      const { spawnSync } = require('child_process'), probe = f => spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,sample_rate,bit_rate,bits_per_raw_sample,bits_per_sample', '-of', 'json', path.join(recDir, f)], { encoding: 'utf8' }).stdout;
+      const mp4 = saved.find(f => /_take_001\.mp4$/.test(f)), wav = saved.find(f => /_take_001\.wav$/.test(f));
+      const a = mp4 && JSON.parse(probe(mp4)).streams.find(x => x.codec_type === 'audio');
+      ok(a && a.codec_name === 'aac' && +a.sample_rate === 48000, `the MP4 carries the live mic as 48 kHz AAC (${a ? a.codec_name + ' ' + a.sample_rate + ' ' + a.bit_rate : 'no audio'})`);
+      const w = wav && JSON.parse(probe(wav)).streams[0];
+      ok(w && w.codec_name === 'pcm_s24le' && +w.sample_rate === 48000, `a 24-bit 48 kHz WAV saved beside it for Premiere (${w ? w.codec_name : 'none'})`);
+      const layers = await p.evaluate(() => ds3d.audioLayers());
+      ok(layers.some(l => l.kind === 'voice'), 'the mic take sits on the timeline as a voice layer');
+    }
     // the rest of the takes only check keys: switch the video off in the panel
     await p.evaluate(() => ds3d.padTab('ps'));
     await p.getByLabel('Save a video when I stop').uncheck();

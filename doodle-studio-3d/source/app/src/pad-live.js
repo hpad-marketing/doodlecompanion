@@ -40,6 +40,8 @@ export const DEFAULT_PAD = {
   gazeMode: 'webcam',   // 'webcam': the webcam tracks his eyes; 'center': his eyes stay on the camera (the touchpad can still aim them)
   followCam: false,     // head and eyes follow the camera wherever it goes   // touchpad: a finger aims the gaze, the head turns up to this many degrees with it
   psRecord: true,   // the PS button starts and stops recording too (the touchpad always does)
+  mic: true,        // record the live mic with the take (lossless 48 kHz/24-bit WAV, kept as a voice layer and muxed into the MP4)
+  micFx: 'profile', // voice chain for the MP4 and its WAV: 'profile' (tuned for the Sennheiser Profile) or 'raw'
 };
 const CAM = ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'];
 const DEAD = 0.12, KEY_EVERY = 3;
@@ -135,7 +137,7 @@ const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2
 function recLabel() {
   if (!recBtn) return;
   const fps = ctx.project()?.fps || 30, secs = rec ? Math.max(0, (ctx.frame() - rec.from) / fps) : 0;
-  recBtn.textContent = saving ? 'Saving…' : rec ? `■ Stop · ${mmss(secs)}` : '● Rec';
+  recBtn.textContent = saving ? 'Saving…' : rec?.mic === 'starting' ? 'Starting mic…' : rec ? `■ Stop · ${mmss(secs)}` : '● Rec';
   recBtn.classList.toggle('on', !!rec); recBtn.disabled = saving;
   recBtn.title = rec ? 'Stop recording: the video saves to your recordings folder' : 'Record from the playhead: perform (controller, webcam or both), press again to stop, and the video saves itself';
   recBtn.setAttribute('aria-label', rec ? 'Stop recording' : 'Start recording');
@@ -189,7 +191,12 @@ function startRecording() {
   { const pad = padOf(ctx.scene()); if (touchAim == null && (pad.gazeMode === 'center' || pad.followCam)) ctx.key('gaze', f, 0, 'hold'); }   // eyes on the camera for this take
   ctx.hud(false);
   showChip();
-  if (!ctx.playing()) ctx.togglePlay();
+  const pad = padOf(ctx.scene());
+  if (pad.mic === false || !ctx.micStart) { if (!ctx.playing()) ctx.togglePlay(); return; }
+  // the mic starts first and the timeline plays the moment it is listening, so voice and picture line up
+  const r = rec; r.mic = 'starting'; recLabel();
+  Promise.resolve().then(() => ctx.micStart(f)).then(() => { if (rec !== r) { ctx.micCancel?.(); return; } r.mic = true; }, e => { r.mic = false; ctx.toast('Recording without the mic: ' + e.message, 6000); })
+    .finally(() => { recLabel(); if (rec === r && !ctx.playing()) ctx.togglePlay(); });
 }
 function stopRecording(f = ctx.frame()) {
   if (!rec) return;
@@ -200,9 +207,15 @@ function stopRecording(f = ctx.frame()) {
   ctx.hud(true);
   showChip();
   ctx.refresh();
-  if (padOf(ctx.scene()).saveVideo === false || f - r.from < 2) { recLabel(); return ctx.toast(`Recorded frames ${r.from}–${f} as keys. Export take turns them into an MP4.`, 5000); }
+  const pad = padOf(ctx.scene());
   saving = true; recLabel();
-  Promise.resolve(ctx.saveTake({ in: r.from, out: f }))
+  // the mic stops with the picture; its WAV becomes a voice layer and the take's sound
+  const micTake = r.mic ? Promise.resolve(r.mic === 'starting' ? null : ctx.micStop()).catch(e => { ctx.toast('The mic take did not save: ' + e.message, 7000); return null; }) : Promise.resolve(null);
+  if (pad.saveVideo === false || f - r.from < 2) {
+    micTake.finally(() => { saving = false; recLabel(); });
+    return ctx.toast(`Recorded frames ${r.from}–${f} as keys${r.mic ? ', and your voice as a layer' : ''}. Export take turns them into an MP4.`, 5000);
+  }
+  micTake.then(m => ctx.saveTake({ in: r.from, out: f }, m ? { path: m.path, fx: pad.micFx || 'profile' } : null))
     .catch(e => ctx.toast('The recording kept its keys, but the video did not save: ' + e.message, 8000))
     .finally(() => { saving = false; recLabel(); });
 }
@@ -262,7 +275,7 @@ export function padTick(now) {
   const g = padConnected();
   const dt = Math.min(0.1, last ? (now - last) / 1000 : 0); last = now;
   if (!recBtn || !recBtn.isConnected) showChip();
-  if (rec && (!ctx.playing() || ctx.frame() < rec.lastF)) { stopRecording(rec.lastF); return; }   // the playhead reached the end (or looped)
+  if (rec && rec.mic !== 'starting' && (!ctx.playing() || ctx.frame() < rec.lastF)) { stopRecording(rec.lastF); return; }   // the playhead reached the end (or looped)
   if (rec) { const s = Math.floor((ctx.frame() - rec.from) / (ctx.project()?.fps || 30)); if (s !== lastSecs) { lastSecs = s; recLabel(); } }
   liveHead(dt);   // touchpad gaze and Follow camera work with the webcam alone too
   if (!g) { prevButtons = []; if (chip) chip.style.display = 'none'; return; }
@@ -393,7 +406,7 @@ export function padPanel() {
     L2: ['L2', 'Face while held'], L1: ['L1', 'Face while held'], R2: ['R2', 'Face while held'], R1: ['R1', 'Face while held'],
     dpad: ['D-pad', 'Mode: ← camera · ↑ arms · ↓ legs · → torso'], lstick: ['Left stick', 'Orbit · left limb'], rstick: ['Right stick', 'Push in, slide · right limb'],
     triangle: ['△', ''], circle: ['○', ''], cross: ['✕', ''], square: ['□', ''],
-    touchpad: ['Touchpad', 'Finger aims his eyes · click: back to the camera'], ps: ['PS', 'Record / stop'], create: ['Create', 'Ease to the next saved angle'], options: ['Options', 'Save the camera angle'],
+    touchpad: ['Touchpad', 'Finger aims his eyes · click: back to the camera'], ps: ['PS', 'Record / stop'], mic: ['Mic', 'Your voice, recorded with every take'], create: ['Create', 'Ease to the next saved angle'], options: ['Options', 'Save the camera angle'],
   };
   const sub = k => {
     if (FACE_SLOTS.some(f => f[0] === k)) return pad.faces[k] || 'No face';
@@ -443,6 +456,19 @@ export function padPanel() {
         rng('Head turns with it', 'headGaze', 0, 20, 1, 'How far his head follows the gaze, in degrees (0 = eyes only)', '°'),
         h('span', { class: 'hint' }, hid ? '● Finger tracking on' : 'Finger tracking switches on by itself at your next click in the app')),
       h('p', { class: 'hint' }, 'Move a finger to where he should look; the gaze holds when you lift it. Click to bring his eyes back to the camera.')];
+    if (k === 'mic') {
+      const m = ctx.mic?.(), sel = h('select', { 'aria-label': 'Microphone', onchange: e => { m.markChosen(); m.useInput(e.target.value).then(draw, err => ctx.toast(err.message, 5000)); } }, h('option', {}, m?.label() || 'Microphone'));
+      m?.inputs().then(list => { if (list.length) sel.replaceChildren(...list.map(d => h('option', { value: d.id, selected: d.id === m.deviceId() }, d.label))); }).catch(() => {});
+      const gainOut = h('output', {}, (m?.gainDb() ?? 0) + ' dB');
+      return [head,
+        h('div', { class: 'pad-row' }, check('Record my mic with the take', pad.mic !== false, v => { pad.mic = v; if (v) warmMic(); })),
+        h('div', { class: 'pad-row' }, sel, h('span', { class: 'pad-meter big', title: 'Input level' }, h('i')), h('output', { class: 'pad-db' }, '')),
+        h('div', { class: 'pad-row' }, h('label', { class: 'pad-range', title: 'Digital gain after the mic. Set the Profile\'s own gain knob first so loud lines peak around -6 dBFS.' }, 'Gain',
+          h('input', { type: 'range', min: -12, max: 24, step: 1, value: m?.gainDb() ?? 0, 'aria-label': 'Mic gain', oninput: e => { m?.setGain(+e.target.value); gainOut.textContent = e.target.value + ' dB'; } }), gainOut),
+          h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Voice sound' }, ...[['profile', 'Sennheiser Profile voice', 'Rumble cut at 80 Hz, light hiss reduction, gentle de-ess and compression, peaks held under -1 dB'], ['raw', 'Raw', 'Exactly what the mic heard']].map(([v, n, t]) =>
+            h('button', { role: 'radio', 'aria-checked': String((pad.micFx || 'profile') === v), 'aria-pressed': String((pad.micFx || 'profile') === v), title: t, onclick: () => { pad.micFx = v; save(); draw(); } }, n)))),
+        h('p', { class: 'hint' }, 'Recorded lossless (48 kHz, 24-bit) the moment you press record, kept as a voice layer on the timeline. The MP4 gets 320 kbps sound with the voice setting above, and a 24-bit WAV saves beside it for Premiere.')];
+    }
     if (k === 'ps') return [head,
       h('div', { class: 'pad-row' }, check('PS starts and stops recording', pad.psRecord !== false, v => { pad.psRecord = v; }, 'Off: hold the touchpad click for a second instead'),
         check('Save a video when I stop', pad.saveVideo !== false, v => { pad.saveVideo = v; })),
@@ -477,12 +503,23 @@ export function padPanel() {
       h('span', { class: 'pad-bar-item' }, h('b', {}, 'Eyes'), h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Eyes' }, ...[['webcam', 'Webcam tracks them'], ['center', 'Centred']].map(([v, n]) =>
         h('button', { role: 'radio', 'aria-checked': String((pad.gazeMode || 'webcam') === v), 'aria-pressed': String((pad.gazeMode || 'webcam') === v), title: v === 'center' ? 'Always into the camera; the webcam\'s eye tracking is ignored (your head, mouth and body still drive him). The touchpad can still aim them.' : 'The webcam reads your eyes', onclick: () => { pad.gazeMode = v; save(); draw(); } }, n)))),
       check('Follow camera', pad.followCam, v => { pad.followCam = v; }, 'His head and eyes turn to the camera wherever it moves; past the neck\'s limit his body turns too, eased'),
+      h('button', { class: 'pad-mic', 'data-key': 'mic', 'aria-pressed': String(inspect === 'mic'), title: 'Microphone: pick it, check the level, set the voice sound', onclick: () => { inspect = 'mic'; draw(); } },
+        pad.mic === false ? 'Mic off' : '🎙 ' + (ctx.mic?.()?.label()?.replace(/^.*\((.*)\).*$/, '$1') || 'Mic'), pad.mic === false ? null : h('span', { class: 'pad-meter' }, h('i'))),
       h('button', { class: 'pad-mini', title: 'Put every button and range back to the defaults for this scene', onclick: () => { Object.assign(pad, clone(DEFAULT_PAD)); save(); draw(); } }, 'Reset')),
     h('div', { class: 'pad-main' }, controller(), h('div', { class: 'pad-insp' }, ...inspector())),
   ];
+  // the mic gets ready as soon as the tab opens, so pressing record starts the voice at once
+  const warmMic = () => { const m = ctx.mic?.(); if (!m || padOf(ctx.scene()).mic === false) return; ctx.micPrepare?.().then(() => m.prefer(/sennheiser/i)).then(changed => { if (changed || inspect === 'mic' || wrap.isConnected) draw(); }, () => {}); };
+  const meter = () => { if (!wrap.isConnected && meterOn) return; meterOn = true; const p = ctx.mic?.()?.peak() || 0, db = p > 1e-4 ? 20 * Math.log10(p) : -90;
+    for (const i of wrap.querySelectorAll('.pad-meter i')) { i.style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'; i.classList.toggle('hot', p >= 0.98); }
+    const o = wrap.querySelector('.pad-db'); if (o) o.textContent = p >= 0.98 ? 'Clipping: turn the gain down' : db > -90 ? db.toFixed(0) + ' dBFS' : 'Quiet';
+    requestAnimationFrame(meter); };
+  let meterOn = false;
   const wrap = h('div', { class: 'pad-panel' });
   const draw = () => { const y = wrap.querySelector('.pad-insp')?.scrollTop || 0; wrap.replaceChildren(...rows()); tick(); const i = wrap.querySelector('.pad-insp'); if (i) i.scrollTop = y; };
   draw();
+  if (padOf(sc).mic !== false) warmMic();
+  requestAnimationFrame(meter);
   const onMode = () => { if (!wrap.isConnected) return listeners.delete(onMode); if (mode !== 'camera') shown = mode; if (!wrap.querySelector('input[type=number]:focus, select:focus')) draw(); };
   listeners.add(onMode);
   const stop = setInterval(() => { if (!wrap.isConnected) { clearInterval(timer); clearInterval(stop); listeners.delete(onMode); } }, 2000);

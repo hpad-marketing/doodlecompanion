@@ -38,6 +38,15 @@ module.exports = function takes({ settings, rootOf, recordDir = () => settings.g
     return path.join(dir, `${stem}_take_${String(n).padStart(3, '0')}`);
   }
 
+  // Live-mic voice chains, applied when a Pad recording saves. The raw 24-bit WAV stays untouched in work/audio.
+  // 'profile' is tuned for the Sennheiser Profile (USB cardioid condenser): rumble cut at 80 Hz, light hiss
+  // reduction, a gentle de-ess and 2.5:1 compression, then a peak limit just under full scale.
+  const MIC_FX = {
+    profile: 'highpass=f=80:poles=2,afftdn=nr=8:nf=-40,deesser=i=0.25,acompressor=threshold=-18dB:ratio=2.5:attack=8:release=120:makeup=2,alimiter=limit=0.89:level=false',
+    raw: '',
+  };
+  const fxChain = fx => { const c = MIC_FX[fx] ?? ''; return (c ? c + ',' : '') + 'apad'; };
+
   function videoArgs(enc) {
     return enc === 'h264_nvenc'
       ? ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', '17', '-b:v', '0']
@@ -46,7 +55,7 @@ module.exports = function takes({ settings, rootOf, recordDir = () => settings.g
 
   // { name, root, width, height, fps, frames, audio, audioFrom } -> { id, path }
   // toRecordFolder: a performance recording, saved flat into the folder picked once (like OBS), when one is set
-  function start({ name, root, width, height, fps, frames, audio = null, audioFrom = 0, tag = '', toRecordFolder = false }) {
+  function start({ name, root, width, height, fps, frames, audio = null, audioFrom = 0, tag = '', toRecordFolder = false, micFx = null }) {
     width = Math.round(width); height = Math.round(height); fps = Number(fps) || 30;
     if (!(width > 0 && height > 0 && width % 2 === 0 && height % 2 === 0)) throw Error('Take size must be even, e.g. 1080×1920');
     if (!(frames > 0)) throw Error('Nothing to export');
@@ -61,12 +70,12 @@ module.exports = function takes({ settings, rootOf, recordDir = () => settings.g
     if (hasAudio) args.push('-ss', Math.max(0, audioFrom).toFixed(4), '-t', seconds.toFixed(4), '-i', audio);
     args.push('-map', '0:v');
     // the voice may end before the range does: pad it with silence, never cut the picture short
-    if (hasAudio) args.push('-map', '1:a', '-af', 'apad', '-c:a', 'aac', '-b:a', '256k', '-ar', '48000');
+    if (hasAudio) args.push('-map', '1:a', '-af', fxChain(micFx), '-c:a', 'aac', '-b:a', micFx ? '320k' : '256k', '-ar', '48000');
     // WebGL rows come bottom-up
     args.push('-vf', 'vflip,format=yuv420p', ...videoArgs(enc), '-r', String(fps), '-movflags', '+faststart', '-t', seconds.toFixed(4), out);
     const proc = spawn(ffmpeg(), args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
     const id = require('node:crypto').randomUUID();
-    const job = { id, proc, out, stem, width, height, fps, frames, got: 0, audio: hasAudio ? audio : null, audioFrom, seconds, log: '', started: Date.now(), failed: null };
+    const job = { id, proc, out, stem, width, height, fps, frames, got: 0, audio: hasAudio ? audio : null, audioFrom, micFx: hasAudio ? micFx : null, seconds, log: '', started: Date.now(), failed: null };
     proc.stderr.on('data', d => { job.log = (job.log + d).slice(-6000); });
     proc.on('error', e => { job.failed = e.message; });
     job.exit = new Promise(r => proc.on('close', code => { job.closed = true; r(code); }));
@@ -98,7 +107,7 @@ module.exports = function takes({ settings, rootOf, recordDir = () => settings.g
     let wav = null;
     if (job.audio) {
       wav = job.stem + '.wav';
-      const r = spawnSync(ffmpeg(), ['-hide_banner', '-y', '-ss', job.audioFrom.toFixed(4), '-i', job.audio, '-af', 'apad', '-t', job.seconds.toFixed(4), '-c:a', 'pcm_s16le', '-ar', '48000', wav], { windowsHide: true, timeout: 120000 });
+      const r = spawnSync(ffmpeg(), ['-hide_banner', '-y', '-ss', job.audioFrom.toFixed(4), '-i', job.audio, '-af', fxChain(job.micFx), '-t', job.seconds.toFixed(4), '-c:a', job.micFx ? 'pcm_s24le' : 'pcm_s16le', '-ar', '48000', wav], { windowsHide: true, timeout: 120000 });
       if (r.status !== 0) wav = null;
     }
     const secs = (Date.now() - job.started) / 1000;

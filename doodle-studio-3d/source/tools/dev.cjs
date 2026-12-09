@@ -33,6 +33,7 @@ start({ takeFrame: (id, b) => takes.frame(id, b), root: path.join(__dirname, '..
   'list-versions': () => { const d = path.join(out, 'versions'); return { versions: fs.existsSync(d) ? fs.readdirSync(d).map(n => ({ file: path.join(d, n), name: n, at: new Date().toISOString() })) : [] }; },
   'open-file': ({ file }) => ({ project: JSON.parse(fs.readFileSync(file, 'utf8')), path: file }), disk: ({ root } = {}) => ({ root: root || out, freeGB: root ? 250 : 3, totalGB: 1000 }),
   'pick-render-folder': () => { const root = process.env.DS3D_PICK_FOLDER || null; if (root) fs.mkdirSync(root, { recursive: true }); return { root, freeGB: 250 }; },
+  'append-audio': ({ path: p, data }) => { fs.appendFileSync(p, Buffer.from(data, 'base64')); return { path: p }; },
   'write-file': ({ path: p, data }) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, Buffer.from(data, 'base64')); return { path: p }; },
   'pick-image': () => ({ path: process.env.DS3D_IMAGE || null }), 'read-image': ({ path: p }) => ({ data: fs.readFileSync(p).toString('base64'), type: /png$/i.test(p) ? 'image/png' : 'image/jpeg' }),
   'read-svg': ({ path: p }) => ({ text: fs.readFileSync(p, 'utf8') }),
