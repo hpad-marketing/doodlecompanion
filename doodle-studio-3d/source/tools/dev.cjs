@@ -15,7 +15,8 @@ const mirror = require('../host/mirror.cjs')({ appDir: path.join(__dirname, '..'
   blendFor: s => (s.character && s.character !== 'bunny' ? path.join(__dirname, '..', 'host', 'blender', 'chars', s.character + '.blend') : path.join(__dirname, '..', 'host', 'blender', 'Bunny3D_v2.blend')),
   withMaster: s => s, folders: n => { const work = path.join(out, 'DeepInDoodles', String(n || 'scene'), 'work'); fs.mkdirSync(work, { recursive: true }); return { work }; },
   env: () => ({ DSL_LIBRARY: libDir(), DSL_BUNNY: path.join(__dirname, '..', 'host', 'blender') }) });
-const takes = require('../host/takes.cjs')({ settings: { get: () => ({ ffmpeg: process.env.DS3D_FFMPEG || 'ffmpeg' }) }, rootOf: r => r || path.join(out, 'DeepInDoodles') });
+const takes = require('../host/takes.cjs')({ settings: { get: () => ({ ffmpeg: process.env.DS3D_FFMPEG || 'ffmpeg' }) }, rootOf: r => r || path.join(out, 'DeepInDoodles'), recordDir: () => devRecordFolder });
+let devRecordFolder = null;
 start({ takeFrame: (id, b) => takes.frame(id, b), root: path.join(__dirname, '..', 'app'), statics: { lib: libDir, models: () => path.join(out, 'models') }, port: PORT, mcp: require('../host/mcp.cjs')({ call: async () => { throw Error('dev server: no app window to drive'); }, api: {} }), api: { ...mirror.api,
   'music-sounds': async () => ({ sounds: {} }), ...require('../host/looks.cjs')({ appDir: path.join(__dirname, '..', 'host'), settings: { get: () => ({ libraryDir: libDir() }) }, dataDir: out, blender: () => (process.env.DS3D_BPY ? path.join(__dirname, 'fakeblender.sh') : null) }).api,
   save: ({ project, path: p }) => { const f = p || path.join(out, (project.name || 'shot') + '.ds3d.json'); fs.writeFileSync(f, JSON.stringify(project, null, 1)); return { path: f }; },
@@ -37,6 +38,9 @@ start({ takeFrame: (id, b) => takes.frame(id, b), root: path.join(__dirname, '..
   'read-svg': ({ path: p }) => ({ text: fs.readFileSync(p, 'utf8') }),
   'pick-video': () => ({ path: process.env.DS3D_VIDEO || null }), 'ref-video': ({ path: p }) => start.registerRef(p),
   'pick-audio': () => ({ path: process.env.DS3D_AUDIO || null }), 'read-audio': ({ path: p, binary }) => (binary ? fs.readFileSync(p) : { data: fs.readFileSync(p).toString('base64') }),
+  'steam-running': () => ({ running: !!process.env.DS3D_STEAM }),
+  'record-folder': () => ({ folder: devRecordFolder }),
+  'pick-record-folder': ({ clear } = {}) => { if (clear) devRecordFolder = null; else if (process.env.DS3D_PICK_FOLDER) { devRecordFolder = process.env.DS3D_PICK_FOLDER; fs.mkdirSync(devRecordFolder, { recursive: true }); } return { folder: devRecordFolder }; },
   'take-start': req => takes.start(req), 'take-end': req => takes.end(req),
   'render-estimate': () => ({ full: 2.5, preview: 0.6 }), 'sleep-when-done': ({ on }) => { fs.writeFileSync(path.join(out, 'sleep.json'), JSON.stringify({ on })); return { on }; },
   'pick-scenes': () => ({ scenes: [] }),

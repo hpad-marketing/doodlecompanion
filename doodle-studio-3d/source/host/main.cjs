@@ -224,6 +224,23 @@ const api = {
     return { root, freeGB: +(s.bavail * s.bsize / 1e9).toFixed(1) };
   },
   // Export take (fast, from the 3D view): see takes.cjs
+  // Record (OBS style): the folder every performance recording is saved to, picked once and remembered
+  async 'record-folder'() { return { folder: settings.get().recordFolder || null }; },
+  async 'pick-record-folder'({ current, clear } = {}) {
+    if (clear) { settings.set({ recordFolder: null }); return { folder: null }; }
+    const r = await dialog.showOpenDialog(main, { title: 'Save recordings to', defaultPath: current || settings.get().recordFolder || settings.get().rendersRoot, properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return { folder: settings.get().recordFolder || null, canceled: true };
+    const folder = path.resolve(r.filePaths[0]);
+    fs.mkdirSync(folder, { recursive: true });
+    settings.set({ recordFolder: folder });
+    return { folder };
+  },
+  // the PS button: Steam catches it too while it runs, so the DualSense panel warns when it does
+  async 'steam-running'() {
+    if (process.platform !== 'win32') return { running: false };
+    const r = require('node:child_process').spawnSync('tasklist', ['/FI', 'IMAGENAME eq steam.exe', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+    return { running: /steam\.exe/i.test(r.stdout || '') };
+  },
   async 'take-start'(req) { return takes.start(req); },
   async 'take-end'(req) { return takes.end(req); },
   async 'render-carousel'(req) { return renders.renderCarousel(req); },

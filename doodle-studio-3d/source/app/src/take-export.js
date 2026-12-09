@@ -23,7 +23,8 @@ function progressBox(h, onCancel) {
 const clock = s => { s = Math.max(0, Math.round(s)); return s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${s} s`; };
 
 // returns { path, wav, frames, took, msPerFrame } or null when cancelled
-export async function exportTake(ctx, { range = null, width = null, height = null, quiet = false } = {}) {
+// record: a performance recording, saved into the recordings folder picked once (else the scene's takes folder)
+export async function exportTake(ctx, { range = null, width = null, height = null, quiet = false, record = false } = {}) {
   if (running) throw Error('A take is already exporting.');
   const scene = ctx.scene(), shot = ctx.project(), view = ctx.view();
   const r = range || ctx.range();
@@ -37,10 +38,11 @@ export async function exportTake(ctx, { range = null, width = null, height = nul
   const job = { cancelled: false };
   running = job;
   const ui = quiet ? { set() {}, close() {} } : progressBox(ctx.h, () => { job.cancelled = true; ui.set('Cancelling…'); });
+  if (record) ui.set('Saving the recording…');
   const keep = ctx.frame();
   let id = null;
   try {
-    const t = await ctx.api('take-start', { name: ctx.name(), root: ctx.root() || undefined, width: W, height: H, fps, frames, audio, audioFrom, tag: shot.code || '' });
+    const t = await ctx.api('take-start', { name: ctx.name(), root: ctx.root() || undefined, width: W, height: H, fps, frames, audio, audioFrom, tag: shot.code || '', toRecordFolder: record });
     id = t.id;
     ctx.setExporting(true);
     const bufs = [new Uint8Array(W * H * 4), new Uint8Array(W * H * 4)];
@@ -55,7 +57,7 @@ export async function exportTake(ctx, { range = null, width = null, height = nul
         .then(async res => { if (!res.ok) throw Error(await res.text() || 'Frame was not accepted'); });
       if (i % 10 === 0 || i === frames - 1) {
         const el = (performance.now() - started) / 1000, left = i > 20 ? el / (i + 1) * (frames - i - 1) : null;
-        ui.set(`Take: frame ${i + 1} of ${frames}${left != null ? ' · ' + clock(left) + ' left' : ''}`, (i + 1) / frames * 100);
+        ui.set(`${record ? 'Saving the recording' : 'Take'}: frame ${i + 1} of ${frames}${left != null ? ' · ' + clock(left) + ' left' : ''}`, (i + 1) / frames * 100);
       }
     }
     await inflight;
@@ -63,7 +65,7 @@ export async function exportTake(ctx, { range = null, width = null, height = nul
     if (job.cancelled) { await ctx.api('take-end', { id, cancel: true }); id = null; ctx.toast('Take cancelled'); return null; }
     ui.set('Finishing the MP4…', 100);
     const out = await ctx.api('take-end', { id }); id = null;
-    if (!quiet) ctx.toast(`Take saved: ${out.path} (${frames} frames in ${clock(out.took)})`, 9000);
+    if (!quiet) ctx.toast(`${record ? 'Recording saved' : 'Take saved'}: ${out.path} (${frames} frames in ${clock(out.took)})`, 9000);
     return { ...out, from, to, width: W, height: H, audio: !!audio };
   } catch (e) {
     if (id) { try { await ctx.api('take-end', { id, cancel: true }); } catch {} }

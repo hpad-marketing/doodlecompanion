@@ -7,7 +7,9 @@
 const { spawn } = require('child_process'), path = require('path');
 const { chromium } = require('playwright');
 const port = 54399;
-const dev = spawn('node', [path.join(__dirname, 'dev.cjs'), String(port)], { stdio: 'ignore' });
+const fs = require('fs'), os = require('os');
+const recDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds3d-rec-'));
+const dev = spawn('node', [path.join(__dirname, 'dev.cjs'), String(port)], { stdio: 'ignore', env: { ...process.env, DS3D_PICK_FOLDER: recDir } });
 const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; } else console.log('ok  ', m); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
@@ -32,6 +34,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await wait(300);
     ok(await p.evaluate(() => { const c = document.querySelector('.pad-chip'), f = document.querySelector('#frame'); if (!c) return false; const a = c.getBoundingClientRect(), b = f.getBoundingClientRect(); return !f.contains(c) && (a.left >= b.right || a.right <= b.left || a.bottom <= b.top || a.top >= b.bottom); }),
       'the mode chip shows and sits outside the frame');
+    ok(await p.evaluate(() => { const r = document.querySelector('.pad-recbtn'), f = document.querySelector('#frame'); return !!r && !f.contains(r) && /Rec/.test(r.textContent); }), 'the ● Rec button sits in the Canvas header, outside the frame');
+    await p.evaluate(() => fetch('/api/pick-record-folder', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
     // camera mode
     await p.evaluate(() => { __pad.axes[0] = 1; }); await wait(1000); await p.evaluate(() => { __pad.axes[0] = 0; }); await wait(400);
     ok(!(await st()).keyed?.['cam.yaw'], 'stopped: the stick moves the camera without keying');
@@ -48,6 +52,14 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await p.evaluate(() => { __pad.axes[0] = 0; __pad.axes[3] = 0; });
     await tap(17); await wait(300);
     ok(await p.evaluate(() => !document.body.classList.contains('pad-rec')), 'the labels come back after the take');
+    // like OBS: stopping saves the video by itself, into the folder picked once
+    await p.waitForFunction(() => !/Saving/.test(document.querySelector('.pad-recbtn').textContent), null, { timeout: 240000 });
+    const saved = fs.readdirSync(recDir);
+    ok(saved.some(f => /_take_001\.mp4$/.test(f)), `stop saved the MP4 (no voice in this test scene, so no WAV) to the recordings folder (${saved.join(', ')})`);
+    // the rest of the takes only check keys: switch the video off in the panel
+    await p.evaluate(async () => { const m = await import('/src/pad-live.js'); m.padDialog(); });
+    await p.getByLabel('Save a video when I stop').uncheck();
+    await p.evaluate(() => document.querySelector('.pad-dialog').close());
     let s = await st();
     const yk = kk(s, 'cam.yaw'), dk = kk(s, 'cam.dist');
     ok(yk.length >= 5 && yk.every(k => k.f >= 10), `camera keyed over the recorded range only (${yk.length} keys, ${yk[0]?.f}–${yk.at(-1)?.f})`);
@@ -56,11 +68,14 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     ok(!s.keyed?.armL, 'camera mode never touches the arms');
     // arms mode
     await tap(12);
+    ok(/Steam/.test(await p.evaluate(async () => { const m = await import('/src/pad-live.js'); m.padDialog(); await new Promise(r => setTimeout(r, 300)); const t = document.querySelector('.pad-dialog').textContent; document.querySelector('.pad-dialog').close(); return t; })) , 'the panel has the PS button switch and the Steam note');
     ok(/Arms/.test(await p.evaluate(() => document.querySelector('.pad-chip').textContent)), 'D-pad ↑ switches the sticks to the arms');
     await p.evaluate(() => ds3d.goto(120)); await wait(200);
-    await tap(17);
+    await tap(16);   // PS button: record
+    ok(await p.evaluate(async () => (await import('/src/pad-live.js')).padRecording()), 'the PS button starts recording');
     await p.evaluate(() => { __pad.axes[0] = -1; }); await wait(1300); await p.evaluate(() => { __pad.axes[0] = 0; }); await wait(500);
-    await tap(17); await wait(300);
+    await tap(16); await wait(300);
+    ok(!(await p.evaluate(async () => (await import('/src/pad-live.js')).padRecording())), 'and stops it');
     s = await st();
     const ak = kk(s, 'armL');
     ok(ak.length >= 4 && Math.max(...ak.map(k => k.v)) > 90 && Math.max(...ak.map(k => k.v)) <= 120, `left stick left raises the left arm, up to the 120° limit (max ${Math.max(...ak.map(k => k.v))})`);

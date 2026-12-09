@@ -9,7 +9,7 @@ const { spawn, spawnSync } = require('node:child_process');
 
 const safe = s => String(s || 'Untitled').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled';
 
-module.exports = function takes({ settings, rootOf }) {
+module.exports = function takes({ settings, rootOf, recordDir = () => settings.get().recordFolder }) {
   const jobs = new Map();
   let encoder = null;
   const ffmpeg = () => settings.get().ffmpeg || 'ffmpeg';
@@ -45,12 +45,14 @@ module.exports = function takes({ settings, rootOf }) {
   }
 
   // { name, root, width, height, fps, frames, audio, audioFrom } -> { id, path }
-  function start({ name, root, width, height, fps, frames, audio = null, audioFrom = 0, tag = '' }) {
+  // toRecordFolder: a performance recording, saved flat into the folder picked once (like OBS), when one is set
+  function start({ name, root, width, height, fps, frames, audio = null, audioFrom = 0, tag = '', toRecordFolder = false }) {
     width = Math.round(width); height = Math.round(height); fps = Number(fps) || 30;
     if (!(width > 0 && height > 0 && width % 2 === 0 && height % 2 === 0)) throw Error('Take size must be even, e.g. 1080×1920');
     if (!(frames > 0)) throw Error('Nothing to export');
     const enc = pickEncoder();
-    const dir = path.join(rootOf(root), safe(name), 'work', 'takes');
+    const rec = toRecordFolder && recordDir();
+    const dir = rec || path.join(rootOf(root), safe(name), 'work', 'takes');
     fs.mkdirSync(dir, { recursive: true });
     const stem = nextTake(dir, safe(name).replace(/ /g, '_') + (tag ? '_' + tag : ''));
     const out = stem + '.mp4', seconds = frames / fps;

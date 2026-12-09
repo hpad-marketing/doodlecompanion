@@ -5263,15 +5263,15 @@ async function pickRenderRoot(what = 'Render') {
   });
 }
 // Export take: the marked range (else the whole shot) from the 3D view to MP4 + WAV, no Blender (take-export.js)
-async function exportTakeNow({ from = null, to = null, width = null, height = null } = {}) {
+async function exportTakeNow({ from = null, to = null, width = null, height = null, record = false, range: given = null } = {}) {
   if (timelineTake) throw Error('Apply or discard the pending take before exporting.');
   if (playing) togglePlay();
-  const fps = project.fps, range = from != null || to != null
+  const fps = project.fps, range = given ? given : from != null || to != null
     ? { in: Math.round((from ?? 0) * fps), out: Math.min(project.length - 1, to != null ? Math.round(to * fps) - 1 : project.length - 1) }
     : timelineRange();
   const name = filePath?.split(/[\\/]/).pop().replace(/\.ds3d$/i, '') || scene.name;
   return exportTake({ h, api, toast, view: () => view, scene: () => scene, project: () => project, range: timelineRange, goto, frame: () => frame, sceneStart,
-    setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null }, { range, width, height });
+    setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null }, { range, width, height, record });
 }
 // DualSense live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
 PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () => data.face.faces, frame: () => frame, playing: () => playing,
@@ -5283,7 +5283,8 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () =>
   limits: id => { const c = data.controls.find(c => TRACK_IDS[c.name] === id); return c ? [c.min, c.max] : [-180, 180]; },
   key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
   dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
-  hud: show => document.body.classList.toggle('pad-rec', !show), chipHost: () => document.querySelector('#dock-canvas .dock-title'),
+  hud: show => document.body.classList.toggle('pad-rec', !show), api,
+  saveTake: range => exportTakeNow({ range, record: true }), chipHost: () => document.querySelector('#dock-canvas .dock-title'),
   pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
