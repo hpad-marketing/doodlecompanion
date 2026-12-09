@@ -29,6 +29,8 @@ export function medianBrows(samples) {
 }
 export function browPoint(point,side,eye,value) {
   const v=clamp(value,-1,1), x=point[0]-eye.at[0];
-  const end=clamp(point[1]+(v>=0?.25:-.10-(side==='L'?1:-1)*x*.45),eye.box[3]+.10,eye.box[3]+.90);
+  // a frown (v<0) drops the whole brow and pulls its inner end down hard toward the nose, so it reads as a
+  // real scowl, not a small dent; it still stops just above the eye so the eyes keep their size
+  const end=clamp(point[1]+(v>=0?.25:-.17-(side==='L'?1:-1)*x*.95),eye.box[3]+.08,eye.box[3]+.90);
   return [point[0],point[1]+(end-point[1])*Math.abs(v)];
 }
