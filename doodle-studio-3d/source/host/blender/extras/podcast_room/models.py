@@ -229,8 +229,8 @@ def robot_figure():
 @model
 def sideboard():
     p = Piece('sideboard')
-    p.box(0.9, 0.38, 0.46, 0, 0, 0.08, bevel=0.025, seg=2)
-    for x in (-0.38, 0.38):
+    p.box(1.1, 0.38, 0.46, 0, 0, 0.08, bevel=0.025, seg=2)
+    for x in (-0.48, 0.48):
         for y in (-0.14, 0.14):
             p.cyl(0.018, 0.08, x, y, 0, r2=0.012, mat='i')
     p.box(0.012, 0.01, 0.36, 0, -0.19, 0.13, mat='i')                               # door split
@@ -251,7 +251,7 @@ def mushroom_lamp():
 def skirting():
     """A skirting board along the back wall: the floor line always reads behind the furniture."""
     p = Piece('skirting')
-    p.box(4.38, 0.04, 0.08, 0, -0.02, 0)
+    p.box(5.98, 0.04, 0.08, 0, -0.02, 0)
     return p
 
 
@@ -263,20 +263,56 @@ def round_rug():
     return p
 
 
+@model
+def toy_duck():
+    """A rubber duck: tabletop toy."""
+    p = Piece('toy_duck')
+    p.sphere(0.075, 0, 0, 0.06, sx=1.25, sy=1.0, sz=0.8, seg=20)
+    p.sphere(0.05, -0.05, 0, 0.15, seg=18)
+    p.cyl(0.022, 0.05, -0.1, 0, 0.145, r2=0.006, ry=-90, seg=10, mat='i')       # beak
+    for s in (-1, 1):
+        p.sphere(0.008, -0.075, s * 0.025, 0.17, seg=8, mat='i')                # eyes
+    return p
+
+
+@model
+def stacking_blocks():
+    """Three toy blocks, stacked a little off true: tabletop toy."""
+    p = Piece('stacking_blocks')
+    p.box(0.11, 0.11, 0.11, 0, 0, 0, bevel=0.01, seg=2)
+    p.box(0.1, 0.1, 0.1, 0.012, 0, 0.11, bevel=0.01, seg=2, rz=14)
+    p.box(0.085, 0.085, 0.085, -0.008, 0, 0.21, bevel=0.01, seg=2, rz=-10)
+    p.cyl(0.02, 0.004, 0, -0.056, 0.05, rx=90, seg=12, mat='i')                 # a dot on the front
+    return p
+
+
+@model
+def mini_cactus():
+    """A little potted cactus: tabletop toy."""
+    p = Piece('mini_cactus')
+    p.lathe([(0, 0), (0.05, 0), (0.06, 0.07), (0, 0.07)])
+    p.sphere(0.035, 0, 0, 0.13, sx=1, sy=1, sz=1.8, seg=16)
+    p.sphere(0.018, 0.045, 0, 0.15, sx=1, sy=1, sz=1.6, seg=12)
+    return p
+
+
 # ------------------------------------------------------------------ the room
 # (slug, label, model, x, y, rotZ, z=0, on=True, on_top_of=None), positions in the set (metres)
-WALL_Y = 2.2
+WALL_Y = 3.2            # the back wall sits well behind him: depth, and a calm background (user 2026-12-09: "too busy")
 ROOM = dict(name='Podcast room', kind='indoor', props=[
     ('chair', 'Gaming chair', 'gaming_chair', 0.0, 0.0, 0),
     ('mic', 'Boom mic', 'boom_mic', 0.0, 0.0, 0),
     ('skirting', 'Skirting board', 'skirting', 0.0, WALL_Y, 0, 0.015),   # its foot stroke rests just above the floor (too long for the floor rule to lift it)
     ('rug', 'Rug', 'round_rug', 0.0, 0.25, 0, 0, False),
-    ('poster-1', 'Sun poster', 'poster_sun', -0.66, WALL_Y, 0, 1.22),
-    ('poster-2', 'Bolt poster', 'poster_bolt', 0.0, WALL_Y, 0, 1.56),
-    ('poster-3', 'Waves poster', 'poster_waves', 0.66, WALL_Y, 0, 1.3),
-    ('plant', 'Leafy plant', 'leafy_plant', -1.2, 1.45, 0),
-    ('globe', 'Globe lamp', 'globe_lamp', -1.62, 0.9, 0),
-    ('robot', 'Robot figure', 'robot_figure', 0.95, 1.7, -18),
-    ('sideboard', 'Sideboard', 'sideboard', 1.6, 1.95, 0),
-    ('lamp', 'Mushroom lamp', 'mushroom_lamp', 1.72, 1.95, 0, 0, True, 'sideboard'),
+    ('poster-1', 'Sun poster', 'poster_sun', -0.95, WALL_Y, 0, 1.35),
+    ('poster-2', 'Bolt poster', 'poster_bolt', 0.0, WALL_Y, 0, 1.6, False),
+    ('poster-3', 'Waves poster', 'poster_waves', 0.95, WALL_Y, 0, 1.35),
+    ('plant', 'Leafy plant', 'leafy_plant', -1.45, WALL_Y - 0.4, 0),
+    ('globe', 'Globe lamp', 'globe_lamp', -1.75, WALL_Y - 1.1, 0, 0, False),
+    ('robot', 'Robot figure', 'robot_figure', -0.75, WALL_Y - 0.35, 12, 0, False),   # off: reads as "AI" (user)
+    ('sideboard', 'Sideboard', 'sideboard', 1.1, WALL_Y - 0.22, 0),
+    ('lamp', 'Mushroom lamp', 'mushroom_lamp', 1.4, WALL_Y - 0.22, 0, 0, True, 'sideboard'),
+    ('duck', 'Rubber duck', 'toy_duck', 0.72, WALL_Y - 0.24, 20, 0, True, 'sideboard'),
+    ('blocks', 'Toy blocks', 'stacking_blocks', 0.98, WALL_Y - 0.24, 0, 0, True, 'sideboard'),
+    ('cactus', 'Mini cactus', 'mini_cactus', 1.16, WALL_Y - 0.22, 0, 0, False, 'sideboard'),
 ])
