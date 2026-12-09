@@ -71,7 +71,13 @@ export function readFace(result, faces, settings = {}) {
   if (!result.faceLandmarks?.[0] || !result.faceBlendshapes?.[0]) return null;
   const b = Object.fromEntries(result.faceBlendshapes[0].categories.map(c => [c.categoryName, c.score]));
   const mean = (a, c) => ((b[a] || 0) + (b[c] || 0)) / 2;
-  const smile = mean('mouthSmileLeft', 'mouthSmileRight'), frown = mean('mouthFrownLeft', 'mouthFrownRight');
+  const smileRead = mean('mouthSmileLeft', 'mouthSmileRight'), frown = mean('mouthFrownLeft', 'mouthFrownRight');
+  // The smile score sags when the head tips up or turns (the model sees the mouth at an angle), which made a
+  // held grin, and its teeth, drop out mid-take. Lift it back by how far the head is off the resting angle.
+  const pm = result.facialTransformationMatrixes?.[0]?.data;
+  const nodNow = pm ? Math.atan2(-pm[9], Math.hypot(pm[8], pm[10])) * 180 / Math.PI : 0, yawNow = pm ? Math.atan2(pm[8], pm[10]) * 180 / Math.PI : 0;
+  const poseOff = clamp(Math.abs(nodNow - (settings.center?.headNod ?? nodNow)) / 45 + Math.abs(yawNow - (settings.center?.headYaw ?? yawNow)) / 70, 0, .45);
+  const smile = clamp(smileRead / (1 - poseOff), 0, 1);
   // MediaPipe labels are the person's anatomical left/right. The video is
   // mirrored only for display, so compensation must use the unmirrored labels.
   const eye = (left, right) => settings.eyeInput === 'left' ? (b[left] || 0) :
@@ -95,7 +101,9 @@ export function readFace(result, faces, settings = {}) {
   const poutSample = { shrug:b.mouthShrugLower || 0, roll:b.mouthRollLower || 0, depth };
   const pout = detectPout(poutSample, { open, jaw, smile, frown, cornerDrop, sensitivity,
     rest:settings.center?.pout, holding:settings.holdingPout });
-  const emotion = open > .84 && smile < .35 ? 'surprised' : smile > .40/sensitivity ? 'smile' : pout ? 'sad' : furrow ? 'frown' : downMouth ? 'sad' : 'neutral';
+  // hysteresis: a smile starts above .40 but, once on, holds until it drops below .24, so it doesn't flicker
+  const smileOn = (settings.smileHeld ? .24 : .40) / sensitivity;
+  const emotion = open > .84 && smile < .35 ? 'surprised' : smile > smileOn ? 'smile' : pout ? 'sad' : furrow ? 'frown' : downMouth ? 'sad' : 'neutral';
   const m = result.facialTransformationMatrixes?.[0]?.data;
   const raw = m ? { headYaw: Math.atan2(m[8], m[10]) * 180 / Math.PI,
     headNod: Math.atan2(-m[9], Math.hypot(m[8], m[10])) * 180 / Math.PI,

@@ -93,7 +93,10 @@ export function openWebcam(ctx, services = {}) {
   let stream, recognizer, closed = false, starting = false, recording = false, taking = false, took = false;
   let disposePanel = null;
   let generation = 0, raf = 0, originalPreview = null, restorePlayback, activeKey = '', changes = 0;
-  let gate, lastVideo = -1, lastInfer = -Infinity, lastFrame = -Infinity;
+  let lastEmotion = 'neutral', teethSeen = 0;
+  let gate, lastVideo = -1, lastInfer = -Infinity, lastFrame = -Infinity, inferMs = 20, camFrameMs = 33;
+  // how late a reading is by the time it is keyed: one camera frame (exposure + transfer) plus the model's time
+  const mouthLeadMs = () => Math.round(camFrameMs + inferMs);
   let mode = ['follow', 'tabletop', 'mimic'].includes(scene.webcamMode) ? scene.webcamMode : 'follow', faceCenter = scene.webcamFaceSettings.center || scene.webcamCameraTemplate?.calibration?.faceCenter || null, faceSmooth = null, faceRaw = null;
   if (scene.webcamMode !== mode) { scene.webcamMode = mode; ctx.changed(); }
   let lastFaceSample = -1;
@@ -569,7 +572,7 @@ export function openWebcam(ctx, services = {}) {
   async function startCamera() {
     const token = ++generation; starting = true; buttons(); say('Opening camera…'); detected.textContent = 'Opening camera…';
     try {
-      const incoming = await (services.getUserMedia || (c => navigator.mediaDevices.getUserMedia(c)))({ video: { width: { ideal: 640 }, height: { ideal: 480 },
+      const incoming = await (services.getUserMedia || (c => navigator.mediaDevices.getUserMedia(c)))({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 },   // more frames = fast vowels caught
         ...(device.value ? { deviceId: { exact: device.value } } : { facingMode: 'user' }) }, audio: false });
       if (closed || token !== generation) { incoming.getTracks().forEach(t => t.stop()); return; }
       stream = incoming; video.srcObject = stream; buttons(); await video.play();
@@ -641,14 +644,17 @@ export function openWebcam(ctx, services = {}) {
     }
     if (reviewing) { reviewing = false; resetGate(); faceSmooth = null; mouthTracker.reset(); lastInfer = -Infinity; }
     recordTime.textContent = `${(ctx.frame() / (ctx.fps?.() || 30)).toFixed(1)} / ${(ctx.length() / (ctx.fps?.() || 30)).toFixed(1)} s`;
-    if (video.readyState >= 2 && video.currentTime !== lastVideo && now - lastInfer >= (mode === 'tabletop' || mode === 'mimic' ? 100 : 65)) {
+    if (video.readyState >= 2 && video.currentTime !== lastVideo && now - lastInfer >= (mode === 'tabletop' || mode === 'mimic' ? 100 : 15)) {
       lastVideo = video.currentTime; lastInfer = now; lastFrame = now;
       try {
         if (['follow', 'tabletop', 'mimic'].includes(mode)) {
           const table = mode === 'tabletop', body = mode === 'mimic', multi = table || body;
           const handResult = recognizer.motionHands?.recognizeForVideo(video,now);
+          const t0 = performance.now();
           const result = multi ? ((!table || tableFace.checked) ? recognizer.face.detectForVideo(video, now) : {}) : recognizer.detectForVideo(video, now);
-          const face = readFace(result, ctx.faces?.() || [], { center: faceCenter, amount: Number(headAmount.value) / 100, map: scene.webcamFaceMap, expressionSensitivity: +expressionSensitivity.value, eyeInput: eyeInput.value, eyeLeeway: +eyeLeeway.value, tiltMode: tiltMode.value, mouth: scene.webcamFaceSettings.mouth, brows: scene.webcamFaceSettings.brows, holdingPout: faceSmooth?.mouthAct === 2 });
+          inferMs = inferMs * .9 + (performance.now() - t0) * .1;
+          { const fr = stream?.getVideoTracks?.()[0]?.getSettings?.().frameRate; if (fr > 5) camFrameMs = 1000 / fr; }
+          const face = readFace(result, ctx.faces?.() || [], { smileHeld: lastEmotion === 'smile', center: faceCenter, amount: Number(headAmount.value) / 100, map: scene.webcamFaceMap, expressionSensitivity: +expressionSensitivity.value, eyeInput: eyeInput.value, eyeLeeway: +eyeLeeway.value, tiltMode: tiltMode.value, mouth: scene.webcamFaceSettings.mouth, brows: scene.webcamFaceSettings.brows, holdingPout: faceSmooth?.mouthAct === 2 });
           skeleton.width = video.videoWidth || 640; skeleton.height = video.videoHeight || 480;
           let tonguePose = manualTongue ? {mouth:2,mouthAct:4,mouthOpen:.5,mouthWidth:1} : null;
           if (face) {
@@ -658,6 +664,10 @@ export function openWebcam(ctx, services = {}) {
             const mouth = mouthTracker.step(face.mouthSample, scene.webcamFaceSettings.mouth, now);
             face.values.mouth = 2; face.values.mouthOpen = face.pout ? Math.min(.12, mouth.level) : mouth.level; face.values.mouthWidth = face.pout ? Math.min(.78, mouth.width) : mouth.width;
             if (face.pout || mouth.level <= .025 || mouth.width < .8) face.values.mouthTeeth = 0;
+            lastEmotion = face.emotion;
+            // teeth hold: once showing, they stay until the reason to hide them has lasted 300 ms (a head tip or one
+            // noisy frame no longer blinks them off); a pout still hides them at once
+            if (face.values.mouthTeeth) teethSeen = now; else if (!face.pout && teethSeen && now - teethSeen < 300) face.values.mouthTeeth = 1; else teethSeen = 0;
             if (face.values.mouthAct === 5 && mouth.level <= .025) face.values.mouthAct = 1;
             if (face.values.mouthAct===5) {
               face.values.mouthOpen=.34;
@@ -694,7 +704,7 @@ export function openWebcam(ctx, services = {}) {
             for (const id of ['headYaw', 'headNod', 'rot', 'headForward', 'browL', 'browR']) face.values[id] = (faceSmooth?.[id] ?? face.values[id]) * (1 - alpha) + face.values[id] * alpha;
             faceSmooth = face.values;
             const key = recording && ctx.frame() !== lastFaceSample;
-            if (!multi) { followPerspective(face, null, now); ctx.applyPose({ ...face.values, ...poseOverride, ...tonguePose }, key); if (key) { changes++; lastFaceSample = ctx.frame(); } }
+            if (!multi) { followPerspective(face, null, now); ctx.applyPose({ ...face.values, ...poseOverride, ...tonguePose }, key, { mouthLeadMs: mouthLeadMs() }); if (key) { changes++; lastFaceSample = ctx.frame(); } }
             detected.textContent = '● Face tracked'; confidence.textContent = `Smile ${Math.round(face.smile * 100)}% · downturned mouth ${Math.round(face.frown * 100)}% · mouth ${Math.round(mouth.level * 100)}%`;
             poseNow.textContent = tongueOut ? 'Tongue out' : face.values.mouthAct===5 ? 'Cheeky grin' : face.pout ? 'Sad pout' : face.emotion[0].toUpperCase() + face.emotion.slice(1); progress.value = 1;
             const g = skeleton.getContext('2d'); g.fillStyle = '#8dffba';
@@ -714,7 +724,7 @@ export function openWebcam(ctx, services = {}) {
             if (Object.keys(values).length) {
               originalPreview ??= ctx.previewSnapshot();
               const key = recording && ctx.frame() !== lastFaceSample;
-              ctx.applyPose({ ...values, ...poseOverride, ...tonguePose }, key); if (key) { changes++; lastFaceSample = ctx.frame(); }
+              ctx.applyPose({ ...values, ...poseOverride, ...tonguePose }, key, { mouthLeadMs: mouthLeadMs() }); if (key) { changes++; lastFaceSample = ctx.frame(); }
             }
             detected.textContent = tableEngine ? '● Tabletop following' : 'Face live · calibrate arms when visible';
             confidence.textContent = `${armFeedback(tableInput, 'L')} · ${armFeedback(tableInput, 'R')}${tableFace.checked ? ` · face ${face ? '✓' : '—'}` : ''}`;

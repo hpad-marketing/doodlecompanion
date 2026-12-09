@@ -58,9 +58,13 @@ export class MouthTracker {
     const median = sorted[Math.floor((sorted.length-1)/2)];
     const gapRest = settings?.calibration?.rest?.gap ?? .018;
     const closed = finite(sample.gap) && sample.gap <= gapRest + .012;
-    const duration = this.level != null && input < this.level ? 34 : 52;
+    // Fast talkers: a vowel can last 60-80 ms, so an opening must land in about one camera frame. Openings
+    // follow the raw reading almost at once (no median holding them back); closings ease a little, with the
+    // median rejecting a one-frame blip, so a fast "ba-ba-ba" still shuts between syllables.
+    const rising = this.level == null || input >= this.level;
+    const duration = rising ? 14 : 26;
     const alpha = this.last == null ? 1 : 1 - Math.exp(-clamp(now-this.last,0,200) / duration);
-    const target = .72 * input + .28 * median;
+    const target = rising ? input : .8 * input + .2 * median;
     this.level = closed || input === 0 ? 0 : this.level == null ? target : this.level + alpha * (target-this.level); this.last = now;
     this.widthHistory.push(mouthWidth(sample,settings)); if(this.widthHistory.length>3)this.widthHistory.shift();
     const sortedWidth=[...this.widthHistory].sort((a,b)=>a-b), targetWidth=sortedWidth[Math.floor((sortedWidth.length-1)/2)];
