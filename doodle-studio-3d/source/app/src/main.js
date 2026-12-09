@@ -11,6 +11,7 @@ import { carouselPanel, bindOverlay, finishCarousel, carouselOf, exportCarousel,
 import { TRACK_IDS } from './rig.js';
 import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, locationSpans, locationsUsed, renderPieces, chunkSize, setLocation, removeLocation, MAX_LOCATIONS, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
 import { autosaveSettings, setAutosave, startAutosave, autosaveNow, offerRecovery, saveVersion, versionsDialog, commandSearch, addMarker, markerEls, chime, diskOk, toggleFps, fpsTick, fpsText } from './polish.js';
+import * as PAD from './pad-live.js';
 import { exportTake, takeRunning } from './take-export.js';
 import { breakdown, overlap, simplify, loopCheck, makeLoop, retime, view3, drawOnion, setSilhouette, setMirror, FILTERS, filterIds, playblast } from './animtools.js';
 import { loadAudio, loadMusic, loadSoundtracks, prepareSoundtrack, soundtrackSeconds, soundtrackWaveform, soundtrackEnvelope, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, decode16k, playSamples, takeVisemes, speechPose } from './audio.js';
@@ -550,6 +551,8 @@ function apply() {
   const cam = {};
   for (const id of CAM_IDS) cam[id.slice(4)] = current(id);
   if (project.horizonLock) cam.roll = 0;
+  const padCam = PAD.liveCam();   // DualSense live: the camera being flown right now
+  if (padCam) Object.assign(cam, padCam);
   view.setCamera(webcamTracking && (!playing || webcamRecording) ? livePerspective(cam, webcamPerspective) : cam);
   const mirrorPose = mouthSet ? { ...vals, mouth: trackedMouthInSet(vals.mouth, vals.mouthOpen, vals.mouthWidth, vals.mouthAct) } : vals;
   MR.onApply(frame, mirrorPose, cam);
@@ -2095,7 +2098,7 @@ const MENUS = [
     ['Lip sync from the voice (this shot)', () => lipsyncFromAudio().catch(e => toast(e.message, 5000))], ['Lip sync from the voice (every shot)', () => lipsyncFromAudio({ all: true }).catch(e => toast(e.message, 5000))],
     ['Audio drives a control…', () => audioDriveDialog()], ['Mark beats from the audio', () => markBeats()],
     ['Retime shot…', () => { const x = prompt('Speed: below 1 is slower, above 1 is faster (e.g. 0.8 or 1.25). Keys after the playhead move.', '1'); if (x) retime(animCtx(), 1 / Number(x), frame); }], '-',
-    ['Playblast (viewport video)', () => playblast(animCtx()).catch(e => toast(e.message, 5000))], '-',
+    ['Playblast (viewport video)', () => playblast(animCtx()).catch(e => toast(e.message, 5000))], ['DualSense live…', () => PAD.padDialog()], '-',
     ['IK drag on / off', () => toggleIk(), 'I'], ['Pin a hand or foot…', () => pinDialog()], ['Motion path…', () => pick2('Motion path', [...PATHS, ['', 'Off']], showPath)], ['Fix popping arcs on the path', () => fixArcs()], '-',
     ['Time warp…', () => warpDialog()], ['Moving hold from the playhead…', () => holdPrompt()], ['Euler filter (no 360° flips)', () => toast(`Euler filter: ${A2.eulerFilter(anim2Ctx()).fixed} flips unwound`)], '-',
     ['Add animation layer', () => newLayer()], ['Copy keys (this shot)', () => copyKeysNow(), 'Ctrl+Shift+C'], ['Paste keys at the playhead', () => { try { pasteKeysNow(); } catch (e) { toast(e.message); } }, 'Ctrl+Shift+V'],
@@ -5268,6 +5271,14 @@ async function exportTakeNow({ from = null, to = null, width = null, height = nu
   return exportTake({ h, api, toast, view: () => view, scene: () => scene, project: () => project, range: timelineRange, goto, frame: () => frame, sceneStart,
     setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null }, { range, width, height });
 }
+// DualSense live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
+PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () => data.face.faces, frame: () => frame, playing: () => playing,
+  togglePlay: () => togglePlay(), refresh: () => { apply(); drawTracks(); },
+  camNow: home => Object.fromEntries(['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'].map(k => [k, home ? valueAt(project, 'cam.' + k, 0) : current('cam.' + k)])),
+  key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
+  dropCamKeys: (a, b) => { for (const k of ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz']) { const tr = T().tracks['cam.' + k]; if (tr) T().tracks['cam.' + k] = tr.filter(x => x.f < a || x.f > b); } },
+  pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion').map(r => [r.id, r.name || r.id]),
+  useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
   if (!project.webcamLoop || timelineTake) throw Error('Mark In and Out before exporting a range.');
   const shot=project, owner=scene, bounds=timelineRange(), index=scene.active;
@@ -5589,6 +5600,7 @@ function loop() {
     view.setEarMotion(idleOf(project).earWeight, t / 1000, project.uid + ':live');
     if (was !== previewIdleSignature || view.earsMoving()) { view.pose(vals); syncCostars(); }
   }
+  if (!takeRunning()) { const was = JSON.stringify(PAD.liveCam()); PAD.padTick(t); if (JSON.stringify(PAD.liveCam()) !== was && !playing) apply(); }
   const drew = view.renderIfChanged(alwaysRedraw);
   if (drew) perf('3D view', performance.now() - t);
   publishObs(view, t);
@@ -5721,6 +5733,7 @@ function loop() {
     },
     location: a => locationAct(a),
     exportTake: a => exportTakeNow(a || {}),
+    padState: () => ({ connected: PAD.padConnected()?.id || null, live: PAD.liveCam(), recording: PAD.padRecording(), mapping: PAD.padOf(scene) }),
     undoStats: () => ({ ...hist.sizes(), bytes: hist.bytes(), changeLog: claude.list().length }),
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
     renderPartsPreview: () => renderParts(project, { code: project.code, audio: null, shot: bridge(project) }).map(x => ({ code: x.code, range: x.range || null, set: x.shot.stage?.set || null, frames: x.shot.frames.length })),
