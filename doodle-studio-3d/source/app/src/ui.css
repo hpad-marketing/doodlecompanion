@@ -337,3 +337,9 @@ body.pad-rec #hud{visibility:hidden}
 .pad-insp-head{flex-wrap:wrap}
 .pad-insp-head .chips{margin-left:4px}
 .pad-insp{gap:6px}.pad-insp .pad-axis{min-height:28px}
+.pad-ctl{position:relative;border:0;background:transparent;padding:10px 20px 34px}
+.pad-outline{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.pad-outline path{fill:none;stroke:#1F1F1D;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.pad-outline path:first-child{fill:color-mix(in srgb,#F3D08E 40%,transparent)}
+.pad-ctl .pad-b{position:relative;z-index:1;background:color-mix(in srgb,#E0A64B 70%,#F3D08E)}
+.pad-ctl .pad-b[aria-pressed=true]{background:#1F1F1D}

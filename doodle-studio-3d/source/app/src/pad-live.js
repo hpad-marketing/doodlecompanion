@@ -426,7 +426,14 @@ export function padPanel() {
   const pb = (k, cls) => h('button', { class: 'pad-b ' + cls, 'data-key': k, 'aria-pressed': String(inspect === k), title: `${KEYS[k][0]}: ${sub(k)}`, 'aria-label': `${KEYS[k][0]}: ${sub(k)}`, onclick: () => { inspect = k; inspectCalm = false; draw(); } },
     FACE_SLOTS.some(f => f[0] === k) && faceImg(pad.faces[k]) ? faceImg(pad.faces[k]) : null, h('b', {}, KEYS[k][0]),
     small.has(k) ? (PRESET_SLOTS.some(f => f[0] === k) && pad.presets[k] ? h('i', { class: 'pad-dot', 'aria-hidden': 'true' }) : null) : h('span', {}, sub(k)));
-  const controller = () => h('div', { class: 'pad-ctl', role: 'group', 'aria-label': 'DualSense: click a button to set it up' },
+  // a plain outline of the DualSense behind the buttons (drawn, not a photo: one ink line, brand colours)
+  const outline = () => { const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'pad-outline'); svg.setAttribute('aria-hidden', 'true');
+    for (const d of ['M14 20 Q16 9 30 9 L70 9 Q84 9 86 20 L97 72 Q100 97 85 98 Q75 99 68 84 L32 84 Q25 99 15 98 Q0 97 3 72 Z',   // body and grips
+      'M8 13 Q9 3 20 3 L27 3 Q30 3 30 7', 'M92 13 Q91 3 80 3 L73 3 Q70 3 70 7']) {   // shoulder bumps
+      const pth = document.createElementNS(ns, 'path'); pth.setAttribute('d', d); pth.setAttribute('vector-effect', 'non-scaling-stroke'); svg.append(pth); }
+    return svg; };
+  const controller = () => h('div', { class: 'pad-ctl', role: 'group', 'aria-label': 'DualSense: click a button to set it up' }, outline(),
     pb('L2', 'l2'), pb('L1', 'l1'), pb('R2', 'r2'), pb('R1', 'r1'),
     pb('create', 'create'), pb('touchpad', 'touch'), pb('options', 'options'),
     pb('dpad', 'dpad'), pb('triangle', 'tri'), pb('circle', 'cir'), pb('cross', 'crs'), pb('square', 'sqr'),

@@ -133,7 +133,14 @@ export function openWebcam(ctx, services = {}) {
   const headAmount = h('input', { type: 'range', min: 0, max: 200, value: scene.webcamFaceSettings?.headAmount ?? 100, 'aria-label': 'Head movement' });
   const smoothAmount = h('input', { type: 'range', min: 0, max: 90, value: scene.webcamFaceSettings?.smoothing ?? 50, 'aria-label': 'Face smoothing' });
   const expressionSensitivity = h('input', { type: 'range', min: 50, max: 300, value: scene.webcamFaceSettings.expressionSensitivity ?? 150, 'aria-label': 'Expression sensitivity' });
-  const mouthSensitivity = h('input', { type: 'range', min: 50, max: 200, value: scene.webcamFaceSettings?.mouth?.sensitivity ?? 115, 'aria-label': 'Mouth sensitivity' });
+  const mouthSensitivity = h('input', { type: 'range', min: 50, max: 300, step: 5, value: scene.webcamFaceSettings?.mouth?.sensitivity ?? 115, 'aria-label': 'Mouth sensitivity' });
+  // beard and moustache: a gate that keeps the mouth shut below it, and which part of the face to read
+  const mouthGate = h('input', { type: 'range', min: 0, max: 40, step: 1, value: Math.round((scene.webcamFaceSettings?.mouth?.gate ?? 0) * 100), 'aria-label': 'Closed below', title: 'Readings under this count as a closed mouth. Raise it if his mouth stays a little open when yours is shut.' });
+  const mouthGateOut = h('output', {}, mouthGate.value + '%');
+  const mouthRead = h('select', { 'aria-label': 'Read the mouth from', title: 'A moustache can hide the lip line and a beard the jaw: try each and keep the one whose closed mouth reads 0%.' },
+    ...[['both', 'Lips + jaw'], ['gap', 'Lips only'], ['jaw', 'Jaw only']].map(([v, n]) => h('option', { value: v, selected: (scene.webcamFaceSettings?.mouth?.read || 'both') === v }, n)));
+  const saveMouthRead = () => { scene.webcamFaceSettings.mouth = { ...scene.webcamFaceSettings.mouth, gate: +mouthGate.value / 100, read: mouthRead.value }; mouthGateOut.textContent = mouthGate.value + '%'; ctx.changed(); };
+  mouthGate.addEventListener('input', saveMouthRead); mouthRead.addEventListener('change', () => { saveMouthRead(); });
   const mouthLook = (key, label, fallback) => {
     const teeth = h('input', {
       type: 'checkbox', checked: !!(scene.webcamFaceSettings.mouth?.[key] ?? fallback),
@@ -375,7 +382,8 @@ export function openWebcam(ctx, services = {}) {
     h('label', {}, 'Open-eye allowance', eyeLeeway), eyeLevel, captureEye, eyeHelp,
     h('p', { class: 'wc-note' }, 'Your head also follows forward/back movement. Camera → Lens & angle → FOV push makes nearby head and hand movement look larger. Set my resting pose centres your depth too.'),
     h('label', {}, 'Head movement', headAmount), h('label', {}, 'Smoothing', smoothAmount),
-    h('label', {}, 'Mouth sensitivity', mouthSensitivity), mouthFeedback, smileMouth, sadMouth, frownMouth, h('label',{class:'wc-check'},tongueTracking,' Track tongue out'),
+    h('label', {}, 'Mouth sensitivity', mouthSensitivity), h('label', {}, 'Closed below', mouthGate, mouthGateOut), h('label', {}, 'Read from', mouthRead), mouthFeedback,
+    h('p', { class: 'wc-note' }, 'Beard or moustache? Sit a little closer so your mouth fills more of the picture, light your face from the front (light from above shades the lip line under a moustache), then run Calibrate my mouth. If his mouth stays open when yours is shut, raise Closed below until the mouth reading shows 0%.'), smileMouth, sadMouth, frownMouth, h('label',{class:'wc-check'},tongueTracking,' Track tongue out'),
     h('label', {}, 'Expression sensitivity', expressionSensitivity),
     h('p', { class: 'wc-note' }, 'Push your lower lip forward and up over your upper lip for a sad pout. Pull your brows together and down for Frown. Raise sensitivity for subtler expressions.'),
     h('p', { class: 'wc-note' }, 'Smiles curve upward; sad mouths curve downward. Choose teeth for each. Opening and Ee/Oo width stay continuous. Save my setup keeps these looks.'),
