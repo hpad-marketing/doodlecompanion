@@ -43,7 +43,8 @@ export async function exportTake(ctx, { range = null, width = null, height = nul
   const keep = ctx.frame();
   let id = null;
   try {
-    const t = await ctx.api('take-start', { name: ctx.name(), root: ctx.root() || undefined, width: W, height: H, fps, frames, audio, audioFrom, tag: shot.code || '', toRecordFolder: record, micFx: mic?.path ? (mic.fx || 'profile') : null });
+    const t = await ctx.api('take-start', { name: ctx.name(), root: ctx.root() || undefined, width: W, height: H, fps, frames, audio, audioFrom, tag: [shot.code, ctx.mode?.()].filter(Boolean).join('_'),   // the stage mode in the name (podcast, whiteboard), so takes sort per mode in Premiere
+      toRecordFolder: record, micFx: mic?.path ? (mic.fx || 'profile') : null });
     id = t.id;
     ctx.setExporting(true);
     const bufs = [new Uint8Array(W * H * 4), new Uint8Array(W * H * 4)];
