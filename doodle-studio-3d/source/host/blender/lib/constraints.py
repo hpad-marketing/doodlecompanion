@@ -171,6 +171,8 @@ def arm_in_front(apply, vals, objs, cam=None, hint=None, scan=90, step=10):
         return vals, fix      # his back is to the camera: a hand at his face is simply out of sight
     hb = collision._cage_bvh(objs['head'])
     for side in 'LR':
+        if vals.get('pointerArm') == side:
+            continue    # whiteboard mode: the arm holding the pointer stays as keyed (aimed in the editor, kept clear of the head there)
         share, fr = hidden_share(objs, side, cam, hb)
         if _clear(share, fr):
             continue

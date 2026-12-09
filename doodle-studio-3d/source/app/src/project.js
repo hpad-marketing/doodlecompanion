@@ -6,7 +6,8 @@ import { trackedMouthInSet } from './continuous-mouth.js';
 import { hiddenSpans } from './blocks.js';
 import { idleLayer, idleOn, idleOf } from './idle.js';
 import { costarsForBridge } from './cast.js';
-import { forBridge as drawingsForBridge } from './drawings.js';
+import { forBridge as drawingsForBridge, hash as drawHash } from './drawings.js';
+import { forBridge as boardForBridge, boardOf, boardDrawings } from './whiteboard.js';
 
 // how lines respond to the camera: 'thin' (default) thins them as it pulls back, 'same' keeps one size,
 // 'grow' also thickens them close up. Older shots stored inkLock (false = grow).
@@ -161,7 +162,7 @@ export function stageOf(scene, shot, f = null) {
   // the Location row: from a cut on, the shot stands in that cut's set (and its own piece choices)
   const loc = f == null ? null : locationAt(shot, f);
   if (loc && loc.set !== st.set) {
-    delete st.setProps; delete st.pieces; delete st.seat; delete st.mode;   // another room: the podcast chair (and its mode) is not there
+    delete st.setProps; delete st.pieces; delete st.seat; if (st.mode === 'podcast') delete st.mode;   // another room: the podcast chair (and its mode) is not there
     st.set = loc.set;
   }
   if (loc) for (const k of ['setProps', 'pieces', 'time', 'sky']) if (loc[k] != null) st[k] = loc[k];
@@ -277,6 +278,15 @@ export function toBridgeShot(project, allIds, faceNames, character, stage = {}, 
   // scene drawings stand in the 3D world (drawings.py); screen drawings are laid on top as PNGs
   const dr = drawingsForBridge(project);
   if (dr) out.drawings = dr;
+  // whiteboard mode: the board (whiteboard.py); the render adds its pictures (images), keyed by what is drawn
+  const wb = boardForBridge(project, stage);
+  if (wb) {
+    wb.key = drawHash(JSON.stringify([boardOf(project), boardDrawings(project)])).toString(36);
+    // the pointer's tilt in the fist per frame (whiteboard3d.js tiltAt), only when it is keyed
+    if (wb.pointer) for (const v of frames) v.pointerArm = wb.hand === 'L' ? 'L' : 'R';   // whiteboard.py / constraints.arm_in_front
+    if (project.tracks?.['pointer.pitch']?.length || project.tracks?.['pointer.yaw']?.length) wb.tilt = frames.map((_, f) => [+(valueAt(project, 'pointer.pitch', f) || 0).toFixed(2), +(valueAt(project, 'pointer.yaw', f) || 0).toFixed(2)]);
+    out.board = wb;
+  }
   const drawingIds = new Set(dr?.map(d => d.id));
   out.outliner = {
     shot: project.label || project.code || 'Shot',

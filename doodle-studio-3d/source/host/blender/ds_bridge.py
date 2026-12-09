@@ -371,6 +371,13 @@ if held_props and not flag('--no-collide'):
 powers.apply(shot, cam, lambda m: print(m, flush=True))
 # scene drawings: imported SVGs standing in the 3D world, drawn on and boiling (drawings.py)
 drawings.apply(shot, cam, lambda m: print(m, flush=True))
+# whiteboard mode: the board on its wall showing the editor's pictures, the pointer in his hand (whiteboard.py)
+if shot.get('board'):
+    try:
+        import whiteboard
+        whiteboard.apply(shot, cam, arm, lambda m: print(m, flush=True))
+    except Exception as e:   # the shot still renders without its board
+        print('whiteboard: skipped:', e, flush=True)
 # Materials tab: a look (clay, cel, felt... or an add-on's) on the scene, characters, set or props
 try:
     materials.apply(shot, cam, lambda m: print(m, flush=True), out_dir)
