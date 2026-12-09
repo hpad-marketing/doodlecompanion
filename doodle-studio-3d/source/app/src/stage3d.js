@@ -85,6 +85,9 @@ const rnd = s => { let x = Math.sin(s * 127.1) * 43758.5453; return x - Math.flo
 // when placed in the room (true scale). Held, it keeps the size it was modelled at.
 const roomScale = o => { let k = 1; o.traverse(c => { const r = c.userData?.ds_room_scale; if (r) k = r; }); return k; };
 
+// stage.room: { depth, width } multipliers on the set's floor plan (1 = as built)
+export const roomShape = st => ({ depth: Math.min(3, Math.max(0.6, Number(st?.room?.depth) || 1)), width: Math.min(2.5, Math.max(0.6, Number(st?.room?.width) || 1)) });
+
 export class Stage {
   constructor(view, ctx) {
     this.view = view; this.ctx = ctx;
@@ -338,6 +341,21 @@ export class Stage {
     if (this.setGroup && !this.setGroup.userData.pending) {
       const row = rows.get(setId), def = Object.fromEntries((row?.data?.props || []).map(p => [p.id, p.on !== false]));
       const on = { ...def, ...(st.setProps || {}) };
+      // Room shape (Stage › Set): depth pushes the back of the room away, width spreads it; a piece
+      // standing on another moves with it. Pieces in front of the character stay where they are.
+      const rs = roomShape(st), shift = new Map();
+      this.setGroup.traverse(o => {
+        const u = o.userData || {};
+        if (u.ds_prop && !u.ds_shell && !u.ds_on) {
+          const b = u.base?.p || o.position, at = st.pieces?.[u.ds_prop]?.at || [0, 0, 0];   // where it stands after a move, as the render reads it
+          const x = b.x + at[0], y = b.y + at[1];
+          shift.set(u.ds_prop, [x * (rs.width - 1), y > 0 ? y * (rs.depth - 1) : 0]);
+        }
+        if (u.ds_shell && (u.ds_prop || o.parent === this.setGroup)) {
+          if (!u.shellBase) u.shellBase = o.scale.clone();
+          o.scale.set(u.shellBase.x * rs.width, u.shellBase.y * rs.depth, u.shellBase.z);
+        }
+      });
       this.setGroup.traverse(o => {
         const u = o.userData || {};
         if (u.ds_prop && !u.ds_shell) {
@@ -350,6 +368,11 @@ export class Stage {
             if (moved.rot) o.rotation.z += moved.rot * D2R;
             if (moved.scale) o.scale.multiplyScalar(moved.scale);
           }
+          const sh = shift.get(u.ds_on || u.ds_prop);
+          if (sh) { o.position.x += sh[0]; o.position.y += sh[1]; }
+          // wall-long pieces (the skirting) stretch with the room, as in the render
+          if (u.long == null) u.long = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3()).x > 2;
+          if (u.long) o.scale.x *= rs.width;
         }
       });
     }

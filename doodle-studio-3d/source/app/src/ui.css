@@ -354,3 +354,9 @@ body.pad-rec #hud{visibility:hidden}
 .pad-db{min-width:9ch;font-variant-numeric:tabular-nums}
 .pad-mic-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .pad-mic[aria-pressed=true] .pad-meter{background:rgba(243,208,142,.3)}
+
+/* Podcast mode card: room shape sliders and My assets */
+.room-shape .row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.room-shape h4, .my-assets h4 { margin: 10px 0 4px; }
+.room-slider { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.room-slider output { min-width: 4.2em; font-variant-numeric: tabular-nums; }

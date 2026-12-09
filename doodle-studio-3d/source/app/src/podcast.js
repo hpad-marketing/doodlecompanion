@@ -112,7 +112,40 @@ export function podcastCard(ctx) {
         : h('button', { title: 'Blender builds the podcast room into your Doodle Library (about a minute)', onclick: install }, 'Add the podcast room'),
       s.on ? h('button', { title: 'Shoulders-in framing again on this shot', onclick: () => run({ action: 'on', allShots: false }, 'Framed shoulders-in') }, 'Frame him again') : null,
       h('button', { title: 'Bring in an .obj model (it is drawn in the doodle look)', onclick: () => ctx.importAsset() }, 'Import OBJ…')),
+    roomShapeRow(ctx),
     myAssets(ctx));
+}
+
+// Room shape + background zoom: push the room back, spread it, and change the lens while he stays
+// the same size (a dolly zoom), so the background reads as far or near as you like. Works on any set.
+function roomShapeRow(ctx) {
+  const { h } = ctx;
+  const st = () => ctx.scene().stage || {};
+  let undone = false;
+  const slider = (label, title, min, max, step, get, set, fmt) => {
+    const out = h('output', {}, fmt(get()));
+    const inp = h('input', { type: 'range', min, max, step, value: get(), 'aria-label': label, title });
+    inp.addEventListener('pointerdown', () => { undone = false; });
+    inp.addEventListener('input', () => { if (!undone) { ctx.pushUndo(); undone = true; } set(+inp.value); out.value = fmt(+inp.value); });
+    inp.addEventListener('change', () => { undone = false; });
+    inp.addEventListener('dblclick', () => { ctx.pushUndo(); set(null); inp.value = get(); out.value = fmt(get()); });
+    return h('label', { class: 'room-slider', title: title + ' Double-click to reset.' }, h('span', {}, label), inp, out);
+  };
+  const room = (k, v) => {
+    const s = ctx.scene().stage ||= {};
+    const r = { ...(s.room || {}) };
+    if (v == null || v === 1) delete r[k]; else r[k] = v;
+    if (Object.keys(r).length) s.room = r; else delete s.room;
+    ctx.changed();
+  };
+  const x = v => '×' + v.toFixed(2);
+  return h('div', { class: 'room-shape' },
+    h('h4', {}, 'Room shape'),
+    h('div', { class: 'row' },
+      slider('Depth', 'Push the back of the room further away (or pull it closer). The chair, the mic and anything in front of him stay put.', 0.6, 3, 0.05, () => Number(st().room?.depth) || 1, v => room('depth', v), x),
+      slider('Width', 'Spread the room wider (or narrower).', 0.6, 2.5, 0.05, () => Number(st().room?.width) || 1, v => room('width', v), x),
+      slider('Lens', 'Background zoom: a long lens flattens the room and brings it close; a wide lens pushes it away. He stays the same size (the camera moves with the lens). Keyed at the playhead like any camera change.', 18, 135, 1,
+        () => Math.round(ctx.cam().lens || 50), v => ctx.dollyZoom(v ?? 50), v => Math.round(v) + ' mm')));
 }
 
 // My assets: every model imported or sent from Blender, as pictures; click one to add it again
