@@ -54,6 +54,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await tap(16); await wait(300);
     ok(await p.evaluate(() => !document.body.classList.contains('pad-rec')), 'the labels come back after the take');
     // like OBS: stopping saves the video by itself, into the folder picked once
+    for (let t = 0; t < 480 && !fs.readdirSync(recDir).some(f => /\.mp4$/.test(f)); t++) await wait(500);
     await p.waitForFunction(() => !/Saving/.test(document.querySelector('.pad-recbtn').textContent), null, { timeout: 240000 });
     const saved = fs.readdirSync(recDir);
     ok(saved.some(f => /_take_001\.mp4$/.test(f)), `stop saved the MP4 (no voice in this test scene, so no WAV) to the recordings folder (${saved.join(', ')})`);
