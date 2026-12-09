@@ -470,14 +470,16 @@ def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach
         top.location = start
         bpy.context.view_layer.update()
         if room_prefix and ob.name.startswith(room_prefix + ':'):
-            # a set piece that can't clear: hidden only while it would block (and one frame round it)
-            still = blockers(ob, range(first, n + 1))
-            for f in range(first, n + 1):
-                block = any(abs(f - b) <= 1 for b in still)
-                ob.hide_render = block
-                ob.keyframe_insert('hide_render', frame=f)
+            # a set piece that can't clear: hidden for each camera hold in which it would block the
+            # face, never frame by frame (with a drifting camera that made props blink on and off)
+            still = set(blockers(ob, range(first, n + 1)))
+            count = 0
+            for a, b in rules_scene.camera_holds(cam, first, n):
+                if any(a <= f <= b for f in still):
+                    rules_scene.hide_for_hold(ob, a, b, n)
+                    count += b - a + 1
             ob.hide_render = False
-            hidden[ob.name] = len(still)
+            hidden[ob.name] = count
     sc.frame_set(1)
     if log and moved:
         log('rules: slid clear of the face ' + ', '.join(moved))
