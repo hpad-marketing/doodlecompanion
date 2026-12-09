@@ -26,7 +26,7 @@ import models  # noqa: E402
 
 WORLD = 0.9
 ROOM_ID = 'podcastroom'
-ROOM_W, ROOM_FRONT, WALL_H = 4.4, -5.0, 2.4
+ROOM_W, ROOM_FRONT, WALL_H = 6.0, -5.0, 3.0   # wide and tall enough that no corner or ceiling shows
 INK = (0.0137, 0.0137, 0.0122, 1)
 MUSTARD = (0.7454, 0.3813, 0.0685, 1)
 
