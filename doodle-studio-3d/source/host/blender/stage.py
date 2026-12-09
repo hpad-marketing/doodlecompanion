@@ -114,6 +114,21 @@ def setup(shot, log):
     return [dict(i) for i in shot.get('items') or []]
 
 
+def follow_seat(shot, arm, lifted, log):
+    """Podcast mode (stage.seat): Bunny sits in a set piece. When the floor rule rests that piece's
+    stroke a little higher, he goes up by the same amount, so he never sinks into the cushion."""
+    seat = (shot.get('stage') or {}).get('seat')
+    if not seat or arm is None:
+        return 0.0
+    want = '%s:%s' % ((shot.get('stage') or {}).get('set') or '', seat.get('piece') or 'chair')
+    dz = next((cm / 100.0 for n, cm in lifted if n == want), 0.0)
+    if dz:
+        arm.location.z += dz
+        bpy.context.view_layer.update()
+        log('seat: he rises %.1f cm with %s' % (dz * 100, want))
+    return dz
+
+
 def move_pieces(pieces):
     """Set pieces moved in Doodle Studio 3D's view: {piece: {at: [dx, dy, dz], rot: deg about Z, scale}}.
     Things standing on a piece (dsl_on) move with it, as in the editor."""

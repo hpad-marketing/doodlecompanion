@@ -366,9 +366,14 @@ CLEAR_PARTS = ('head', 'shirt')   # the face and the body under it: never hidden
 CLEAR_MARGIN = 2                  # extra steps past the first clear spot, so edges don't kiss
 
 
-def _face_points(objs, every=10):
-    obs = [objs[k] for k in CLEAR_PARTS if k in objs and not objs[k].hide_render]
+def _face_points(objs, every=10, parts=CLEAR_PARTS):
+    obs = [objs[k] for k in parts if k in objs and not objs[k].hide_render]
     return _points(obs, every) if obs else []
+
+
+# A piece set up to sit right by the face on purpose (the podcast boom mic, dsl_face_side) may overlap
+# his cheek or chin, never the eyes or the mouth: for it only the face drawing (eyes, brows, mouth) counts.
+FACE_ONLY = ('face',)
 
 
 def _blocks(bvh, cam, pts):
@@ -399,13 +404,16 @@ def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach
             return None
         return min(x.x for x in q), max(x.x for x in q), min(x.y for x in q), max(x.y for x in q), min(x.z for x in q)
 
+    def parts(ob):
+        return FACE_ONLY if ob.get('dsl_face_side') else CLEAR_PARTS
+
     def maybe(ob):
         """Cheap test first: the piece's box overlaps a face's box on screen and is nearer the camera."""
         a = _screen_box([ob.matrix_world @ Vector(b) for b in ob.bound_box])
         if a is None:
             return False
         for o in faces:
-            fo = [objs_[k] for objs_ in (o,) for k in CLEAR_PARTS if k in objs_]
+            fo = [objs_[k] for objs_ in (o,) for k in parts(ob) if k in objs_]
             b = _screen_box([x.matrix_world @ Vector(c) for x in fo for c in x.bound_box])
             if b and a[0] < b[1] and b[0] < a[1] and a[2] < b[3] and b[2] < a[3] and a[4] < b[4] + 0.3:
                 return True
@@ -418,13 +426,13 @@ def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach
             if not maybe(ob):
                 continue
             t = rules_scene._world_bvh(ob)
-            if any(_blocks(t, cam, _face_points(o)) for o in faces):
+            if any(_blocks(t, cam, _face_points(o, parts=parts(ob))) for o in faces):
                 out.append(f)
         return out
 
     for ob in pieces:
-        if ob.hide_render or max(ob.dimensions) > 3.0:
-            continue
+        if ob.hide_render or max(ob.dimensions) > 3.0 or ob.get('dsl_seat'):
+            continue   # the seat he sits in stays under him (podcast chair)
         bad = blockers(ob, frames)
         if not bad:
             continue
