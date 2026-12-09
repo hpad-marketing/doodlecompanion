@@ -5288,7 +5288,7 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, faces: () =>
   key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
   dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
   hud: show => document.body.classList.toggle('pad-rec', !show), api,
-  saveTake: range => exportTakeNow({ range, record: true }), chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), liveLook: (cam, f) => liveLook(cam, f),
+  saveTake: range => exportTakeNow({ range, record: true }), chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, defaults(id)); drawTracks(); }, liveLook: (cam, f) => liveLook(cam, f),
   pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {

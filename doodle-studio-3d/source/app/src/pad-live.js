@@ -32,6 +32,7 @@ export const DEFAULT_PAD = {
   calm: '01 Happy',
   faces: { R1: '03 Laughing', R2: '06 Sad', L1: '04 Angry', L2: '09 Shock' },
   presets: { triangle: null, circle: null, cross: null, square: null },
+  actions: { triangle: 'motion', circle: 'motion', cross: 'eyes', square: 'resetPose' },   // what each shape button does
   body: BODY_DEFAULT, follow: true,
   camSpeed: 1, swift: 0.08, slow: 0.6,
   saveVideo: true,
@@ -47,7 +48,16 @@ const clone = o => JSON.parse(JSON.stringify(o));
 let baseSnap = null, ctx = null, mode = 'camera', live = null, body = {}, touched = new Set(), rec = null, last = 0, prevButtons = [];
 let vel = { yaw: 0, pitch: 0, dolly: 0, slide: 0 }, stick = { lx: 0, ly: 0, rx: 0, ry: 0 }, bookmarks = [], bmIndex = -1, glide = null, liveFrame = -1, chip = null, recBtn = null;
 const listeners = new Set();
-export function initPad(c) { ctx = c; if (navigator.hid) navigator.hid.getDevices().then(d => { if (d.some(x => x.vendorId === 0x054c)) connectTouchpad(); }).catch(() => {}); }
+export function initPad(c) {
+  ctx = c;
+  if (!navigator.hid) return;
+  navigator.hid.getDevices().then(d => { if (d.some(x => x.vendorId === 0x054c)) connectTouchpad(); }).catch(() => {});
+  // the finger position needs one user click to open the controller (a browser rule); the app's main
+  // process picks the DualSense by itself, so any click or key with the controller plugged in is enough
+  const kick = () => { if (hid) return off(); if (padConnected()) connectTouchpad().then(r => { if (r) { off(); listeners.forEach(f => f()); } }); };
+  const off = () => { removeEventListener('pointerdown', kick, true); removeEventListener('keydown', kick, true); };
+  addEventListener('pointerdown', kick, true); addEventListener('keydown', kick, true);
+}
 export function toggleRecord() { if (saving) return ctx.toast('Still saving the last recording…', 2500); rec ? stopRecording() : startRecording(); }
 let saving = false, lastSecs = -1, inspect = 'ps', inspectCalm = false;
 // ---------------------------------------------------------------- touchpad: gaze. A finger aims his eyes (and a little of his head) at that
@@ -71,7 +81,10 @@ function lookAtCamera() {
 export function gazeOverride() {
   if (!ctx) return null;
   const pad = padOf(ctx.scene());
-  return touchAim != null ? touchAim : pad.gazeMode === 'center' || pad.followCam ? 0 : null;
+  if (touchAim != null) return touchAim;
+  // with the controller in hand the touchpad owns his eyes: the webcam's eye tracking pauses (head, mouth, body carry on)
+  if (padConnected() && pad.touchGaze !== false) return 0;
+  return pad.gazeMode === 'center' || pad.followCam ? 0 : null;
 }
 // the same two switches from the webcam Performance panel: no argument reads, a boolean sets
 export function gazeLock(on) { const sc = ctx.scene(), pad = padOf(sc); if (on === undefined) return pad.gazeMode === 'center'; pad.gazeMode = on ? 'center' : 'webcam'; sc.pad = clone(pad); ctx.refresh(); return on; }
@@ -115,7 +128,7 @@ export const feedTouch = pts => touchGest.touch(pts);   // fingers from the HID 
 // the finger position needs the controller's raw data (WebHID): connects by itself once allowed, or from the Pad tab's button
 export async function connectTouchpad() {
   if (hid) return hid;
-  try { hid = await connectTouch(feedTouch); } catch (e) { hid = null; ctx?.toast?.('Touchpad: ' + e.message, 4000); }
+  try { hid = await connectTouch(feedTouch); } catch (e) { hid = null; console.warn('DualSense touchpad:', e.message); }
   return hid;
 }
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -132,7 +145,7 @@ export const padMode = () => mode;
 export function setPadMode(m) { if (MODES.some(x => x[0] === m)) { mode = m; stick = { lx: 0, ly: 0, rx: 0, ry: 0 }; showChip(); listeners.forEach(f => f()); } }
 export function padOf(scene) {
   const p = scene.pad || {}, d = clone(DEFAULT_PAD);
-  const out = { ...d, ...p, faces: { ...d.faces, ...(p.faces || {}) }, presets: { ...d.presets, ...(p.presets || {}) }, body: d.body };
+  const out = { ...d, ...p, faces: { ...d.faces, ...(p.faces || {}) }, presets: { ...d.presets, ...(p.presets || {}) }, actions: { ...d.actions, ...(p.actions || {}) }, body: d.body };
   for (const m of Object.keys(d.body)) for (const a of Object.keys(d.body[m])) out.body[m][a] = { ...d.body[m][a], ...(p.body?.[m]?.[a] || {}) };
   return out;
 }
@@ -198,6 +211,24 @@ function clearAhead(f) {
   if (!rec || f <= rec.lastF) return;
   const ids = [...touched].flatMap(id => (id === 'cam' ? CAM.map(c => 'cam.' + c) : [id]));
   ctx.dropKeys(ids, rec.lastF + 1, f); rec.lastF = f;
+}
+// △○✕□: each runs one action, chosen in the Pad tab: a motion preset, reset the pose, or eyes back to the camera
+export const SHAPE_ACTIONS = [['motion', 'Motion preset'], ['resetPose', 'Reset pose'], ['eyes', 'Eyes to camera'], ['none', 'Nothing']];
+function runShape(slot, label) {
+  const pad = padOf(ctx.scene()), act = pad.actions?.[slot] || 'motion';
+  if (act === 'resetPose') return resetPose();
+  if (act === 'eyes') return lookAtCamera();
+  if (act !== 'motion') return;
+  const id = pad.presets[slot];
+  if (!id) return ctx.toast(`${label} has no motion preset yet: pick one in the Pad tab`, 3500);
+  Promise.resolve(ctx.useMotion(id)).catch(e => ctx.toast(e.message, 4000));
+}
+// the whole body back to rest (keyed at the playhead, and inside the take while recording); eyes to the camera too
+function resetPose() {
+  if (rec) clearAhead(ctx.frame());   // so the take's own clean-up never drops the reset keys
+  body = {}; stick = { lx: 0, ly: 0, rx: 0, ry: 0 }; headAim = { yaw: 0, nod: 0 }; headOff = { yaw: 0, nod: 0 }; followTurn = 0;
+  ctx.resetPose(ctx.frame(), !rec);
+  lookAtCamera();
 }
 function keyAll(f) {
   if (live) { for (const k of CAM) ctx.key('cam.' + k, f, +live[k].toFixed(4), 'linear'); touched.add('cam'); }
@@ -293,11 +324,7 @@ export function padTick(now) {
   if (down(BTN.touchpad)) { touchGest.press(true); clickAt = now; }
   if (up(BTN.touchpad)) { if (pad.psRecord === false && now - clickAt > 600) toggleRecord(); else touchGest.press(false); }
   for (const [slot] of FACE_SLOTS) { if (down(BTN[slot])) pressFace(slot); else if (up(BTN[slot])) releaseFace(); }
-  for (const [slot, label] of PRESET_SLOTS) if (down(BTN[slot])) {
-    const id = padOf(ctx.scene()).presets[slot];
-    if (!id) ctx.toast(`${label} has no motion preset yet: pick one in Animate › DualSense live…`, 3500);
-    else Promise.resolve(ctx.useMotion(id)).catch(e => ctx.toast(e.message, 4000));
-  }
+  for (const [slot, label] of PRESET_SLOTS) if (down(BTN[slot])) runShape(slot, label);
   if (down(BTN.options)) {
     if (!bookmarks.length) bookmarks.push(ctx.camNow(true));   // angle 1 is always the home shot
     bookmarks.push({ ...(live || ctx.camNow()) }); bmIndex = bookmarks.length - 1;
@@ -365,12 +392,12 @@ export function padPanel() {
   const KEYS = {
     L2: ['L2', 'Face while held'], L1: ['L1', 'Face while held'], R2: ['R2', 'Face while held'], R1: ['R1', 'Face while held'],
     dpad: ['D-pad', 'Mode: ← camera · ↑ arms · ↓ legs · → torso'], lstick: ['Left stick', 'Orbit · left limb'], rstick: ['Right stick', 'Push in, slide · right limb'],
-    triangle: ['△', 'Motion preset'], circle: ['○', 'Motion preset'], cross: ['✕', 'Motion preset'], square: ['□', 'Motion preset'],
+    triangle: ['△', ''], circle: ['○', ''], cross: ['✕', ''], square: ['□', ''],
     touchpad: ['Touchpad', 'Finger aims his eyes · click: back to the camera'], ps: ['PS', 'Record / stop'], create: ['Create', 'Ease to the next saved angle'], options: ['Options', 'Save the camera angle'],
   };
   const sub = k => {
     if (FACE_SLOTS.some(f => f[0] === k)) return pad.faces[k] || 'No face';
-    if (PRESET_SLOTS.some(f => f[0] === k)) return motions.find(r => r.id === pad.presets[k])?.name || 'No preset';
+    if (PRESET_SLOTS.some(f => f[0] === k)) { const a = pad.actions[k] || 'motion'; return a === 'motion' ? motions.find(r => r.id === pad.presets[k])?.name || 'No preset' : SHAPE_ACTIONS.find(x => x[0] === a)[1]; }
     if (k === 'ps') return pad.psRecord !== false ? '● Record' : 'Not used';
     if (k === 'dpad') return MODES.find(x => x[0] === mode)[1] + ' now';
     if (k === 'touchpad') return pad.touchGaze !== false ? 'Gaze' : 'Click: centre';
@@ -389,8 +416,15 @@ export function padPanel() {
           : faceStrip(pad.faces[k], n => { pad.faces[k] = n; save(); draw(); }, true)];
     }
     if (PRESET_SLOTS.some(f => f[0] === k)) {
+      const act = pad.actions[k] || 'motion';
+      const acts = h('div', { class: 'chips', role: 'radiogroup', 'aria-label': name + ' does' }, ...SHAPE_ACTIONS.map(([v, n]) =>
+        h('button', { role: 'radio', 'aria-checked': String(act === v), 'aria-pressed': String(act === v), onclick: () => { pad.actions[k] = v; save(); draw(); } }, n)));
+      const top = h('div', { class: 'pad-insp-head' }, h('b', {}, name), acts);
+      if (act === 'resetPose') return [top, h('p', { class: 'hint' }, `${name} puts his whole body back to rest and his eyes on the camera, keyed at the playhead (inside the take while recording).`)];
+      if (act === 'eyes') return [top, h('p', { class: 'hint' }, `${name} brings his eyes back to the camera, like a touchpad click.`)];
+      if (act === 'none') return [top];
       const picker = ctx.motionPicker(motions, { page: 12, value: pad.presets[k], onPick: r => { pad.presets[k] = r.id; save(); draw(); } });
-      return [head, h('div', { class: 'pad-row' }, h('span', { class: 'hint' }, 'Tap ' + name + ' to play this motion from the playhead.'),
+      return [top, h('div', { class: 'pad-row' }, h('span', { class: 'hint' }, 'Tap ' + name + ' to play this motion from the playhead.'),
         pad.presets[k] ? h('button', { class: 'pad-mini', onclick: () => { pad.presets[k] = null; save(); draw(); } }, 'Clear') : null), h('div', { class: 'pad-motions' }, picker.el)];
     }
     if (k === 'dpad') return [h('div', { class: 'pad-insp-head', title: 'Centred sticks leave his own animation and your webcam take alone. Pushed, they move him toward these values, never past what the rig allows. ← gives the sticks back to the camera.' }, h('b', {}, name), modeChips(), check('Elbows and knees bend', pad.follow, v => { pad.follow = v; })),
@@ -407,7 +441,7 @@ export function padPanel() {
     if (k === 'touchpad') return [head,
       h('div', { class: 'pad-row' }, check('A finger aims his gaze', pad.touchGaze !== false, v => { pad.touchGaze = v; }),
         rng('Head turns with it', 'headGaze', 0, 20, 1, 'How far his head follows the gaze, in degrees (0 = eyes only)', '°'),
-        hid ? h('span', { class: 'pad-status on' }, '● Touchpad data on') : h('button', { onclick: async () => { const r = await connectTouchpad(); if (!r) ctx.toast('No DualSense touchpad found: plug the controller in by USB or pair it, then try again.', 5000); draw(); } }, 'Connect touchpad')),
+        h('span', { class: 'hint' }, hid ? '● Finger tracking on' : 'Finger tracking switches on by itself at your next click in the app')),
       h('p', { class: 'hint' }, 'Move a finger to where he should look; the gaze holds when you lift it. Click to bring his eyes back to the camera.')];
     if (k === 'ps') return [head,
       h('div', { class: 'pad-row' }, check('PS starts and stops recording', pad.psRecord !== false, v => { pad.psRecord = v; }, 'Off: hold the touchpad click for a second instead'),
@@ -425,7 +459,7 @@ export function padPanel() {
   const small = new Set(['triangle', 'circle', 'cross', 'square', 'create', 'options', 'L1', 'L2', 'R1', 'R2']);
   const pb = (k, cls) => h('button', { class: 'pad-b ' + cls, 'data-key': k, 'aria-pressed': String(inspect === k), title: `${KEYS[k][0]}: ${sub(k)}`, 'aria-label': `${KEYS[k][0]}: ${sub(k)}`, onclick: () => { inspect = k; inspectCalm = false; draw(); } },
     FACE_SLOTS.some(f => f[0] === k) && faceImg(pad.faces[k]) ? faceImg(pad.faces[k]) : null, h('b', {}, KEYS[k][0]),
-    small.has(k) ? (PRESET_SLOTS.some(f => f[0] === k) && pad.presets[k] ? h('i', { class: 'pad-dot', 'aria-hidden': 'true' }) : null) : h('span', {}, sub(k)));
+    small.has(k) ? (PRESET_SLOTS.some(f => f[0] === k) ? h('span', { class: 'pad-tiny' }, { resetPose: 'Reset', eyes: 'Eyes', none: '' }[pad.actions[k]] ?? (pad.presets[k] ? '●' : '')) : null) : h('span', {}, sub(k)));
   // a plain outline of the DualSense behind the buttons (drawn, not a photo: one ink line, brand colours)
   const outline = () => { const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'pad-outline'); svg.setAttribute('aria-hidden', 'true');

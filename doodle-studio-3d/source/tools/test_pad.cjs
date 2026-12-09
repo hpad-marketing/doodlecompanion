@@ -72,6 +72,11 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await p.evaluate(() => ds3d.padTab('ps')); await wait(200);
     ok(/Steam/.test(await p.evaluate(() => document.querySelector('.pad-panel').textContent)), 'the Pad tab has the PS button switch and the Steam note');
     await p.evaluate(() => ds3d.goto(40)); await wait(200);
+    // △○✕□ actions: □ resets the whole pose, ✕ brings the eyes back
+    await p.evaluate(() => { __pad.axes[0] = 0; }); await tap(12); await p.evaluate(() => { __pad.axes[0] = -1; }); await wait(800); await p.evaluate(() => { __pad.axes[0] = 0; }); await wait(300);
+    await tap(2); await wait(300);
+    ok(Math.abs(await p.evaluate(() => ds3d.state().values?.armL ?? 99)) < 20, `□ resets the pose (left arm ${await p.evaluate(() => ds3d.state().values?.armL)})`);
+
     // touchpad: a finger aims the gaze and it holds; a click brings it back to the camera
     await p.evaluate(async () => { const m = await import('/src/pad-live.js'); m.feedTouch([{ x: 0.9, y: 0.1 }]); }); await wait(200);
     await p.evaluate(async () => { const m = await import('/src/pad-live.js'); m.feedTouch([]); }); await wait(300);
@@ -89,7 +94,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     s = await st();
     const ak = kk(s, 'armL');
     ok(ak.length >= 4 && Math.max(...ak.map(k => k.v)) > 90 && Math.max(...ak.map(k => k.v)) <= 120, `left stick left raises the left arm, up to the 120° limit (max ${Math.max(...ak.map(k => k.v))})`);
-    ok(ak.every(k => k.f >= 120), 'arm keys only over the take');
+    ok(ak.filter(k => k.f !== 40).every(k => k.f >= 120), 'arm keys only over the take (40 is the □ reset key from earlier)');
     ok(!kk(s, 'cam.yaw').some(k => k.f > 120), 'arms mode leaves the camera keys alone');
     ok(Math.abs(ak.at(-1).v) < 20, 'letting go of the stick brings the arm back to his own pose');
     // the panel: set the limit lower, pictures everywhere, rows

@@ -343,3 +343,4 @@ body.pad-rec #hud{visibility:hidden}
 .pad-outline path:first-child{fill:color-mix(in srgb,#F3D08E 40%,transparent)}
 .pad-ctl .pad-b{position:relative;z-index:1;background:color-mix(in srgb,#E0A64B 70%,#F3D08E)}
 .pad-ctl .pad-b[aria-pressed=true]{background:#1F1F1D}
+.pad-tiny{font-size:9px;opacity:.85}
