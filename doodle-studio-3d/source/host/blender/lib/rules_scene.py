@@ -265,6 +265,58 @@ def frame_bad(r):
                 or r.get('scenery_touch') or r.get('held_in_body') or r.get('slivers') or r.get('tangents') or r.get('costar_cut'))
 
 
+def _screen_share(sc, cam, ob):
+    """(share of the piece's box inside the frame, is it a sliver) or None when it is behind the camera"""
+    pts = [world_to_camera_view(sc, cam, ob.matrix_world @ Vector(c)) for c in ob.bound_box]
+    pts = [p for p in pts if p.z > 0]
+    if len(pts) < 2:
+        return None
+    x0, x1 = min(p.x for p in pts), max(p.x for p in pts)
+    y0, y1 = min(p.y for p in pts), max(p.y for p in pts)
+    area = max(1e-9, (x1 - x0) * (y1 - y0))
+    vx, vy = max(0.0, min(1.0, x1) - max(0.0, x0)), max(0.0, min(1.0, y1) - max(0.0, y0))
+    share = vx * vy / area
+    return share, 0 < share < SLIVER and (x1 - x0) < 1.2 and (y1 - y0) < 1.2
+
+
+def _cam_cut(a, b, move=0.15, turn=8.0, zoom=0.12):
+    """a camera jump between two frames (a cut), not a move: over `move` m, `turn` degrees or `zoom` of the lens"""
+    import math
+    (ma, la), (mb, lb) = a, b
+    if (ma.translation - mb.translation).length > move:
+        return True
+    if math.degrees(ma.to_quaternion().rotation_difference(mb.to_quaternion()).angle) > turn:
+        return True
+    return abs(la - lb) > zoom * max(abs(la), 1e-6)
+
+
+def camera_holds(cam, first, n, each=None):
+    """[[a, b], ...]: the frames between camera cuts. A drift, pan or push stays one hold; a jump
+    in place, angle or lens starts the next. `each(f)` runs on every frame while it is set."""
+    sc = bpy.context.scene
+    holds, prev = [], None
+    for f in range(first, n + 1):
+        sc.frame_set(f)
+        now = (cam.matrix_world.copy(), cam.data.lens if cam.data.type != 'ORTHO' else cam.data.ortho_scale)
+        if prev is None or _cam_cut(prev, now):
+            holds.append([f, f])
+        else:
+            holds[-1][1] = f
+        prev = now
+        if each:
+            each(f)
+    return holds
+
+
+def hide_for_hold(ob, a, b, n):
+    """hidden from frame a, shown again at b + 1 (a later hold may hide it again from there)"""
+    for f in (a, b + 1):
+        if f > n:
+            continue
+        ob.hide_render = f == a
+        ob.keyframe_insert('hide_render', frame=f)
+
+
 def tidy_set(arm, cast, char_objs, cam, n, log, room, clear=0.12, first=1):
     """The set's auto-layout, made camera- and character-aware (B13/B16):
     - set pieces standing within `clear` m of a character at frame 1 slide straight out of the way;
@@ -303,26 +355,23 @@ def tidy_set(arm, cast, char_objs, cam, n, log, room, clear=0.12, first=1):
             break
     if moved:
         log(f'set: moved {", ".join(moved)} clear of the character')
+    # a piece cropped to a sliver is hidden for a whole camera hold, never frame by frame: with a
+    # drifting camera the old per-frame test switched clocks, windows and chairs on and off (user,
+    # 2026-12-09: "props keep appearing and disappearing"). A hold runs between camera cuts; a piece
+    # is hidden for a hold only when it is a sliver or out of frame on EVERY frame of it, so nothing
+    # that was showing well ever vanishes, and nothing pops in or out mid-hold.
+    shares = {ob.name: [] for ob in pieces}
+    holds = camera_holds(cam, first, n, lambda f: [shares[ob.name].append(_screen_share(sc, cam, ob)) for ob in pieces])
     hidden = {}
-    for f in range(first, n + 1):
-        sc.frame_set(f)
-        for ob in pieces:
-            pts = [world_to_camera_view(sc, cam, ob.matrix_world @ Vector(c)) for c in ob.bound_box]
-            pts = [p for p in pts if p.z > 0]
-            if len(pts) < 2:
-                continue
-            x0, x1 = min(p.x for p in pts), max(p.x for p in pts)
-            y0, y1 = min(p.y for p in pts), max(p.y for p in pts)
-            area = max(1e-9, (x1 - x0) * (y1 - y0))
-            vx, vy = max(0.0, min(1.0, x1) - max(0.0, x0)), max(0.0, min(1.0, y1) - max(0.0, y0))
-            share = vx * vy / area
-            sliver = 0 < share < SLIVER and (x1 - x0) < 1.2 and (y1 - y0) < 1.2
-            if sliver or ob.name in hidden:
-                ob.hide_render = sliver
-                ob.keyframe_insert('hide_render', frame=f)
-                if sliver:
-                    hidden.setdefault(ob.name, 0)
-                    hidden[ob.name] += 1
+    for ob in pieces:
+        sh = shares[ob.name]
+        for a, b in holds:
+            run = sh[a - first:b - first + 1]
+            if any(x is not None and x[1] for x in run) and all(x is None or x[0] == 0 or x[1] for x in run):
+                hide_for_hold(ob, a, b, n)
+                hidden[ob.name] = hidden.get(ob.name, 0) + (b - a + 1)
+        if ob.name in hidden:
+            ob.hide_render = False
     sc.frame_set(1)
     if hidden:
         log('set: hid slivers ' + ', '.join(f'{k} ({v} frames)' for k, v in hidden.items()))
