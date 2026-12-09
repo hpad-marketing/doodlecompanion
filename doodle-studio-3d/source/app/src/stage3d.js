@@ -119,6 +119,7 @@ export class Stage {
         gz.traverse(o => { const m = o.material; if (!m?.color) return; const hot = m.color.getHex() === 0xffff00; m.color.copy(INK); if (!hot) m.opacity = Math.min(m.opacity, 0.7); });
       };
     }
+    this.helper.userData.editorOnly = true;
     view.scene.add(this.helper);
     this.gizmo.addEventListener('dragging-changed', e => { this.dragging = e.value; if (e.value) ctx.pushUndo('Move in the 3D view'); else this.commit(); });
     this.gizmo.addEventListener('objectChange', () => this.live());

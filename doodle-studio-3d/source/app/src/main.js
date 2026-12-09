@@ -11,6 +11,7 @@ import { carouselPanel, bindOverlay, finishCarousel, carouselOf, exportCarousel,
 import { TRACK_IDS } from './rig.js';
 import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, locationSpans, locationsUsed, renderPieces, chunkSize, setLocation, removeLocation, MAX_LOCATIONS, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
 import { autosaveSettings, setAutosave, startAutosave, autosaveNow, offerRecovery, saveVersion, versionsDialog, commandSearch, addMarker, markerEls, chime, diskOk, toggleFps, fpsTick, fpsText } from './polish.js';
+import { exportTake, takeRunning } from './take-export.js';
 import { breakdown, overlap, simplify, loopCheck, makeLoop, retime, view3, drawOnion, setSilhouette, setMirror, FILTERS, filterIds, playblast } from './animtools.js';
 import { loadAudio, loadMusic, loadSoundtracks, prepareSoundtrack, soundtrackSeconds, soundtrackWaveform, soundtrackEnvelope, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, decode16k, playSamples, takeVisemes, speechPose } from './audio.js';
 import { retention, chapters, loopBack, gags, bibleDialog } from './storytime.js';
@@ -65,6 +66,7 @@ const h = (tag, attrs = {}, ...kids) => {
   return el;
 };
 const ICON = {
+  take: 'M4 4h16v16H4zM8 4v16M16 4v16M10.5 9l4 3-4 3z',
   camera: 'M3 6h13v12H3zM16 10l5-3v10l-5-3',
   camMic: 'M2 5h12v10H2zM14 8l4-2v5M18 13v4m-3-1a3 3 0 0 0 6 0m-3 3v2',
   record: 'M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0',
@@ -2072,7 +2074,7 @@ const carCtx = () => ({
 // ---------------------------------------------------------------- menu bar
 const MENUS = [
   ['File', [['New scene', newShot, 'Ctrl+N'], ['New from template…', () => templateDialog(wfCtx())], ['New reel from a template…', () => reelPickerDialog()], ['Script to scene…', () => reelScriptDialog()], ['Open…', openShot, 'Ctrl+O'], ['Save', () => saveShot(false), 'Ctrl+S'], ['Save as…', () => saveShot(true), 'Ctrl+Shift+S'], ['Save version…', () => saveVersion(polCtx())], ['Versions…', () => versionsDialog(polCtx())], '-', ['Microphone settings…', () => setTab('audio','record')], ['Import audio to the timeline.', () => importTimelineAudio().catch(error => toast('Audio import: ' + error.message, 6500))], ['Replace main voice.', () => importAudio()], ['Remove scene audio', () => importAudio(null)], ['Babble voice (type a line)…', () => openBabble()], ['Import SVG drawing…', () => importSvg()], '-',
-    ['Render scene (all shots)', () => renderScene(), 'Ctrl+Shift+E'], ['Render this shot', () => render(), 'Ctrl+R'], ['Render this frame', () => render(true), 'Ctrl+Shift+R'], '-', ['Export GIF…', () => gifDialog()], ['Export Blender shot file…', exportBridge]]],
+    ['Render scene (all shots)', () => renderScene(), 'Ctrl+Shift+E'], ['Render this shot', () => render(), 'Ctrl+R'], ['Render this frame', () => render(true), 'Ctrl+Shift+R'], ['Export take (fast, from the 3D view)', () => exportTakeNow().catch(e => toast(e.message, 6500)), 'Ctrl+Alt+E'], '-', ['Export GIF…', () => gifDialog()], ['Export Blender shot file…', exportBridge]]],
   ['Shot', [['Storyboard sheet (PNG)', () => storyboard()], '-', ...STATUS.map(([id, n]) => [`Status: ${n}`, () => shotStatus(id)]), ['Split shot at the playhead', () => splitHere()], '-', ['Add shot after this one', () => addShot(false), 'Ctrl+T'], ['Duplicate this shot', () => addShot(true), 'Ctrl+Shift+T'], ['Name this shot…', () => labelShot()], ['Co-stars (more characters)…', () => castDialog()],
     '-', ['Move earlier', () => moveShot(-1), 'Alt+←'], ['Move later', () => moveShot(1), 'Alt+→'], '-', ['Previous shot', () => selectShot(Math.max(0, scene.active - 1)), 'PgUp'],
     ['Next shot', () => selectShot(Math.min(scene.shots.length - 1, scene.active + 1)), 'PgDn'], '-', ['Delete this shot', () => deleteShot()]]],
@@ -4214,6 +4216,7 @@ function timelineRangeTools() {
     timelineIcon('markOut','Set Out at playhead (])',()=>commitTimelineRange(Math.min(frame,range.in),frame)),
     timelineIcon('loop','Loop marked range',()=>playTimelineRange(),{disabled:!open||!!timelineTake,'aria-pressed':String(open&&!!project.loopRangeOn)}),
     timelineIcon('export','Export marked range',()=>renderMarkedRange().catch(error=>toast(error.message,6500)),{disabled:!open||!!timelineTake}),
+    timelineIcon('take',open?'Export take: the marked range from the 3D view (fast, no Blender)':'Export take: this shot from the 3D view (fast, no Blender)',()=>exportTakeNow().catch(error=>toast(error.message,6500)),{disabled:!!timelineTake}),
     (() => {
       const drawer=h('details',{class:'tl-range-drawer',open:rangeDrawerOpen},
         h('summary',{class:'tl-icon',title:'Set exact In and Out times','aria-label':'Set exact In and Out times'},icon('settings'),
@@ -5125,6 +5128,7 @@ function musicLane(ppf) {
 }
 let last = 0, loopPlay = true;
 function togglePlay() {
+  if (takeRunning()) return;   // a take is exporting: the playhead belongs to it
   MUS.stopScorePreview();
   if(playing && timelineTake?.phase==='recording'){finishTimelineTake().catch(e=>toast(e.message,6000));return;}
   playing = !playing;
@@ -5252,6 +5256,17 @@ async function pickRenderRoot(what = 'Render') {
     m.box.addEventListener('pointerdown', e => { if (e.target === m.box) finish(false); });
     showFree();
   });
+}
+// Export take: the marked range (else the whole shot) from the 3D view to MP4 + WAV, no Blender (take-export.js)
+async function exportTakeNow({ from = null, to = null, width = null, height = null } = {}) {
+  if (timelineTake) throw Error('Apply or discard the pending take before exporting.');
+  if (playing) togglePlay();
+  const fps = project.fps, range = from != null || to != null
+    ? { in: Math.round((from ?? 0) * fps), out: Math.min(project.length - 1, to != null ? Math.round(to * fps) - 1 : project.length - 1) }
+    : timelineRange();
+  const name = filePath?.split(/[\\/]/).pop().replace(/\.ds3d$/i, '') || scene.name;
+  return exportTake({ h, api, toast, view: () => view, scene: () => scene, project: () => project, range: timelineRange, goto, frame: () => frame, sceneStart,
+    setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null }, { range, width, height });
 }
 async function renderMarkedRange() {
   if (!project.webcamLoop || timelineTake) throw Error('Mark In and Out before exporting a range.');
@@ -5705,6 +5720,7 @@ function loop() {
       return r;
     },
     location: a => locationAct(a),
+    exportTake: a => exportTakeNow(a || {}),
     undoStats: () => ({ ...hist.sizes(), bytes: hist.bytes(), changeLog: claude.list().length }),
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
     renderPartsPreview: () => renderParts(project, { code: project.code, audio: null, shot: bridge(project) }).map(x => ({ code: x.code, range: x.range || null, set: x.shot.stage?.set || null, frames: x.shot.frames.length })),

@@ -115,6 +115,7 @@ const TOOLS = [
       progression: { type: 'string' }, style: { type: 'string' }, seventh: { type: 'boolean' }, grid: { type: 'number' }, strength: { type: 'number' }, humanize: { type: 'number' }, semitones: { type: 'integer' }, volume: { type: 'number' }, duck: { type: 'number' }, data: { type: 'string' },
       pad: { type: ['integer', 'string'] }, note: { type: ['string', 'integer'] }, moves: { type: 'array', items: { type: 'string' } }, amount: { type: 'number' }, every: { type: 'integer' }, scope: { enum: ['shot', 'scene'] },
       pad_mode: { type: 'string' }, knob: { type: 'integer' }, fader: { type: 'integer' }, target: { type: 'string' }, src: { type: 'string' }, puppet: { type: 'boolean' } }],
+  ['export_take', 'Export take: a range of the active shot straight from the 3D view to an MP4 (with the voice) plus a WAV of the same range, in <Scene>\\work\\takes\\, ready for Premiere. No Blender: every frame is stepped and drawn at the render size, so none can drop, and it takes seconds to minutes instead of hours. Range: from/to in seconds of the shot, else the marked In/Out, else the whole shot. width/height override the render size (even numbers). The look is what the 3D view shows: Blender-only steps (per-frame rule nudges, cloth) are not in it. Returns path, wav, frames, took (s), msPerFrame.', { from: { type: 'number', minimum: 0 }, to: { type: 'number', minimum: 0 }, width: { type: 'integer', minimum: 2 }, height: { type: 'integer', minimum: 2 } }],
   ['remove_item', 'Remove a placed library item from the active shot by its index in get_state items.', { index: { type: 'integer', minimum: 0 } }, ['index']],
 ];
 
@@ -250,6 +251,7 @@ module.exports = ({ call, api }) => {
     },
     library_use: a => { const { id, ...opts } = a; return call(`ds3d.libraryUse(${JSON.stringify(id)}, ${JSON.stringify(opts)})`); },
     location: a => call(`ds3d.location(${JSON.stringify(a)})`),
+    export_take: a => call(`ds3d.exportTake(${JSON.stringify(a || {})})`),
     set_stage: a => call(`ds3d.setStage(${JSON.stringify(a.stage || {})}, ${!!a.shotOnly})`),
     lighting: a => call(`ds3d.lighting(${JSON.stringify(a || {})})`),
     set_ink: a => call(`ds3d.setInk(${JSON.stringify(a.target)}, ${Number(a.percent)}, ${!!a.shotOnly})`),

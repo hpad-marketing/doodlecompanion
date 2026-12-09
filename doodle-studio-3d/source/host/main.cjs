@@ -122,6 +122,7 @@ const stageModels = require('./models.cjs')({ libraryDir: () => settings.get().l
 // render folders: DeepInDoodles plus any folder the user picked on Render (a native folder dialog)
 const renderRoots = () => [settings.get().rendersRoot, ...(settings.get().renderRoots || [])].map(r => path.resolve(r));
 const allowedRoot = r => { if (!r) return null; const x = path.resolve(String(r)); if (!renderRoots().includes(x)) throw Error('Pick that render folder on Render first'); return x; };
+const takes = require('./takes.cjs')({ settings, rootOf: r => allowedRoot(r) || settings.get().rendersRoot });
 function insideRenders(p, exts = ['.png']) {
   const f = path.resolve(String(p || ''));
   if (!renderRoots().some(root => f.startsWith(root + path.sep))) throw Error('Only files inside DeepInDoodles or a render folder you picked');
@@ -222,6 +223,9 @@ const api = {
     if (!renderRoots().includes(root)) settings.set({ renderRoots: [root, ...(settings.get().renderRoots || [])].slice(0, 12) });
     return { root, freeGB: +(s.bavail * s.bsize / 1e9).toFixed(1) };
   },
+  // Export take (fast, from the 3D view): see takes.cjs
+  async 'take-start'(req) { return takes.start(req); },
+  async 'take-end'(req) { return takes.end(req); },
   async 'render-carousel'(req) { return renders.renderCarousel(req); },
   // carousel bubbles are drawn in the window, so it reads and writes the slide PNGs, inside DeepInDoodles only
   async 'read-png'({ path: p }) { return { data: fs.readFileSync(insideRenders(p)).toString('base64') }; },
@@ -439,7 +443,7 @@ else {
     // the old copy may still be closing after an update restart: give the port a few seconds
     for (let tries = 0; ; tries++) {
       try {
-        await require('./server.cjs')({ root: path.join(appDir, 'ui'), port: PORT, api, mcp, statics: { lib: () => settings.get().libraryDir, models: () => path.join(dataDir, 'models'), sounds: () => path.join(dataDir, 'sounds') } });
+        await require('./server.cjs')({ root: path.join(appDir, 'ui'), port: PORT, api, mcp, takeFrame: (id, bytes) => takes.frame(id, bytes), statics: { lib: () => settings.get().libraryDir, models: () => path.join(dataDir, 'models'), sounds: () => path.join(dataDir, 'sounds') } });
         break;
       } catch (e) {
         if (e.code !== 'EADDRINUSE' || tries >= 8) {

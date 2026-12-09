@@ -375,6 +375,7 @@ export function setReference(view, url, opts = {}) {
   video.addEventListener('loadedmetadata', place);
   place();
   mesh.renderOrder = -1;
+  mesh.userData.editorOnly = true;   // reference only, never in a take
   view.scene.add(mesh);
   ref = { video, mesh, opts, ready: new Promise(r => video.addEventListener('loadeddata', () => r(true), { once: true })) };
   return ref;
