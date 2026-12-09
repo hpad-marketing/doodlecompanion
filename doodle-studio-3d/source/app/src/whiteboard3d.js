@@ -20,7 +20,7 @@ export const PROPS = {
   laser: { back: 0.05, front: 0.13, r0: 0.03, r1: 0.03, cap: 0.064, button: 0.012 },   // a chunky laser pointer (thicker than two strokes so its colour reads)
 };
 export const FIST_AT = 0.6;
-export const DOT_R = 0.012, RING_R = 0.017;   // the laser dot: a mustard disc on an ink one
+export const DOT_R = 0.018, RING_R = 0.026;   // the laser dot: a mustard disc on an ink one
 
 function roundedRect(w, h, r, n = 6) {
   const pts = [], c = [[w / 2 - r, h / 2 - r, 0], [-w / 2 + r, h / 2 - r, 90], [-w / 2 + r, -h / 2 + r, 180], [w / 2 - r, -h / 2 + r, 270]];
