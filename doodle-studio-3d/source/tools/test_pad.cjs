@@ -57,7 +57,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const saved = fs.readdirSync(recDir);
     ok(saved.some(f => /_take_001\.mp4$/.test(f)), `stop saved the MP4 (no voice in this test scene, so no WAV) to the recordings folder (${saved.join(', ')})`);
     // the rest of the takes only check keys: switch the video off in the panel
-    await p.evaluate(() => ds3d.padTab ? ds3d.padTab('record') : null);
+    await p.evaluate(() => ds3d.padTab('ps'));
     await p.getByLabel('Save a video when I stop').uncheck();
     let s = await st();
     const yk = kk(s, 'cam.yaw'), dk = kk(s, 'cam.dist');
@@ -67,6 +67,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     ok(!s.keyed?.armL, 'camera mode never touches the arms');
     // arms mode
     await tap(12);
+    await p.evaluate(() => ds3d.padTab('ps')); await wait(200);
     ok(/Steam/.test(await p.evaluate(() => document.querySelector('.pad-panel').textContent)), 'the Pad tab has the PS button switch and the Steam note');
     await p.evaluate(() => ds3d.goto(40)); await wait(200);
     // touchpad: a finger aims the gaze and it holds; a click brings it back to the camera
@@ -90,13 +91,13 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     ok(!kk(s, 'cam.yaw').some(k => k.f > 120), 'arms mode leaves the camera keys alone');
     ok(Math.abs(ak.at(-1).v) < 20, 'letting go of the stick brings the arm back to his own pose');
     // the panel: set the limit lower, pictures everywhere, rows
-    await p.evaluate(() => ds3d.padTab('faces')); await wait(300);
-    ok(await p.locator('.pad-panel .pad-slot img').count() >= 5, 'every face slot shows the face picture');
-    await p.locator('.pad-panel .pad-slot').first().locator('.pad-pic').click(); await wait(200);
-    ok(await p.locator('.pad-pop .face-grid img').count() > 50, 'clicking a face slot opens the face pictures');
-    await p.locator('.pad-pop .face-grid button', { hasText: '22 Love' }).click(); await wait(200);
-    ok(/22 Love/.test(await p.locator('.pad-panel .pad-slot').first().textContent()), 'the slot now shows the picked face');
-    await p.evaluate(() => ds3d.padTab('sticks')); await wait(300);
+    await p.evaluate(() => ds3d.padTab('R1')); await wait(300);
+    ok(await p.locator('.pad-panel .pad-b img').count() >= 4, 'the controller picture shows each shoulder button\'s face');
+    ok(await p.locator('.dialog, dialog[open]').count() === 0, 'no pop-ups: the settings sit beside the controller');
+    ok(await p.locator('.pad-strip img').count() > 50, 'clicking R1 shows the face pictures inline');
+    await p.locator('.pad-strip button', { hasText: '22 Love' }).click(); await wait(200);
+    ok(/22 Love/.test(await p.locator('.pad-b[data-key=R1]').getAttribute('title')), 'R1 on the controller picture now shows the picked face');
+    await p.evaluate(() => ds3d.padTab('dpad')); await wait(300);
     await p.locator('.pad-panel .pad-axis').filter({ hasText: 'Left stick ← →' }).locator('input[type=number]').first().fill('50');
     await p.locator('.pad-panel .pad-axis').filter({ hasText: 'Left stick ← →' }).locator('input[type=number]').first().dispatchEvent('change');
     ok(await p.evaluate(() => ds3d.padState().mapping.body.arms.lx.lo) === 50 && await p.evaluate(() => ds3d.padState().mapping.faces.R1) === '22 Love', 'the panel saved the new limit and face for this scene');

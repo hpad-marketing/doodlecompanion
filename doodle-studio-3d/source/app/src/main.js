@@ -2167,7 +2167,7 @@ function closeMenus() { document.querySelectorAll('#menubar .menu.open').forEach
 
 // ---------------------------------------------------------------- side panel: workspaces, each with a section row (as in the 2D app)
 const TABS = [['pose', 'Pose'], ['face', 'Face'], ['animate', 'Animate'], ['camera', 'Camera'], ['stage', 'Stage'], ['library', 'Library'], ['carousel', 'Carousel'], ['render', 'Render'], ['materials', 'Materials'], ['audio', 'Audio'], ['music', 'Music'], ['draw', 'Draw'], ['pad', 'Pad']];
-const sub = { face: 'expressions', animate: 'motions', camera: 'lens', stage: 'set', library: 'prop', render: 'output', audio: 'babble', music: 'easy', pad: 'record' };
+const sub = { face: 'expressions', animate: 'motions', camera: 'lens', stage: 'set', library: 'prop', render: 'output', audio: 'babble', music: 'easy' };
 const SUBS = {
   pose: () => shownParts().map(([id, n]) => [id, n]),
   face: () => [['expressions', 'Expressions'], ['eyes', 'Gaze, blink & mouth'], ['mouthsets', 'Mouth sets'], ['idle', 'Idle life']],
@@ -2179,7 +2179,7 @@ const SUBS = {
   materials: () => [],
   audio: () => [['record', 'Microphone & editing'], ['babble', 'Babble voice'], ['effects', 'Voice effects'], ['transcribe', 'Transcribe'], ['voice', 'Voice & lip sync'], ['music', 'Music & beats']],
   draw: () => [],
-  pad: () => PAD.PAD_SECTIONS,
+  pad: () => [],
   music: () => MUS.VIEWS,
   render: () => [['output', 'Shot & output'], ['post', 'Look & finish'], ['blender', 'Blender, autosave & cache']],
 };
@@ -2298,7 +2298,7 @@ function buildPanel() {
   } else if (tab === 'draw') {
     c.append(drawingsPanel());
   } else if (tab === 'pad') {
-    c.append(PAD.padPanel(s));
+    c.append(PAD.padPanel());
   } else if (tab === 'animate') {
     if (s === 'motions') c.append(libraryBrowser(libCtx(), { cats: [['motion', 'Motions'], ['expression', 'Faces']], cat: ['motion', 'expression'].includes(libUi.cat) ? libUi.cat : 'motion', side: true }));
     else c.append(h('div', { class: 'ws three' }, ...shelves('animate:' + s).map(x => h('div', { class: 'col' }, x))));
@@ -5745,7 +5745,7 @@ function loop() {
     },
     location: a => locationAct(a),
     exportTake: a => exportTakeNow(a || {}),
-    padTab: section => setTab('pad', section || 'record'),
+    padTab: key => { const r = setTab('pad'); if (key) PAD.padInspect(key); return r; },
     padState: () => ({ connected: PAD.padConnected()?.id || null, live: PAD.liveCam(), recording: PAD.padRecording(), mapping: PAD.padOf(scene) }),
     undoStats: () => ({ ...hist.sizes(), bytes: hist.bytes(), changeLog: claude.list().length }),
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
