@@ -41,3 +41,14 @@ ok(tipped.emotion === 'smile' && tipped.values.mouthTeeth === 1, 'the grin and i
 const dropped = readFace(face(.15, 0), faces, { center, smileHeld: true, expressionSensitivity: 100 });
 ok(dropped.emotion !== 'smile', 'a real end of the smile still lets go');
 process.exitCode = fails ? 1 : 0;
+// brows and squints (appended): a full uncalibrated frown reaches -1; a squint lowers the lids
+{
+  const { squintLids } = await import('../app/src/webcam-face.js');
+  const scowl = (() => { const f = face(.1, 0); f.faceBlendshapes[0].categories.push({ categoryName: 'browDownLeft', score: .45 }, { categoryName: 'browDownRight', score: .45 }); return readFace(f, faces, { center }); })();
+  ok(scowl.values.browL <= -.9 && scowl.values.browR <= -.9, `a real frown drives the brows all the way down (${scowl.values.browL.toFixed(2)}, was about -0.4)`);
+  ok(squintLids(.1, .1) === 0 && squintLids(.5, 0) === 1 && squintLids(.8, 0) === 2 && squintLids(0, .7) >= 1, 'squints and cheek scrunches lower the lids one or two steps');
+  ok(squintLids(.9, 0, { eyeInput: 'open' }) === 0, 'eyes set to stay open ignore squints');
+  const sq = (() => { const f = face(.1, 0); f.faceBlendshapes[0].categories.push({ categoryName: 'eyeSquintLeft', score: .6 }, { categoryName: 'eyeSquintRight', score: .6 }); return readFace(f, faces, { center }); })();
+  ok(sq.values.blink >= 1, 'a webcam squint reaches the lids (blink ' + sq.values.blink + ')');
+}
+process.exitCode = fails ? 1 : 0;
