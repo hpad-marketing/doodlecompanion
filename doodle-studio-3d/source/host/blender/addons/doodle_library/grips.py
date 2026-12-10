@@ -813,6 +813,17 @@ def hold_window(sides, f, until, ease=8):
         for fr, v in ((f - ease, 0.0), (f, 1.0), (until + 1, 1.0), (until + 1 + ease, 0.0)):
             _set_prop(owner, prop, v)
             owner.keyframe_insert('["%s"]' % prop, frame=fr)
+        # the gripping paw stops pushing his cloth shirt while it swings up and holds: with the
+        # hand as a cloth collider, a fast IK reach dragged the shirt off onto the floor
+        ho = bpy.data.objects.get('%s_hand.%s' % (arm.name[:-4] if arm.name.endswith('_rig') else 'BUNNY', side))
+        if ho is not None and ho.collision is not None and any(m.type == 'COLLISION' for m in ho.modifiers):
+            try:
+                for fr, v in ((f - ease - 1, True), (f - ease, False), (until + 1 + ease, False), (until + 2 + ease, True)):
+                    ho.collision.use = v
+                    ho.collision.keyframe_insert('use', frame=fr)
+                ho.collision.use = True
+            except (TypeError, AttributeError):
+                pass
     bpy.context.view_layer.update()
 
 
