@@ -352,6 +352,14 @@ if stage_items is not None and not LIVE:
     except Exception as e:
         print('rules: face clear skipped:', e, flush=True)
 
+# walls between the camera and the characters drop out, as in the editor (lib/wallcut.py)
+if stage_items is not None and not LIVE and shot.get('stage', {}).get('set'):
+    try:
+        import wallcut
+        wallcut.apply(cam, bake_first, bake_last, str(shot['stage']['set']), log)
+    except Exception as e:
+        print('wallcut skipped:', e, flush=True)
+
 # held props: each frame turns the prop clear of his head and body inside its grip, since the
 # shot's own pose can move the hand after the grip was found (B14)
 held_props = [o for o in bpy.data.objects if o.get('dsl_held_side') and o.get('dsl_grip_kind') not in ('wear', 'two')]

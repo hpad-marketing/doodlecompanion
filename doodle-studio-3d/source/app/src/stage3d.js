@@ -209,7 +209,8 @@ export class Stage {
       // edges (cracked hulls were the uneven thick and thin lines). Ink parts get it too, as in Blender.
       if (!shell) { const line = new THREE.Mesh(hull, this.outline); line.userData.isInk = true; line.raycast = () => {}; o.add(line); }
       // creases and open borders as lines one ink wide: flat shapes (a far moon, a flag) keep their edge
-      if (edges && !ink) o.add(this.inkLines(edges));
+      if (shell && !ink) this.shellCut(o);
+      else if (edges && !ink) o.add(this.inkLines(edges));
     });
     return g;
   }
@@ -230,6 +231,115 @@ export class Stage {
     e.dispose();
     this.inkCache.set(geo, c);
     return c;
+  }
+  // ---------------------------------------------------------------- walls between the camera and him drop out
+  // The dollhouse cut sitcom and game cameras use: a side of a room shell (a wall, the floor,
+  // the ceiling) that the camera has moved behind isn't drawn, nor are the lines along its
+  // edges, so a wall never comes between the camera and him. Which way is "into the room" comes
+  // from the shell's own shape (towards its middle), never from face winding, which exporters
+  // don't keep reliably. The shell is split into one mesh per flat side; a hook runs before
+  // every draw (editor, Pad takes, exports alike) and hides the sides the camera is behind.
+  shellCut(o) {
+    const src = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry, P = src.attributes.position, nf = P.count / 3;
+    src.computeBoundingBox();
+    const mid = src.boundingBox.getCenter(new THREE.Vector3()), size = src.boundingBox.getSize(new THREE.Vector3());
+    const up = size.z <= Math.min(size.x, size.y) ? 'z' : size.y <= size.x ? 'y' : 'x';   // a room is wider than it is tall
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), N = [], C = [];
+    for (let f = 0; f < nf; f++) {
+      a.fromBufferAttribute(P, 3 * f); b.fromBufferAttribute(P, 3 * f + 1); c.fromBufferAttribute(P, 3 * f + 2);
+      const n = new THREE.Vector3().subVectors(c, b).cross(new THREE.Vector3().subVectors(a, b));
+      const ctr = new THREE.Vector3().add(a).add(b).add(c).multiplyScalar(1 / 3);
+      if (n.lengthSq() < 1e-14) { N.push(null); C.push(ctr); continue; }
+      n.normalize();
+      // into the room: a floor or ceiling towards the room's middle height, a wall towards its middle
+      const toMid = new THREE.Vector3().subVectors(mid, ctr);
+      if (Math.abs(n[up]) < 0.7) toMid[up] = 0;
+      if (n.dot(toMid) < 0) n.negate();
+      N.push(n); C.push(ctr);
+    }
+    const sides = [], sideOf = new Int32Array(nf).fill(-1), cos30 = Math.cos(30 * D2R);
+    for (let f = 0; f < nf; f++) {
+      if (!N[f]) continue;
+      let k = sides.findIndex(sd => sd.n0.dot(N[f]) > cos30);
+      if (k < 0) { k = sides.length; sides.push({ n0: N[f].clone(), nsum: new THREE.Vector3(), sum: new THREE.Vector3(), cnt: 0, faces: [] }); }
+      const sd = sides[k]; sd.nsum.add(N[f]); sd.sum.add(C[f]); sd.cnt++; sd.faces.push(f); sideOf[f] = k;
+    }
+    for (let f = 0; f < nf; f++) if (sideOf[f] < 0 && sides.length) { sideOf[f] = 0; sides[0].faces.push(f); }   // slivers ride with the first side
+    for (const sd of sides) { sd.n = sd.nsum.normalize(); sd.p = sd.sum.multiplyScalar(1 / Math.max(1, sd.cnt)); }
+    if (sides.length < 2) return;
+    // one mesh per side, same attributes, drawn from both faces (the hook decides what shows)
+    const parts = sides.map(sd => {
+      const g = new THREE.BufferGeometry();
+      for (const [name, attr] of Object.entries(src.attributes)) {
+        const w = attr.itemSize, out = new attr.array.constructor(sd.faces.length * 3 * w);
+        sd.faces.forEach((f, i) => { for (let v = 0; v < 3; v++) for (let k = 0; k < w; k++) out[(i * 3 + v) * w + k] = attr.array[(3 * f + v) * w + k]; });
+        g.setAttribute(name, new THREE.BufferAttribute(out, w, attr.normalized));
+      }
+      const m = new THREE.Mesh(g, o.material);
+      m.userData.isFill = true; m.userData.shellSide = true; m.name = o.name + ':side';
+      const ray = m.raycast.bind(m); m.raycast = (r, hits) => { if (m.visible) ray(r, hits); };
+      o.add(m);
+      return m;
+    });
+    // the original stays as the room's handle (moved, scaled, switched) but draws nothing itself
+    o.userData.isFill = false;
+    o.material = new THREE.MeshBasicMaterial({ visible: false });
+    o.raycast = () => {};
+    // crease and border lines, grouped by the sides they border
+    const adj = new Map(), q = v => `${v.x.toFixed(4)},${v.y.toFixed(4)},${v.z.toFixed(4)}`;
+    for (let f = 0; f < nf; f++) for (let e = 0; e < 3; e++) {
+      a.fromBufferAttribute(P, 3 * f + e); b.fromBufferAttribute(P, 3 * f + (e + 1) % 3);
+      const ka = q(a), kb = q(b), k = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+      (adj.get(k) || adj.set(k, { a: a.clone(), b: b.clone(), f: [] }).get(k)).f.push(f);
+    }
+    const groups = new Map(), creaseCos = Math.cos(CREASE_DEG * D2R);
+    for (const { a: pa, b: pb, f } of adj.values()) {
+      const fs = f.filter(x => N[x]);
+      if (!fs.length) continue;
+      if (fs.length === 2 && N[fs[0]].dot(N[fs[1]]) > creaseCos) continue;
+      const ss = [...new Set(fs.map(x => sideOf[x]))].sort((x, y) => x - y), key = ss.join(',');
+      if (!groups.has(key)) groups.set(key, { sides: ss, pts: [] });
+      groups.get(key).pts.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
+    }
+    const lines = [];
+    for (const { sides: ss, pts } of groups.values()) { const l = this.inkLines(new Float32Array(pts)); l.userData.sides = ss; lines.push(l); o.add(l); }
+    o.userData.shellCut = { sides, parts, lines };
+    (this.shellCuts ||= new Set()).add(o);
+    this.hookShellCut();
+  }
+  hookShellCut() {
+    if (this.shellHooked) return;
+    this.shellHooked = true;
+    const scene = this.view.scene, prev = scene.onBeforeRender, cam = new THREE.Vector3(), d = new THREE.Vector3(), box = new THREE.Box3(), pt = new THREE.Vector3();
+    const MOUNT = 0.3;   // a piece within 30 cm of a wall (a poster, a shelf, a clock) goes with it
+    scene.onBeforeRender = (r, sc, camera, ...rest) => {
+      if (prev) prev.call(scene, r, sc, camera, ...rest);
+      cam.setFromMatrixPosition(camera.matrixWorld);
+      for (const o of this.shellCuts) {
+        if (!o.parent) { this.shellCuts.delete(o); continue; }
+        o.updateWorldMatrix(true, false);
+        const { sides, parts, lines } = o.userData.shellCut;
+        const planes = sides.map(sd => ({ p: sd.p.clone().applyMatrix4(o.matrixWorld), n: sd.n.clone().transformDirection(o.matrixWorld) }));
+        const behind = planes.map(pl => d.subVectors(cam, pl.p).dot(pl.n) < -1e-3);   // the camera is outside this side
+        parts.forEach((m, k) => { m.visible = !behind[k]; });
+        for (const l of lines) { l.userData.cut = l.userData.sides.some(k => behind[k]); l.visible = l.userData.inkOn !== false && !l.userData.cut; }
+        // pieces mounted on a side that dropped out go with it (layer 0 only, so the set's own on/off stays as it is)
+        const cutPlanes = planes.filter((_, k) => behind[k]);
+        for (const c of o.parent.children) {
+          if (c === o || !c.userData.ds_prop || c.userData.ds_shell) continue;
+          let off = false;
+          if (cutPlanes.length && c.visible) {
+            box.setFromObject(c);
+            if (!box.isEmpty()) for (const pl of cutPlanes) {
+              let lo = Infinity, hi = -Infinity;
+              for (let i = 0; i < 8; i++) { pt.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z); const v = d.subVectors(pt, pl.p).dot(pl.n); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+                if (hi < MOUNT && lo > -MOUNT) { off = true; break; }
+            }
+          }
+          if (off !== !!c.userData.wallCut) { c.userData.wallCut = off; c.traverse(x => (off ? x.layers.disable(0) : x.layers.enable(0))); }
+        }
+      }
+    };
   }
   inkLines(arr) {
     const g = new LineSegmentsGeometry(); g.setPositions(arr);
@@ -253,7 +363,7 @@ export class Stage {
   // a model is many parts in one mesh: parts of a shape share a colour (Painter.segment in lib/materials.py)
   segment(root, flower) {
     const fills = [], inks = [];
-    root.traverse(o => { if (o.isMesh && !o.userData.isInk) (o.userData.isFill ? fills : inks).push(o); });
+    root.traverse(o => { if (o.isMesh && !o.userData.isInk && !o.userData.shellCut) (o.userData.isFill ? fills : inks).push(o); });
     const mids = flower ? inks.flatMap(o => islands(o.geometry).map(i => i.mid)) : [];
     for (const o of fills) {
       const g = o.geometry;
@@ -317,7 +427,7 @@ export class Stage {
   }
   setInk(root, pct) {
     const m = this.inkFor(pct);
-    root.traverse(o => { if (o.userData.isInk) { o.material = o.isLineSegments2 ? m.line : m.hull; o.visible = pct > 0; } });
+    root.traverse(o => { if (o.userData.isInk) { o.material = o.isLineSegments2 ? m.line : m.hull; o.userData.inkOn = pct > 0; o.visible = pct > 0 && !o.userData.cut; } });
   }
 
   // ---------------------------------------------------------------- what is on stage this frame
