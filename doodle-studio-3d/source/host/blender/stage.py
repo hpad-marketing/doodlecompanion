@@ -261,10 +261,13 @@ def place(items, log):
                     except ImportError:
                         pass
                     fit_to_hand(ob, side or 'R', log)
+                    _keep_f = bpy.context.scene.frame_current
+                    bpy.context.scene.frame_set(f)   # grip from his pose at the item's own frame
                     rep = grips.attach(ob, side=side, frame=f, lift=bool(it.get('lift')), force_kind=it.get('grip'))
                     if it.get('until') is not None and hasattr(grips, 'hold_window'):
                         sides = ('R', 'L') if (rep or {}).get('kind') == 'two' else ((rep or {}).get('side') or side or 'R',)
                         grips.hold_window(sides, f, int(it['until']))
+                    bpy.context.scene.frame_set(_keep_f)
                 if ob is not None:
                     ob['ds_item'] = idx   # the editor's item index (the live Blender link maps moves back by it)
                 # turn and size set in the editor's 3D view (degrees, XYZ)
