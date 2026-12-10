@@ -62,6 +62,7 @@ export const DEFAULT_PAD = {
   walkLook: true,       // walk mode: his head and eyes stay on the camera while he walks
   walkSpeed: 1,
   recCam: true,         // a take keys the camera moves
+  guide: true,          // the button guide along the bottom of the Canvas panel (hidden while recording)
   takeTo: 'stack',      // 'stack': each take lands in Pad takes (preview, edit, ✓ use / ✕ drop); 'direct': straight onto the main timeline
   recBody: true,        // a take keys his moves, faces and gaze
   crane: 'R',          // camera mode: this shoulder pair moves the camera straight up (1) and down (2) instead of pulling faces: 'R', 'L' or 'off'
@@ -490,6 +491,7 @@ export function openPadMenu(at = 'modes') {
         { label: wb?.on ? 'Whiteboard mode: on' : 'Whiteboard mode: off', glyph: '▭', on: !!wb?.on, run: () => { try { ctx.whiteboard?.({ action: wb?.on ? 'off' : 'on' }); } catch (e) { ctx.toast(e.message, 4000); } } },
         { label: pad0().followCam ? 'Follow camera: on' : 'Follow camera: off', glyph: '👀', sub: 'head and eyes stay on the camera', on: !!pad0().followCam, run: () => { followCam(!pad0().followCam); } },
         { label: 'Eyes to camera', glyph: '◉', sub: 'also a touchpad click', run: () => { lookAtCamera(); } },
+        { label: `Button guide: ${pad0().guide === false ? 'off' : 'on'}`, glyph: '?', sub: 'the bar along the bottom (hides while recording)', on: pad0().guide !== false, run: () => { const q = pad0(); q.guide = q.guide === false; save(q); } },
         { label: 'Reset pose', glyph: '⟲', sub: 'also L3 + R3 together', run: () => { resetPose(); return 'close'; } },
       ]; } },
     { id: 'feel', name: 'Follow-through', hint: '✕ switch on or off · ○ close', tiles: () => {
@@ -725,7 +727,7 @@ export function legendRows() {
 const clipName = pad => ctx.motions().find(r => r.id === pad.quickMotion)?.name;
 function drawLegend() {
   const host = ctx?.legendHost?.(); if (!host) return;
-  const on = !!padConnected();
+  const pad = padOf(ctx.scene()), on = !!padConnected() && pad.guide !== false && (!rec || menuOpen());   // out of the way while a take records
   const rows = on ? legendRows() : [];
   const sig = JSON.stringify([on, rows, mode]);
   if (sig === legendSig && legendEl?.isConnected) return;

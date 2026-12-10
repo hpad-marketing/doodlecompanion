@@ -818,3 +818,21 @@ Docked Canvas/Tools width and Timeline height have visible drag dividers; saved 
 Timing stays locked: Cut copies the section and replaces it with silence, Delete silences it, Paste overwrites from the playhead and is limited to the active shot, and Trim keeps the selected section while silencing other voice within that shot. Other shots and animation do not shift. PCM WAV edits preserve the source sample rate and mono/stereo channels and save a separate 24-bit WAV; original files are never overwritten. Ctrl+Z / Ctrl+Shift+Z undo/redo edits. Edits to a pending recording remain pending until Use this take. The audio clipboard is local to this app session.
 
 **Zoom the whole timeline.** Ctrl+wheel zooms around the pointer. Ctrl+Alt+wheel zooms faster; scroll down to fit the entire shot. Fit works for long shots without a minimum pixels-per-frame limit. The zoom slider, Fit control and minus/plus shortcuts remain available. These controls change timeline magnification, not panel size; resize panel borders or Float/Maximize for more panel space.
+
+## Gamepad (Pad tab)
+
+Plug in a PS4 or PS5 controller and drive Bunny live. A guide bar along the bottom of the Canvas panel always shows what each button does right now.
+
+**Buttons.** The D-pad picks what the sticks drive: ← camera, ↑ arms, ↓ legs (↓ again for walk mode), → torso. The shoulder buttons pull faces. △ plays your motion, ○ draws the next whiteboard part, ✕ cuts between the board and Bunny, □ switches podcast mode. The touchpad moves his eyes first, and his head only turns near its edges. Click it to look back at the camera. Create records. Tap Options to go to your next saved camera angle, or hold it for the Pad menu. L3 and R3 together reset his pose.
+
+**Faces and gaze preview** while you're stopped. Nothing is keyed until you record.
+
+**The Pad menu** works with the controller alone. The D-pad or left stick moves, ✕ picks, L1 and R1 change pages, ○ closes. Pages: Record (start, pause, mic, camera moves, his moves, where takes go), Modes, Faces, Motions (every set, by group), Camera, Stage and Follow-through.
+
+**Camera.** Pick a style on the Camera page: Orbit, Free fly (left stick moves, right stick aims), Jib arm (right stick lifts and swings) or Dolly rail (set its start and end, then ride it with the left stick). R1 and R2 move the camera straight up and down, or L1 and L2 if you pick that. Toggles: Lock on (the aim stays on his face), Auto frame (keeps him where he is in the frame), Handheld sway and Heavy camera. In camera mode, hold △ to push in to a shoulders-in close-up and □ to punch in. Dolly zoom can go on any shape button. Tap R3 for one shot size tighter and L3 for one wider. Saved angles can ease, cut or whip between each other. ← pressed again changes the camera speed.
+
+**Walk mode.** The left stick walks him like a game character. In the Camera page, pick Follow behind or Track alongside to have the camera go with him.
+
+**Pad takes.** Each recording lands in the mustard Pad takes section at the top of the timeline. It previews over the shot, and ✎ lets you edit its keys. ✓ bakes it into the main timeline and ✕ drops it. Renders only use takes you've accepted.
+
+**Held values are bars.** When a value stays the same for a while (a face held for three seconds, say), the timeline shows one bar instead of a row of keys. Drag the bar to move the whole hold, double-click it to change the value, or press Delete to remove it.
