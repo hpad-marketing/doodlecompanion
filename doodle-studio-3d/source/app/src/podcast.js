@@ -71,7 +71,20 @@ export function podcastAct(ctx, a = {}) {
   }
   if (!roomRow()) throw Error('The podcast room is not in your Doodle Library yet. Click "Add the podcast room" (Stage › Set, Podcast mode) or call podcast_mode with action "install": Blender adds it in about a minute.');
   setStage(ctx.libCtx(), { set: ROOM, seat: { piece: 'chair' }, mode: 'podcast' }, false);   // one undo step (setStage pushes it)
+  // a shot with a set of its own (a bedroom) would keep standing there, seatless: the podcast
+  // room takes over those shots too (same undo step: setStage saved the scene before this)
+  const moved = [], cuts = [];
+  for (const shot of scene.shots) {
+    const own = shot.stage;
+    if (own && ((own.set && own.set !== ROOM) || 'seat' in own)) {
+      if (own.set && own.set !== ROOM) moved.push(shot.code || shot.name || '');
+      for (const k of ['set', 'setProps', 'pieces', 'seat']) delete own[k];
+      if (own.mode === 'podcast' || own.mode === 'whiteboard') delete own.mode;
+    }
+    if ((shot.locations || []).some(l => l.set && l.set !== ROOM)) cuts.push(shot.code || shot.name || '');
+  }
   const seat = seatOf(scene, ctx.project(), ctx.speciesScale());
+  if (!seat) throw Error('Podcast mode could not seat him in this shot. Undo (Ctrl+Z) puts the scene back.');
   // every shot sits: one held key per seated control at the start (other keys on them come off)
   for (const shot of a.allShots === false ? [ctx.project()] : scene.shots) {
     for (const id of SEAT_IDS) { shot.tracks[id] = []; setKey(shot, id, 0, seatedValue(id, seat), 'hold'); }
@@ -85,7 +98,7 @@ export function podcastAct(ctx, a = {}) {
     ctx.setCam(cam);
   }
   ctx.changed();
-  return { ...status(), framing: a.frame !== false ? ((scene.height || 1920) >= (scene.width || 1080) ? 'tall shoulders-in' : 'wide shoulders-in') : 'unchanged' };
+  return { ...status(), ...(moved.length ? { movedShots: moved } : {}), ...(cuts.length ? { note: 'Location cuts to other sets stay; he is seated only in the podcast room, so check those parts or clear the cuts in the Location row.' } : {}), framing: a.frame !== false ? ((scene.height || 1920) >= (scene.width || 1080) ? 'tall shoulders-in' : 'wide shoulders-in') : 'unchanged' };
 }
 
 // The Stage › Set card for podcast mode

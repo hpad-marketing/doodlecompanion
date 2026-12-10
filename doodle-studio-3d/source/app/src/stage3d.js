@@ -312,6 +312,9 @@ export class Stage {
     this.shellHooked = true;
     const scene = this.view.scene, prev = scene.onBeforeRender, cam = new THREE.Vector3(), d = new THREE.Vector3(), box = new THREE.Box3(), pt = new THREE.Vector3();
     const MOUNT = 0.3;   // a piece within 30 cm of a wall (a poster, a shelf, a clock) goes with it
+    // a piece standing by that wall (a plant in the corner) goes too, once it stands between the
+    // camera and the characters, and stays gone while the camera stays out there (no flicker)
+    const NEAR = 1.2, who = new THREE.Box3(), ray = new THREE.Ray(), aim = [new THREE.Vector3(), new THREE.Vector3()], hit = new THREE.Vector3();
     scene.onBeforeRender = (r, sc, camera, ...rest) => {
       if (prev) prev.call(scene, r, sc, camera, ...rest);
       cam.setFromMatrixPosition(camera.matrixWorld);
@@ -339,6 +342,11 @@ export class Stage {
         for (const l of lines) { l.userData.cut = l.userData.sides.some(k => behind[k]); l.visible = l.userData.inkOn !== false && !l.userData.cut; }
         // pieces mounted on a side that dropped out go with it (layer 0 only, so the set's own on/off stays as it is)
         const cutPlanes = planes.filter((_, k) => behind[k]);
+        let sight = null;   // the camera's lines to the characters' middle and head
+        if (cutPlanes.length && this.view.group) {
+          who.makeEmpty(); this.view.group.traverse(x => { if (x.isMesh && x.visible) who.expandByObject(x); });
+          if (!who.isEmpty()) { who.getCenter(aim[0]); aim[1].copy(aim[0]); aim[1].z = who.min.z + (who.max.z - who.min.z) * 0.8; sight = aim; }
+        }
         for (const c of o.parent.children) {
           if (c === o || !c.userData.ds_prop || c.userData.ds_shell) continue;
           let off = false;
@@ -347,7 +355,11 @@ export class Stage {
             if (!box.isEmpty()) for (const pl of cutPlanes) {
               let lo = Infinity, hi = -Infinity;
               for (let i = 0; i < 8; i++) { pt.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z); const v = d.subVectors(pt, pl.p).dot(pl.n); lo = Math.min(lo, v); hi = Math.max(hi, v); }
-                if (hi < MOUNT && lo > -MOUNT) { off = true; break; }
+              if (hi < MOUNT && lo > -MOUNT) { off = true; break; }
+              if (hi < NEAR && lo > -MOUNT && !(sight && box.intersectsBox(who))) {   // never what he sits on or holds
+                if (c.userData.wallCut) { off = true; break; }   // already gone: stays gone while out here
+                if (sight && sight.some(t => { ray.origin.copy(cam); ray.direction.subVectors(t, cam); const len = ray.direction.length(); ray.direction.divideScalar(len); return ray.intersectBox(box, hit) && hit.distanceTo(cam) < len; })) { off = true; break; }
+              }
             }
           }
           if (off !== !!c.userData.wallCut) { c.userData.wallCut = off; c.traverse(x => (off ? x.layers.disable(0) : x.layers.enable(0))); }

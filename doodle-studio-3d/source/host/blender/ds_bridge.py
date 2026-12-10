@@ -356,7 +356,18 @@ if stage_items is not None and not LIVE:
 if stage_items is not None and not LIVE and shot.get('stage', {}).get('set'):
     try:
         import wallcut
-        wallcut.apply(cam, bake_first, bake_last, str(shot['stage']['set']), log)
+        aims = {}
+        try:
+            fb = arm.pose.bones.get('face')
+            for f in range(bake_first, bake_last + 1):
+                bpy.context.scene.frame_set(f)
+                root = arm.matrix_world @ arm.pose.bones['root'].head
+                head = arm.matrix_world @ fb.head if fb else root
+                aims[f] = [(root + head) / 2, head.copy()]
+            bpy.context.scene.frame_set(bake_first)
+        except Exception as e:
+            print('wallcut aims skipped:', e, flush=True)
+        wallcut.apply(cam, bake_first, bake_last, str(shot['stage']['set']), log, aims=aims)
     except Exception as e:
         print('wallcut skipped:', e, flush=True)
 

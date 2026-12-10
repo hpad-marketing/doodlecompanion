@@ -37,7 +37,23 @@ export async function offerRecovery(ctx) {
   try { r = await ctx.api('recovery'); } catch { return false; }
   if (!r?.project) return false;
   const when = new Date(r.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  if (!confirm(`Doodle Studio 3D did not close properly last time. Reopen "${r.project.name}" as it was at ${when}?`)) {
+  // an in-app card, never confirm(): a native confirm freezes the page, and with it every MCP call,
+  // until someone answers it (found in the stress test, 2026-12-10). Claude can answer it too:
+  // window.ds3dRecovery.answer(true | false).
+  const yes = await new Promise(done => {
+    const { h } = ctx;
+    const answer = v => { box.remove(); delete window.ds3dRecovery; done(v); };
+    const box = h('div', { class: 'ds-modal ds-recovery', role: 'dialog', 'aria-label': 'Recover' },
+      h('div', { class: 'ds-modal-card' },
+        h('h3', {}, 'Doodle Studio 3D did not close properly last time'),
+        h('p', {}, `Reopen "${r.project.name}" as it was at ${when}?`),
+        h('div', { class: 'row', style: 'margin-top:10px' },
+          h('button', { class: 'primary', onclick: () => answer(true) }, 'Reopen it'),
+          h('button', { onclick: () => answer(false) }, 'No, start fresh'))));
+    window.ds3dRecovery = { scene: r.project.name, at: r.at, answer };
+    document.body.append(box);
+  });
+  if (!yes) {
     await ctx.api('recovery-clear', {});
     return false;
   }
