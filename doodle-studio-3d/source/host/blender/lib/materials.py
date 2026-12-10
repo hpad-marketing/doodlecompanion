@@ -95,6 +95,8 @@ def classify():
             continue   # the face drawings keep their ink and fill
         if any(c.name in ('Bunny internals', 'Widgets') for c in ob.users_collection):
             continue
+        if ob.get('ds_whiteboard'):
+            continue   # whiteboard mode (whiteboard.py): the board, its wall and the pointer keep their own colours
         it = _item_of(ob)
         if it is not None:
             out['props'].setdefault(it, []).append(ob)

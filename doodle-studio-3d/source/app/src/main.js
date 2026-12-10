@@ -6,11 +6,13 @@ import { timelineVoiceEdit, voiceWav24, resampleVoiceClipboard, readTimelineVoic
 import { createVoiceRecorder, base64Of } from './voice-recorder.js';
 import * as THREE from 'three';
 import { Viewport } from './viewport.js';
-import { cameraPresetsPanel, bindCameraPresets } from './camera-presets.js';
+import { cameraPresetsPanel, bindCameraPresets, liveLook } from './camera-presets.js';
 import { carouselPanel, bindOverlay, finishCarousel, carouselOf, exportCarousel, SIZES, KINDS, TAILS } from './carousel.js';
 import { TRACK_IDS } from './rig.js';
 import { newScene, newShotData, migrate, nextCode, bindShot, valueAt, frameValues, setKey, deleteKey, hasKey, toBridgeShot, idleFor, stageOf, materialsOf, locationSpans, locationsUsed, renderPieces, chunkSize, setLocation, removeLocation, MAX_LOCATIONS, inkModeOf, CAM_DEFAULT, EASES, DISCRETE, defaults } from './project.js';
 import { autosaveSettings, setAutosave, startAutosave, autosaveNow, offerRecovery, saveVersion, versionsDialog, commandSearch, addMarker, markerEls, chime, diskOk, toggleFps, fpsTick, fpsText } from './polish.js';
+import * as PAD from './pad-live.js';
+import { exportTake, takeRunning } from './take-export.js';
 import { breakdown, overlap, simplify, loopCheck, makeLoop, retime, view3, drawOnion, setSilhouette, setMirror, FILTERS, filterIds, playblast } from './animtools.js';
 import { loadAudio, loadMusic, loadSoundtracks, prepareSoundtrack, soundtrackSeconds, soundtrackWaveform, soundtrackEnvelope, musicInfo, scrub as scrubAudio, audioInfo, play as playAudio, stop as stopAudio, waveform, audioDrive, lipsync as audioLipsync, loadStem, envelope as audioEnvelope, streamFrom as audioStreamFrom, wavBase64, processVoice, decodeChannels, decode16k, playSamples, takeVisemes, speechPose } from './audio.js';
 import { retention, chapters, loopBack, gags, bibleDialog } from './storytime.js';
@@ -51,7 +53,11 @@ import * as MUSE from './music/engine.js';
 import * as MUSS from './music/song.js';
 import * as RP from './ripple.js';
 import { musicTool } from './music/tool.js';
-import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture } from './libview.js';
+import * as POD from './podcast.js';
+import * as WB from './whiteboard.js';
+import * as WBUI from './whiteboard-ui.js';
+import { WhiteboardStage } from './whiteboard3d.js';
+import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture, faceThumb } from './libview.js';
 
 const $ = s => document.querySelector(s) || DOCK.query(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -65,6 +71,7 @@ const h = (tag, attrs = {}, ...kids) => {
   return el;
 };
 const ICON = {
+  take: 'M4 4h16v16H4zM8 4v16M16 4v16M10.5 9l4 3-4 3z',
   camera: 'M3 6h13v12H3zM16 10l5-3v10l-5-3',
   camMic: 'M2 5h12v10H2zM14 8l4-2v5M18 13v4m-3-1a3 3 0 0 0 6 0m-3 3v2',
   record: 'M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0',
@@ -172,9 +179,37 @@ const CAM_IDS = Object.keys(CAM_DEFAULT).map(k => 'cam.' + k);
 const FACE_IDS = ['expression', 'gaze', 'mouth', 'blink', 'mouthOpen', 'mouthWidth', 'mouthTeeth', 'mouthAct', 'browL', 'browR'];
 
 function range(id) {
-  if (EXTRA_RANGE[id]) return EXTRA_RANGE[id];
-  const c = data.controls.find(c => TRACK_IDS[c.name] === id);
-  return c ? [c.min, c.max, 1] : [-180, 180, 1];
+  const c = EXTRA_RANGE[id] ? null : data.controls.find(c => TRACK_IDS[c.name] === id);
+  const r = EXTRA_RANGE[id] || (c ? [c.min, c.max, 1] : [-180, 180, 1]);
+  // podcast mode: seated, so legs and seat height are held to what the chair allows (sliders, MCP, Pad, webcam)
+  const seat = seatNow();
+  return seat ? POD.seatedRange(id, r, seat) : r;
+}
+let seatCache = { key: null, seat: null };
+function seatNow() {
+  const st = scene?.stage, sh = project?.stage;
+  if (!(st?.seat || sh?.seat)) return null;
+  const key = JSON.stringify([st, sh, data?.species_scale]);
+  if (seatCache.key !== key) seatCache = { key, seat: POD.seatOf(scene, project, data?.species_scale || 1) };
+  return seatCache.seat;
+}
+// a frame's values held to the seat (a library motion may key his legs or height; the chair wins)
+function seatClamp(vals, seat = seatNow()) {
+  if (!seat) return vals;
+  const o = { ...vals };
+  for (const id of POD.CLAMP_IDS) {
+    const c = EXTRA_RANGE[id] ? null : data.controls.find(c => TRACK_IDS[c.name] === id);
+    const [lo, hi] = POD.seatedRange(id, EXTRA_RANGE[id] || (c ? [c.min, c.max, 1] : [-400, 400, 1]), seat);
+    const v = Number(o[id] ?? POD.seatedValue(id, seat) ?? 0);
+    o[id] = Math.max(lo, Math.min(hi, v));
+  }
+  return o;
+}
+// rest value of a control: seated in podcast mode, standing otherwise
+function restValue(id) {
+  const seat = seatNow();
+  const v = seat ? POD.seatedValue(id, seat) : null;
+  return v ?? defaults(id);
 }
 
 // ---------------------------------------------------------------- host bridge (Electron app or dev server)
@@ -224,6 +259,140 @@ function useScene(sc) {
   if (character() !== loadedChar) ensureCharacter().then(refreshAll).catch(e => toast(e.message, 5000));
   syncReferenceFile();
   if (musicReady) MUS.sceneChanged();
+}
+
+// ---------------------------------------------------------------- podcast mode (podcast.js) and imported models
+const podCtx = () => ({ ...libCtx(), libCtx, speciesScale: () => data?.species_scale || 1,
+  setCam: cam => { for (const [k, v] of Object.entries(cam)) { setKey(project, 'cam.' + k, frame, v); delete preview['cam.' + k]; } apply(); },
+  importAsset: (a = {}) => importAssetNow(a).catch(e => toast(e.message, 6000)),
+  cam: () => ({ lens: current('cam.lens'), dist: current('cam.dist') }),
+  // dolly zoom: a new lens, with the camera moved so the subject keeps its size on screen
+  dollyZoom: lens => { const l0 = current('cam.lens') || 50, d0 = current('cam.dist') || 2.5, l = Math.min(135, Math.max(18, lens));
+    for (const [k, v] of [['cam.lens', l], ['cam.dist', +(d0 * l / l0).toFixed(4)]]) { setKey(project, k, frame, v); delete preview[k]; } apply(); drawTracks(); },
+  reloadLibrary: () => loadLibrary(api, true).then(() => { buildPanel(); apply(); }) });
+function podcastNow(a = {}) {
+  if (a.action === 'install') return api('podcast-install', {}).then(async r => { await loadLibrary(api, true); if (tab === 'stage') buildPanel(); return r; });
+  const r = POD.podcastAct(podCtx(), a);
+  seatCache.key = null;
+  if (tab === 'stage' || tab === 'pose') buildPanel();
+  apply(); drawTracks();
+  return r;
+}
+// ---------------------------------------------------------------- whiteboard mode (whiteboard.js, whiteboard-ui.js, whiteboard3d.js)
+function syncBoard() {
+  if (!wbStage) return;
+  const shown = { ...project, drawings: (project.drawings || []).filter(d => !isolated('d:' + d.id)) };
+  wbStage.sync(shown, stageOf(scene, project, frame), frame, project.fps || scene.fps, { hidden: isolated('lead') && !String(solo || '').startsWith('d:') });
+}
+function bunnyBox() {
+  const pts = view.bodyPoints(null, 6);
+  let minX = 9, maxX = -9, top = 0;
+  for (const p of pts) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); top = Math.max(top, p.z); }
+  return pts.length ? { minX, maxX, top } : { minX: -0.3, maxX: 0.3, top: 1.1 };
+}
+const camNow = f => Object.fromEntries(CAM_IDS.map(id => [id.slice(4), valueAt(project, id, f)]));
+const wbCtx = () => ({ h, scene: () => scene, project: () => project, frame: () => frame, pushUndo, toast,
+  changed: () => { dirty = true; apply(); drawTracks(); updateHud(); },
+  rebuild: () => { if (tab === 'stage' || tab === 'draw') buildPanel(); },
+  setStage: patch => setStage(libCtx(), patch, false), stageNow: () => stageOf(scene, project, frame),
+  wb: wbStage, bunnyBox, aspect: () => scene.width / scene.height, lens: () => Math.max(24, Math.min(50, Math.round(current('cam.lens')))),
+  setCam: cam => { for (const [k, v] of Object.entries(cam)) { setKey(project, 'cam.' + k, frame, v); delete preview['cam.' + k]; } apply(); },
+  cutTo: (name, values, F) => { (scene.angles ||= {})[name] = { ...camNow(F), ...values }; F2.cutTo(f2Ctx(), name, F); },
+  pointArm: (side, P, F) => {
+    const limb = 'arm' + side, c = anim2Ctx(), v = c.valuesAt(F);
+    view.pose(v);
+    view.group.updateMatrixWorld();
+    const sh = new THREE.Vector3().copy(view.rig.bones.get(`upper_arm_fk.${side}`).headV).applyMatrix4(view.rig.A.get(`upper_arm_fk.${side}`) || new THREE.Matrix4()).applyMatrix4(view.group.matrixWorld);
+    const reach = A2.endPoint(view, { ...v, ['elbow' + side]: 0 }, limb).distanceTo(sh) * 0.9;
+    // out to his side toward the spot, never up past 30° (it would reach behind his head) and a
+    // little toward the camera, never back: as the camera sees it the arm must not pass behind his
+    // head (the render's Arms in front rule would move it, and the editor and render would differ).
+    // The pointer then tilts in the fist to reach the board behind him.
+    const to = new THREE.Vector3(...P).sub(sh), flat = Math.hypot(to.x, to.y);
+    const k = view.skull || (view.ruleCheck(), view.skull), I4 = new THREE.Matrix4(), q = new THREE.Vector3();
+    const hiddenArm = () => {
+      if (!k) return false;
+      const W = view.group.matrixWorld, sc = W.getMaxScaleOnAxis(), c = new THREE.Vector3(0, 0, k.cz).applyMatrix4(view.rig.A.get('head') || I4).applyMatrix4(W);
+      for (const o of view.objects) {
+        if (!new RegExp(`(hand|cuff|sleeve_fore)[^.]*\\.${side}$`).test(o.m.name)) continue;
+        for (let i = 0; i < o.buf.length; i += 9) {
+          q.set(o.buf[i], o.buf[i + 1], o.buf[i + 2]).applyMatrix4(W);
+          const e = ((q.x - c.x) / (k.r * sc)) ** 2 + ((q.z - c.z) / (k.rz * sc)) ** 2;
+          if (e < 1 && q.y > c.y - k.r * sc * Math.sqrt(1 - e)) return true;
+        }
+      }
+      return false;
+    };
+    let r = null, lift = Math.min(30, Math.atan2(to.z, flat) * 180 / Math.PI), clean = false;
+    const lifts = [lift, lift - 10, lift - 20, lift - 30];
+    for (const fwd of [0.15, 0.4, 0.7, 1.0]) {
+      for (const L of lifts) {
+        const dir = new THREE.Vector3(to.x, -Math.abs(to.x) * fwd, 0).normalize().multiplyScalar(Math.cos(L * Math.PI / 180));
+        dir.z = Math.sin(L * Math.PI / 180);
+        const t = A2.solve(view, v, limb, dir.normalize().multiplyScalar(reach).add(sh), range, 24);
+        view.pose({ ...v, ...t.values });
+        if (!r) { r = t; lift = L; }
+        if (!view.ruleCheck().clips.some(n => /arm|hand|cuff|sleeve/.test(n)) && !hiddenArm()) { r = t; lift = L; clean = true; break; }
+      }
+      if (clean) break;
+    }
+    // then aim: the arm stays out to his side in the open, and the pointer tilts in the fist so its
+    // line (the beam, the stick) runs through the spot
+    const b = WB.boardOf(project);
+    for (const [id, val] of Object.entries(r.values)) setKey(project, id, F, val, 'ease');
+    view.pose({ ...v, ...r.values });
+    const aim = wbStage.aimTilt(b, P);
+    let aimCm = null;
+    if (aim) {
+      setKey(project, 'pointer.pitch', F, aim.tilt[0], 'ease');
+      setKey(project, 'pointer.yaw', F, aim.tilt[1], 'ease');
+      const m = wbStage.beam(b, aim.tilt), d = new THREE.Vector3(...P).sub(m.from);
+      aimCm = +(d.sub(m.dir.clone().multiplyScalar(d.dot(m.dir))).length() * 100).toFixed(1);
+    }
+    view.pose(c.valuesAt(frame));
+    return { limb, missCm: +(r.error * 100).toFixed(1), aimCm, tilt: aim?.tilt || null, lift: Math.round(lift), clear: clean };
+  },
+  podcastOff: () => { if (POD.podcastAct(podCtx(), { action: 'status' }).on) { POD.podcastAct(podCtx(), { action: 'off' }); seatCache.key = null; } },
+  openDraw: () => { setTab('draw'); drawOnScreen('board'); } });
+function whiteboardNow(a = {}) {
+  const r = WBUI.act(wbCtx(), a);
+  if (tab === 'stage' || tab === 'draw') buildPanel();
+  apply(); drawTracks();
+  return r;
+}
+// the board's pictures for a render: one PNG per distinct look, numbered in order (Blender shows
+// them as an image sequence, whiteboard.py); br is the bridge shot, s the shot
+async function boardForRender(s, br) {
+  if (!br?.board) return br;
+  const b = WB.boardOf(s), [W, H] = WB.texSize(b), fps = s.fps || scene.fps;
+  const dir = `${await renderRootNow()}/${safeName(scene.name)}/work/board/${safeName(s.code || 'shot')}_${br.board.key}`;
+  const seen = new Map(), images = [];
+  for (const run of WB.boardRuns(s, s.length, fps)) {
+    if (!seen.has(run.sig)) {
+      const i = seen.size + 1;
+      const r = await api('write-file', { path: `${dir}/board_${String(i).padStart(4, '0')}.png`, data: pngOf(W, H, g => WB.paintBoard(g, W, H, s, run.t, fps)) });
+      seen.set(run.sig, { i, path: r.path });
+    }
+    const im = seen.get(run.sig);
+    images.push({ i: im.i, path: im.path, start: run.start, length: run.length });
+  }
+  br.board.images = images;
+  return br;
+}
+// a model made outside the library (.obj from any app, or modelled in Blender over the live link):
+// copied into DeepInDoodles\My assets, then placed like a scenery piece and drawn in the doodle look
+async function importAssetNow({ path: given = null, at = null, name = null } = {}) {
+  const r = await api('asset-import', { path: given, name });
+  if (!r || r.canceled || r.cancelled) return { cancelled: true };
+  const item = { id: r.id, frame: 0, file: r.file };   // room pieces stand there for the whole shot
+  item.at = at || defaultSpot(item);
+  pushUndo('Import model');
+  (project.items ||= []).push(item);
+  project.items.sort((a, b) => a.frame - b.frame);
+  dirty = true; apply(); drawTracks();
+  if (tab === 'stage') buildPanel();
+  toast(`${r.name} added. Click it in the 3D view to move, turn or scale it.`, 4000);
+  return { added: item, index: project.items.indexOf(item) };
 }
 
 // ---------------------------------------------------------------- characters (library.js)
@@ -377,7 +546,8 @@ function setSun(sun) {
 const mirrorCtx = () => ({ api, toast, bridge: () => bridge(project), code: () => project.code, frame: () => frame, project: () => project, scene: () => scene,
   stage: () => stageOf(scene, project), character: () => character(), playing: () => playing, goto, pushUndo,
   setValue: (id, v) => setValue(id, v, { now: false }), editPiece: (id, xf) => editPiece(id, xf), setSun, markDirty: () => { dirty = true; },
-  reapply: () => apply(), refresh: () => { drawTracks(); if (tab === 'stage' || tab === 'pose' || tab === 'camera') buildPanel(); } });
+  reapply: () => apply(), refresh: () => { drawTracks(); if (tab === 'stage' || tab === 'pose' || tab === 'camera') buildPanel(); },
+  addAsset: a => importAssetNow(a) });
 function openInBlender() { if (playing) togglePlay(); return MR.open(); }
 
 // library hover preview: the motion plays (or the face shows) on the character, keyed nowhere
@@ -466,6 +636,8 @@ const sceneFrames = () => scene.shots.reduce((n, s) => n + s.length, 0);
 function current(id) {
   if(timelineTake?.phase==='review' && timelineTake.shot===project && timelineTake.audition) return valueAt({...project,...timelineTake.after},id,frame);
   if (playing && !webcamRecording) return valueAt(project, id, frame);
+  const pb = PAD.liveBody();   // DualSense live: the limbs being driven right now
+  if (pb && id in pb) return pb[id];
   return webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : id in preview ? preview[id] : valueAt(project, id, frame);
 }
 
@@ -479,10 +651,11 @@ function setValue(id, v, { record = true, now = true } = {}) {
 }
 
 // a key at the playhead in the base or the layer being edited, so the final pose shows v
-function keyAt(id, v) {
+const MOUTH_LEAD_IDS = new Set(['mouth', 'mouthOpen', 'mouthWidth', 'mouthTeeth', 'mouthAct']);
+function keyAt(id, v, f = frame) {
   const target = timelineTake?.phase === 'recording' ? project.layers?.[timelineTake.recordLayer] || T() : T();
   const t = DISCRETE.has(id) && !target.take ? project : target;
-  setKey(t, id, frame, project.layers?.length ? +A2.keyValue(project, t, id, frame, v).toFixed(3) : v);
+  setKey(t, id, f, project.layers?.length ? +A2.keyValue(project, t, id, f, v).toFixed(3) : v);
 }
 let tracksQueued = false;
 function scheduleTracks() { if (tracksQueued) return; tracksQueued = true; requestAnimationFrame(() => { tracksQueued = false; drawTracks(); }); }
@@ -533,7 +706,7 @@ function viewportValues() {
 }
 function apply() {
   view.inkScale = (project.ink ?? 100) / 100;
-  const vals = viewportValues();
+  const vals = seatClamp(viewportValues());
   if (pathWhat && !playing) {
     const sig = JSON.stringify([project.tracks, project.layers, project.length, loadedChar]);
     if (sig !== pathSig) { const t = performance.now(); pathPts = A2.pathOf(anim2Ctx(), pathWhat); pathPops = A2.arcCheck(pathPts); pathSig = sig; perf('motion path', performance.now() - t); }
@@ -548,6 +721,8 @@ function apply() {
   const cam = {};
   for (const id of CAM_IDS) cam[id.slice(4)] = current(id);
   if (project.horizonLock) cam.roll = 0;
+  const padCam = PAD.liveCam();   // DualSense live: the camera being flown right now
+  if (padCam) Object.assign(cam, padCam);
   view.setCamera(webcamTracking && (!playing || webcamRecording) ? livePerspective(cam, webcamPerspective) : cam);
   const mirrorPose = mouthSet ? { ...vals, mouth: trackedMouthInSet(vals.mouth, vals.mouthOpen, vals.mouthWidth, vals.mouthAct) } : vals;
   MR.onApply(frame, mirrorPose, cam);
@@ -560,6 +735,7 @@ function apply() {
   updateHud();
   overlayDraw?.();
   drawDrawings();
+  syncBoard();
   drawPost();
   BU?.draw();
   if (view3.onion || onionShown) { const t = performance.now(); drawOnion(animCtx()); onionShown = view3.onion; perf('onion skin', performance.now() - t); }
@@ -651,7 +827,7 @@ function captionWord(l, f) { const n = P.captionLines(l.text).flat().length; ret
 // the head's screen height (0 top, 1 bottom) in the live view, for caption placement
 function liveHeadY() { try { view.camera.updateMatrixWorld(); return (1 - view.headPoint().project(view.camera).y) / 2; } catch { return null; } }
 // ---------------------------------------------------------------- drawings (drawings.js): SVGs and hand lines on their own layer
-let drawStage = null, drawSel = 0, solo = null, draftPlate = null;
+let drawStage = null, wbStage = null, drawSel = 0, solo = null, draftPlate = null;
 const plateOptions = [['off', 'Show stage'], ['paper', 'Clean plate · Paper'], ['white', 'Clean plate · White'], ['mustard', 'Clean plate · Mustard']];
 const isolated = key => solo != null && solo !== key;
 function drawDrawings() {
@@ -669,7 +845,7 @@ async function drRun(a) { try { const r = await dr(a); if (r?.message) toast(r.m
 async function dr(a = {}) {
   const done = (r, message) => ({ ...r, message });
   const changed = () => { dirty = true; apply(); updateHud(); drawTracks(); if (tab === 'draw') buildPanel(); };
-  const list = () => DR.drawingsOf(project).map((d, i) => ({ index: i, id: d.id, name: d.name, layer: d.layer, x: d.x, y: d.y, size: d.size, rot: d.rot, depth: d.depth, frame: d.frame, build: d.build, until: d.until, noise: d.noise, boil: d.boil, colour: d.colour, plate: d.plate ?? null, strokes: d.strokes.length, placed: d.layer === 'scene' ? !!d.world : undefined }));
+  const list = () => DR.drawingsOf(project).map((d, i) => ({ index: i, id: d.id, name: d.name, layer: d.layer, x: d.x, y: d.y, size: d.size, rot: d.rot, depth: d.depth, frame: d.frame, build: d.build, until: d.until, noise: d.noise, boil: d.boil, colour: d.colour, plate: d.plate ?? null, strokes: d.strokes.length, placed: d.layer === 'scene' ? !!d.world : undefined, ...(d.layer === 'board' ? { buildOpts: WB.buildOf(d), noiseOpts: WB.noiseOf(d), parts: WB.partsOf(d).length } : {}) }));
   const fit = (art, size) => Math.min(size ?? 0.35, 0.85 * (scene.width / scene.height) / Math.max(0.1, art.aspect || 1));
   switch (a.action || 'list') {
     case 'list': return { drawings: list() };
@@ -679,12 +855,26 @@ async function dr(a = {}) {
       if (!text) throw Error('Give svg (the SVG text) or path (an .svg file on this PC)');
       const art = DR.parseSvg(text);
       pushUndo('Import SVG drawing');
-      const d = DR.add(project, art, { ...a, name: a.name || (a.path ? a.path.split(/[\\/]/).pop().replace(/\.svg$/i, '') : 'Drawing'), frame: a.frame ?? frame, size: fit(art, a.size) });
+      const onBoardLayer = a.layer === 'board';
+      const d = DR.add(project, art, { ...a, name: a.name || (a.path ? a.path.split(/[\\/]/).pop().replace(/\.svg$/i, '') : 'Drawing'), frame: a.frame ?? frame, size: onBoardLayer ? Math.min(a.size ?? 0.7, 0.9 * (WB.boardOf(project).w / WB.boardOf(project).h) / Math.max(0.1, art.aspect || 1)) : fit(art, a.size), ...(onBoardLayer ? { x: a.x ?? 0.5, y: a.y ?? 0.5, build: a.build ?? 48 } : {}) });
+      if (onBoardLayer) WB.setModifiers(d, a.buildOpts || {});
       if (d.layer === 'scene') DR.place(d, view);
       drawSel = DR.drawingsOf(project).length - 1; changed();
       return done({ index: drawSel, strokes: d.strokes.length, layer: d.layer }, `"${d.name}" drawn on ${d.layer === 'scene' ? 'in the 3D scene' : 'over the screen'} from frame ${d.frame} (${d.strokes.length} lines)`);
     }
     case 'draw': {
+      if (a.layer === 'board') {
+        // strokes in board fractions (y down), kept where they were drawn; times/parts for Drawing speed and Additive
+        const b = WB.boardOf(project), raw = (a.strokes || []).map(s => s.map(([x, y]) => [+x, +y])).filter(s => s.length > 1);
+        if (!raw.length) throw Error('Draw at least one line on the board');
+        const fit = WB.boardArt(raw, b.w / b.h);
+        pushUndo('Draw on the board');
+        const d = DR.add(project, fit.art, { ...a, layer: 'board', name: a.name || 'Board drawing', frame: a.frame ?? frame, x: fit.x, y: fit.y, size: Math.max(0.005, fit.size), until: a.until ?? null, build: a.build ?? 48, plate: null });
+        if (Array.isArray(a.times) && a.times.length === raw.length) d.times = a.times.map(([t0, l]) => [+t0, +l]);
+        WB.setModifiers(d, { ...(a.buildOpts || {}), ...(a.parts ? { parts: a.parts } : {}) });
+        drawSel = DR.drawingsOf(project).length - 1; changed();
+        return done({ index: drawSel, strokes: d.strokes.length }, `Board drawing builds from frame ${d.frame} (${WB.buildOf(d).mode})`);
+      }
       // strokes: [[[x, y], ...], ...] frame fractions, y down: hand lines become one drawing where they were drawn
       const raw = (a.strokes || []).map(s => s.map(([x, y]) => [x * scene.width / scene.height, y])).filter(s => s.length > 1);
       if (!raw.length) throw Error(a.fill ? 'Draw a shape with at least three points' : 'Draw at least one line');
@@ -720,7 +910,7 @@ function importSvg(layer = 'screen') {
   inp.click();
 }
 let closeDrawMode, drawTools;
-function drawOnScreen() {
+function drawOnScreen(startLayer = null) {
   if (closeDrawMode) return;
   if (timelineTake && timelineTake.phase !== 'review') {
     toast('Finish recording before drawing.');
@@ -736,12 +926,23 @@ function drawOnScreen() {
   let canvasMode = 'pencil';
   const select = (label, entries) => h('select', { 'aria-label': label },
     ...entries.map(([value, text]) => h('option', { value }, text)));
-  const layer = select('Drawing layer', [['screen','Screen overlay'],['scene','3D scene']]);
+  const boardOn = WB.isOn(stageOf(scene, project, frame));
+  const layer = select('Drawing layer', [['screen','Screen overlay'],['scene','3D scene'], ...(boardOn ? [['board','Whiteboard']] : [])]);
+  if (boardOn) layer.value = startLayer === 'board' || startLayer == null ? 'board' : startLayer;
+  // whiteboard: how it builds (Blender's Build modes), and where Additive parts break
+  const buildMode = select('Build mode', WB.BUILD_MODES.map(([v, n]) => [v, n]));
+  buildMode.value = drawNew.buildMode || 'sequential';
+  buildMode.addEventListener('change', () => { drawNew.buildMode = buildMode.value; });
+  const breaks = [];
+  const newPart = h('button', { type: 'button', title: 'Additive: what you draw next is the next part (it draws on at its own cue)', onclick: () => { if (strokes.length && !breaks.includes(strokes.length)) breaks.push(strokes.length); toast(`Part ${breaks.length + 1}: draw the next part`, 2000); } }, 'New part');
+  const boardOnly = [h('label', {class:'draw-tool-field'}, 'Build mode', buildMode), newPart];
+  const showBoardOnly = () => { for (const el of boardOnly) el.hidden = layer.value !== 'board'; };
   const plate = select('Drawing background', plateOptions);
   plate.value = 'paper';
   const previewPlate = () => { draftPlate = DR.plateColour(plate.value) ? plate.value : null; drawDrawings(); };
   plate.addEventListener('change', previewPlate);
-  layer.addEventListener('change', () => { plate.value = layer.value === 'scene' ? 'off' : 'paper'; previewPlate(); });
+  layer.addEventListener('change', () => { plate.value = layer.value === 'screen' ? 'paper' : 'off'; plate.disabled = layer.value === 'board'; showBoardOnly(); previewPlate(); });
+  if (layer.value === 'board') { plate.value = 'off'; plate.disabled = true; }
   const colour = select('Ink colour', [['ink','Ink'],['mustard','Mustard']]);
   const exposure = h('input', { type: 'checkbox', checked: drawNew.buildOn });
   const buildFrames = h('input', {type:'number', min:1, max:600, step:1, value:drawNew.build,
@@ -793,7 +994,8 @@ function drawOnScreen() {
       h('label', {class:'draw-tool-field'}, 'Build', exposure),
       h('label', {class:'draw-tool-field'}, 'Reveal frames', buildFrames),
       buildPreview,
-      control('Noise',shake,'noise',n=>n+'%')),
+      control('Noise',shake,'noise',n=>n+'%'),
+      ...boardOnly),
     section('Placement', h('label',{class:'draw-tool-field'},'Layer',layer), h('label',{class:'draw-tool-field'},'Background',plate)),
     h('footer',{class:'draw-workspace-footer'},save));
   const resize = new ResizeObserver(redraw);
@@ -812,6 +1014,7 @@ function drawOnScreen() {
   resize.observe(cv);
   colour.addEventListener('change',redraw);
   tool('pencil');
+  showBoardOnly();
   previewPlate();
   redraw();
 
@@ -905,6 +1108,7 @@ function drawOnScreen() {
     history.push({ strokes: strokes.slice(), mode: canvasMode });
     if(mode !== 'erase') {
       current = [];
+      current.t0 = performance.now();
       current.shape = ['line','rectangle','ellipse'].includes(mode);
       strokes.push(current);
     }
@@ -923,6 +1127,7 @@ function drawOnScreen() {
       strokes.splice(0,strokes.length,...history.pop().strokes);
     }
     if (event === 'pointerup' && current && current.length > 1) mark(e);
+    if (current) current.t1 = performance.now();
     if (current && (event !== 'pointerup' || current.length < (canvasMode === 'fill' ? 3 : 2))) strokes.pop();
     if (current?.shape && current.every(([x,y]) => x === current[0][0] && y === current[0][1])) {
       if (strokes.at(-1) === current) strokes.pop();
@@ -953,6 +1158,29 @@ function drawOnScreen() {
       const inGap = !characterClips.some(clip => frame >= clip.start && frame < clip.end);
       const gapEnd = characterClips.find(clip => clip.start > frame)?.start ?? project.length;
       const until = inGap ? gapEnd : Math.min(project.length, frame + Math.max(build, Math.round(scene.fps * 2)));
+      if (layer.value === 'board') {
+        // frame points onto the board (a line that leaves the board breaks there); stays to the end of the shot
+        const b = WB.boardOf(project), w = cv.clientWidth, hh = cv.clientHeight, out = [], times = [], parts = [];
+        const draftOne = pts => canvasMode === 'pressure' ? DR.pressureOutline(pts, w, hh, +width.value * Math.max(w, hh) / 1920, +smoothing.value / 100) : pts.shape ? pts : DR.smoothStroke(pts, +smoothing.value / 100);
+        let inPart = 0, t00 = null;
+        strokes.forEach((src, k) => {
+          if (breaks.includes(k) && inPart) { parts.push(inPart); inPart = 0; }
+          const path = draftOne(src);
+          if (path.length < 2) return;
+          const t0 = src.t0 ?? performance.now(), t1 = src.t1 ?? t0 + 300;
+          t00 ??= t0;
+          let cur = [];
+          const flush = () => { if (cur.length > 1) { out.push(cur); times.push([+((t0 - t00) / 1000).toFixed(3), +Math.max(0.05, (t1 - t0) / 1000).toFixed(3)]); inPart++; } cur = []; };
+          for (const [x, y] of path) { const hit = wbStage.frameToBoard(b, x, y); if (hit) cur.push([hit.u, hit.v]); else flush(); }
+          flush();
+        });
+        if (inPart) parts.push(inPart);
+        if (!out.length) throw Error('Draw on the board itself: those lines missed it');
+        await dr({ action: 'draw', layer: 'board', colour: colour.value, fill: canvasMode !== 'pencil', strokes: out, times, parts: buildMode.value === 'additive' && parts.length > 1 ? parts : undefined,
+          build: exposure.checked ? Math.max(1, drawNew.build) : 0, buildOpts: { mode: buildMode.value }, noise: drawNew.noise, boil: drawNew.boil, brushWidth: +width.value });
+        if (cv.isConnected) { strokes.length = history.length = breaks.length = 0; showDrawing(); cv.focus({ preventScroll: true }); }
+        return;
+      }
       await dr({action:'draw',layer:layer.value,colour:colour.value,depth:1,until,fill:canvasMode !== 'pencil',plate:plate.value,
         build: Math.min(build, until - frame),noise:drawNew.noise,boil:drawNew.boil,
         brushWidth:+width.value,strokes:draftPaths(cv.clientWidth,cv.clientHeight)});
@@ -1032,11 +1260,12 @@ function drawingsPanel() {
   const noiseSet = o => { d.noise = noiseWas; drRun({ action: 'set', index: i, ...o }); };
   const selectedDrawing = h('div', {}, cards,
     h('fieldset', {}, h('legend', {}, 'Modifiers'),
-      modifier('build', 'Build', num('Build frames', 'build', d.build, 1, 600, 1, 'Frames to reveal the drawing')),
-      modifier('noise', 'Noise', noiseRow(d.noise, d.boil, noiseSet, noiseLive))),
+      modifier('build', 'Build', d.layer === 'board' ? null : num('Build frames', 'build', d.build, 1, 600, 1, 'Frames to reveal the drawing')),
+      modifier('noise', 'Noise', d.layer === 'board' ? null : noiseRow(d.noise, d.boil, noiseSet, noiseLive)),
+      d.layer === 'board' ? WBUI.modifierRows(wbCtx(), d, i) : null),
     grp('Where',
       h('label', { class: 'dr-f' }, 'Background', background),
-      sel('Layer', 'layer', [['screen', 'On the screen'], ['scene', 'In the 3D scene']], 'On the screen: over everything, like a 2D cutaway. In the 3D scene: stands in the world, so characters can pass in front of it.'),
+      sel('Layer', 'layer', [['screen', 'On the screen'], ['scene', 'In the 3D scene'], ['board', 'On the whiteboard']], 'On the screen: over everything, like a 2D cutaway. In the 3D scene: stands in the world, so characters can pass in front of it. On the whiteboard: drawn on the board (Whiteboard mode).'),
       sel('Colour', 'colour', [['ink', 'Ink'], ['mustard', 'Mustard']], 'Brand colours only'),
       num('Brush size', 'brushWidth', DR.brushWidth(d.brushWidth), 1, 64, 0.01, 'Pixels on a 1920 px reference frame'),
       num('Across %', 'x', d.x, -50, 150, 1, 'Centre, left to right across the frame', 100), num('Down %', 'y', d.y, -50, 150, 1, 'Centre, top to bottom', 100),
@@ -1879,6 +2108,7 @@ function webcamDialog(initialMode, cameraTemplate = null) {
     handClearance: () => handClearance?.unresolved.length ? 'Head clearance needs a less extreme pose' : handClearance?.limited.length ? 'Hands kept clear of head' : '',
     cameraTemplate, reopen: template => webcamDialog(template.setup.webcamMode || template.calibration?.mode || 'follow', template), seek: goto,
     poses: A2.poses, pushUndo, capturePose: capture,
+    gazeOverride: () => PAD.gazeOverride(), headOverride: () => PAD.headOverride(), gazeLock: on => PAD.gazeLock(on), followCam: on => PAD.followCam(on),
     motionCount: () => libraryRows().filter(r => r.category === 'motion' && r.kind === 'ds').length,
     stopPerformancePreview: libPreviewStop,
     browsePerformances: async () => {
@@ -1958,14 +2188,18 @@ function webcamDialog(initialMode, cameraTemplate = null) {
     },
     restorePreview: saved => { for (const id of Object.keys(preview)) delete preview[id]; Object.assign(preview, saved); apply(); },
     changed: () => { dirty = true; }, refresh: () => { apply(); drawTracks(); updateHud(); },
-    applyPose: (values, record) => {
+    applyPose: (values, record, { mouthLeadMs = 0 } = {}) => {
       if (playing && !webcamRecording) return;
+      // the mouth is read a camera frame plus the model's time late; in a take it is keyed that much earlier,
+      // so a fast vowel lands on the frame where it was spoken (never before the take starts)
+      const lead = Math.max(0, Math.round(mouthLeadMs / 1000 * (project.fps || scene.fps || 30)));
+      const mouthFrame = Math.max(timelineTake?.start ?? 0, frame - lead);
       const known = new Set(ids());
       const safe = limitHands({ ...valuesNow(), ...values, ...webcamMotionOverlay });
       for (const [id, v] of Object.entries({ ...values, ...safe.changed })) {
         if (!known.has(id) || !captureAllows(id) || !Number.isFinite(v)) continue;
         setValue(id, v, { record: false, now: false });
-        if (record && (!(webcamMotionOverlay && id in webcamMotionOverlay) || id in safe.changed)) { keyAt(id, v); delete preview[id]; dirty = true; }
+        if (record && (!(webcamMotionOverlay && id in webcamMotionOverlay) || id in safe.changed)) { keyAt(id, v, MOUTH_LEAD_IDS.has(id) ? mouthFrame : frame); delete preview[id]; dirty = true; }
       }
       apply(); if (record) scheduleTracks();
     },
@@ -2072,7 +2306,7 @@ const carCtx = () => ({
 // ---------------------------------------------------------------- menu bar
 const MENUS = [
   ['File', [['New scene', newShot, 'Ctrl+N'], ['New from template…', () => templateDialog(wfCtx())], ['New reel from a template…', () => reelPickerDialog()], ['Script to scene…', () => reelScriptDialog()], ['Open…', openShot, 'Ctrl+O'], ['Save', () => saveShot(false), 'Ctrl+S'], ['Save as…', () => saveShot(true), 'Ctrl+Shift+S'], ['Save version…', () => saveVersion(polCtx())], ['Versions…', () => versionsDialog(polCtx())], '-', ['Microphone settings…', () => setTab('audio','record')], ['Import audio to the timeline.', () => importTimelineAudio().catch(error => toast('Audio import: ' + error.message, 6500))], ['Replace main voice.', () => importAudio()], ['Remove scene audio', () => importAudio(null)], ['Babble voice (type a line)…', () => openBabble()], ['Import SVG drawing…', () => importSvg()], '-',
-    ['Render scene (all shots)', () => renderScene(), 'Ctrl+Shift+E'], ['Render this shot', () => render(), 'Ctrl+R'], ['Render this frame', () => render(true), 'Ctrl+Shift+R'], '-', ['Export GIF…', () => gifDialog()], ['Export Blender shot file…', exportBridge]]],
+    ['Render scene (all shots)', () => renderScene(), 'Ctrl+Shift+E'], ['Render this shot', () => render(), 'Ctrl+R'], ['Render this frame', () => render(true), 'Ctrl+Shift+R'], ['Export take (fast, from the 3D view)', () => exportTakeNow().catch(e => toast(e.message, 6500)), 'Ctrl+Alt+E'], '-', ['Export GIF…', () => gifDialog()], ['Export Blender shot file…', exportBridge]]],
   ['Shot', [['Storyboard sheet (PNG)', () => storyboard()], '-', ...STATUS.map(([id, n]) => [`Status: ${n}`, () => shotStatus(id)]), ['Split shot at the playhead', () => splitHere()], '-', ['Add shot after this one', () => addShot(false), 'Ctrl+T'], ['Duplicate this shot', () => addShot(true), 'Ctrl+Shift+T'], ['Name this shot…', () => labelShot()], ['Co-stars (more characters)…', () => castDialog()],
     '-', ['Move earlier', () => moveShot(-1), 'Alt+←'], ['Move later', () => moveShot(1), 'Alt+→'], '-', ['Previous shot', () => selectShot(Math.max(0, scene.active - 1)), 'PgUp'],
     ['Next shot', () => selectShot(Math.min(scene.shots.length - 1, scene.active + 1)), 'PgDn'], '-', ['Delete this shot', () => deleteShot()]]],
@@ -2093,7 +2327,7 @@ const MENUS = [
     ['Lip sync from the voice (this shot)', () => lipsyncFromAudio().catch(e => toast(e.message, 5000))], ['Lip sync from the voice (every shot)', () => lipsyncFromAudio({ all: true }).catch(e => toast(e.message, 5000))],
     ['Audio drives a control…', () => audioDriveDialog()], ['Mark beats from the audio', () => markBeats()],
     ['Retime shot…', () => { const x = prompt('Speed: below 1 is slower, above 1 is faster (e.g. 0.8 or 1.25). Keys after the playhead move.', '1'); if (x) retime(animCtx(), 1 / Number(x), frame); }], '-',
-    ['Playblast (viewport video)', () => playblast(animCtx()).catch(e => toast(e.message, 5000))], '-',
+    ['Playblast (viewport video)', () => playblast(animCtx()).catch(e => toast(e.message, 5000))], ['DualSense live (Pad workspace)', () => setTab('pad')], '-',
     ['IK drag on / off', () => toggleIk(), 'I'], ['Pin a hand or foot…', () => pinDialog()], ['Motion path…', () => pick2('Motion path', [...PATHS, ['', 'Off']], showPath)], ['Fix popping arcs on the path', () => fixArcs()], '-',
     ['Time warp…', () => warpDialog()], ['Moving hold from the playhead…', () => holdPrompt()], ['Euler filter (no 360° flips)', () => toast(`Euler filter: ${A2.eulerFilter(anim2Ctx()).fixed} flips unwound`)], '-',
     ['Add animation layer', () => newLayer()], ['Copy keys (this shot)', () => copyKeysNow(), 'Ctrl+Shift+C'], ['Paste keys at the playhead', () => { try { pasteKeysNow(); } catch (e) { toast(e.message); } }, 'Ctrl+Shift+V'],
@@ -2158,7 +2392,7 @@ function refreshQuickbar() { const q = $('#quickbar'); if (q) q.replaceChildren(
 function closeMenus() { document.querySelectorAll('#menubar .menu.open').forEach(m => { m.classList.remove('open'); m.querySelector('button').setAttribute('aria-expanded', 'false'); }); }
 
 // ---------------------------------------------------------------- side panel: workspaces, each with a section row (as in the 2D app)
-const TABS = [['pose', 'Pose'], ['face', 'Face'], ['animate', 'Animate'], ['camera', 'Camera'], ['stage', 'Stage'], ['library', 'Library'], ['carousel', 'Carousel'], ['render', 'Render'], ['materials', 'Materials'], ['audio', 'Audio'], ['music', 'Music'], ['draw', 'Draw']];
+const TABS = [['pose', 'Pose'], ['face', 'Face'], ['animate', 'Animate'], ['camera', 'Camera'], ['stage', 'Stage'], ['library', 'Library'], ['carousel', 'Carousel'], ['render', 'Render'], ['materials', 'Materials'], ['audio', 'Audio'], ['music', 'Music'], ['draw', 'Draw'], ['pad', 'Pad']];
 const sub = { face: 'expressions', animate: 'motions', camera: 'lens', stage: 'set', library: 'prop', render: 'output', audio: 'babble', music: 'easy' };
 const SUBS = {
   pose: () => shownParts().map(([id, n]) => [id, n]),
@@ -2171,6 +2405,7 @@ const SUBS = {
   materials: () => [],
   audio: () => [['record', 'Microphone & editing'], ['babble', 'Babble voice'], ['effects', 'Voice effects'], ['transcribe', 'Transcribe'], ['voice', 'Voice & lip sync'], ['music', 'Music & beats']],
   draw: () => [],
+  pad: () => [],
   music: () => MUS.VIEWS,
   render: () => [['output', 'Shot & output'], ['post', 'Look & finish'], ['blender', 'Blender, autosave & cache']],
 };
@@ -2229,7 +2464,7 @@ function control(id) {
     delete preview[id]; apply(); drawTracks();
   });
   const name = h('span', { class: 'name', title: 'Double-click to reset this control to rest' }, dot, timelineName('track:' + id, LABEL[id] || id));
-  name.addEventListener('dblclick', e => { e.preventDefault(); pushUndo('Reset ' + (LABEL[id] || id)); setValue(id, defaults(id)); drawTracks(); buildPanel(); });
+  name.addEventListener('dblclick', e => { e.preventDefault(); pushUndo('Reset ' + (LABEL[id] || id)); setValue(id, restValue(id)); drawTracks(); buildPanel(); });
   const row = h('label', { class: 'ctl', 'data-id': id, title: TIPS[id] || '' }, name, slider, num);
   return row;
 }
@@ -2250,8 +2485,8 @@ function buildPanel() {
     c.append(cols('two', [h('h3', {}, PARTS.find(p => p[0] === part)[1]), h('div', { class: 'ctl-grid' }, ...ids.map(control)),
       h('div', { class: 'row', style: 'margin-top:10px' },
         h('button', { onclick: () => keyGroup(ids), title: 'Set a key on every control of this part' }, 'Key this part'),
-        h('button', { onclick: () => { pushUndo(); for (const id of ids) setValue(id, defaults(id)); }, title: 'Back to rest for this part' }, 'Reset this part'),
-        h('button', { onclick: () => { pushUndo(); for (const id of BUNNY_IDS) setValue(id, defaults(id)); }, title: 'Back to rest for the whole body' }, 'Reset whole pose'),
+        h('button', { onclick: () => { pushUndo(); for (const id of ids) setValue(id, restValue(id)); }, title: 'Back to rest for this part' }, 'Reset this part'),
+        h('button', { onclick: () => { pushUndo(); for (const id of BUNNY_IDS) setValue(id, restValue(id)); }, title: 'Back to rest for the whole body' }, 'Reset whole pose'),
         h('button', { 'aria-pressed': String(ikOn), onclick: () => toggleIk(), title: 'Drag a hand or foot in the viewport; the arm or leg follows inside its joint limits (I)' }, 'IK drag'),
         h('button', { onclick: () => pinDialog(), title: 'Keep a hand or foot where it is while the body moves' }, 'Pin hand or foot…'),
         h('button', { 'aria-pressed': String(!!pathWhat), onclick: () => (pathWhat ? showPath(null) : pick2('Motion path', PATHS, showPath)), title: 'Show a motion path with a dot per frame; popping arcs are marked ×' }, 'Motion path')),
@@ -2288,6 +2523,8 @@ function buildPanel() {
     c.append(MUS.panel(s));
   } else if (tab === 'draw') {
     c.append(drawingsPanel());
+  } else if (tab === 'pad') {
+    c.append(PAD.padPanel());
   } else if (tab === 'animate') {
     if (s === 'motions') c.append(libraryBrowser(libCtx(), { cats: [['motion', 'Motions'], ['expression', 'Faces']], cat: ['motion', 'expression'].includes(libUi.cat) ? libUi.cat : 'motion', side: true }));
     else c.append(h('div', { class: 'ws three' }, ...shelves('animate:' + s).map(x => h('div', { class: 'col' }, x))));
@@ -2305,7 +2542,12 @@ function buildPanel() {
     } else if (s === 'presets') c.append(cameraPresetsPanel(presetCtx()));
     else c.append(h('div', { class: 'ws three' }, ...shelves('camera:' + s).map(x => h('div', { class: 'col' }, x))));
   } else if (tab === 'stage') {
-    if (s === 'set') c.append(setPanel(libCtx()));
+    if (s === 'set') {
+      // the two stage modes side by side in one row (horizontal rows over tall stacks), the set picker below
+      const pc = POD.podcastCard(podCtx()), wc = WBUI.card(wbCtx());
+      for (const el of [pc, wc]) el.style.cssText += ';flex:1 1 0;min-width:280px;border:1px solid rgba(31,31,29,.35);border-radius:6px;padding:8px 12px';
+      c.append(h('div', { class: 'mode-row', style: 'display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px' }, pc, wc), setPanel(libCtx()));
+    }
     if (s === 'light') c.append(lightPanel(libCtx()));
     else if (s === 'wardrobe') c.append(wardrobePanel(libCtx()));
     else if (s === 'items') c.append(itemsPanel(libCtx()));
@@ -4041,7 +4283,8 @@ function updateHud() {
     h('span', {}, `F${frame}`), ...(macroRec.on ? [h('span', { class: 'rule bad', title: 'Menu commands are being recorded' }, '● Recording macro')] : []), ...(fpsText() ? [h('span', {}, fpsText() + (parseInt(fpsText()) < 30 && heavy() ? ' · heavy: ' + heavy() : ''))] : []),
     ...(ruleLights && rules ? [
       h('span', { class: 'rule ' + (rules.clips.length ? 'bad' : 'ok'), title: rules.clips.length ? 'Inside the head: ' + rules.clips.join(', ') : 'Hands and arms clear of the head' }, rules.clips.length ? '✗ Arm in head' : '✓ No clip'),
-      h('span', { class: 'rule ' + (rules.belowFloor || rules.inAir ? 'bad' : 'ok'), title: `Lowest foot ${Math.round(rules.feet * 100)} cm from the floor` }, rules.belowFloor ? '✗ Feet in floor' : rules.inAir ? '✗ In the air' : '✓ Grounded'),
+      seatNow() ? h('span', { class: 'rule ok', title: 'Podcast mode: he sits on the chair seat, so his feet are off the floor on purpose' }, '✓ Seated')
+        : h('span', { class: 'rule ' + (rules.belowFloor || rules.inAir ? 'bad' : 'ok'), title: `Lowest foot ${Math.round(rules.feet * 100)} cm from the floor` }, rules.belowFloor ? '✗ Feet in floor' : rules.inAir ? '✗ In the air' : '✓ Grounded'),
       h('span', { class: 'rule ' + ((project.ink ?? 100) === 100 ? 'ok' : 'bad'), title: 'Line weight equals Bunny\'s everywhere' }, (project.ink ?? 100) === 100 ? '✓ Line weight' : `✗ Line ${project.ink}%`)] : []),
     ...(balanceOn && balanceNow ? [h('span', { class: 'rule ' + (balanceNow.balanced === false ? 'bad' : 'ok'), title: 'Centre of gravity over the feet' }, balanceNow.balanced == null ? 'Balance: off the floor' : balanceNow.balanced ? '✓ Balanced' : `✗ Off balance ${balanceNow.offCm} cm`)] : []),
     ...(editLayer >= 0 && project.layers?.[editLayer] ? [h('span', {}, 'Keying: ' + T().name)] : []), ...(ikOn ? [h('span', {}, 'IK drag')] : []),
@@ -4214,6 +4457,7 @@ function timelineRangeTools() {
     timelineIcon('markOut','Set Out at playhead (])',()=>commitTimelineRange(Math.min(frame,range.in),frame)),
     timelineIcon('loop','Loop marked range',()=>playTimelineRange(),{disabled:!open||!!timelineTake,'aria-pressed':String(open&&!!project.loopRangeOn)}),
     timelineIcon('export','Export marked range',()=>renderMarkedRange().catch(error=>toast(error.message,6500)),{disabled:!open||!!timelineTake}),
+    timelineIcon('take',open?'Export take: the marked range from the 3D view (fast, no Blender)':'Export take: this shot from the 3D view (fast, no Blender)',()=>exportTakeNow().catch(error=>toast(error.message,6500)),{disabled:!!timelineTake}),
     (() => {
       const drawer=h('details',{class:'tl-range-drawer',open:rangeDrawerOpen},
         h('summary',{class:'tl-icon',title:'Set exact In and Out times','aria-label':'Set exact In and Out times'},icon('settings'),
@@ -4305,8 +4549,8 @@ function buildTimelineTools() {
   const L = editLayer >= 0 ? project.layers?.[editLayer] : null;
   const lw = L && (() => { const w = h('input', { type: 'number', min: 0, max: 200, step: 5, value: Math.round((L.weight ?? 1) * 100), style: 'width:56px', title: 'How strongly this layer adds on top, in percent', 'aria-label': 'Layer weight percent' }); w.addEventListener('change', () => { pushUndo('Layer weight'); L.weight = Math.max(0, Math.min(2, Number(w.value) / 100)); dirty = true; apply(); }); return w; })();
   const advancedRow=h('div', { class: 'tl-row' },
-      g('Play', ib('start', 'First frame (Home)', () => goto(0)), ib('prevkey', 'Previous key (↑ or ;)', () => stepKey(-1)), ib('prev', 'Previous frame (← or ,)', () => goto(frame - 1)), ib(playing ? 'pause' : 'play', 'Play / pause (Space)', togglePlay, 'play-btn'),
-        ib('next', 'Next frame (→ or .)', () => goto(frame + 1)), ib('nextkey', 'Next key (↓ or \')', () => stepKey(1)), ib('end', 'Last frame (End)', () => goto(project.length - 1)),
+      g('Play', ib('start', 'First frame (Home)', () => gotoAndShow(0)), ib('prevkey', 'Previous key (↑ or ;)', () => stepKey(-1)), ib('prev', 'Previous frame (← or ,)', () => gotoAndShow(frame - 1)), ib(playing ? 'pause' : 'play', 'Play / pause (Space)', togglePlay, 'play-btn'),
+        ib('next', 'Next frame (→ or .)', () => gotoAndShow(frame + 1)), ib('nextkey', 'Next key (↓ or \')', () => stepKey(1)), ib('end', 'Last frame (End)', () => gotoAndShow(project.length - 1)),
         ib('loop', 'Loop playback (L)', () => { loopPlay = !loopPlay; buildTimelineTools(); toast(loopPlay ? 'Playback loops' : 'Playback stops at the end'); }, 'loop-btn', loopPlay)),
       g('Time', time, h('span', { class: 'of tl-duration', title: 'Scene length' }, '/ ' + timelineTime(sceneFrames() / scene.fps, 2))),
       g('Length', box, lenFrames, h('span', { class: 'of' }, 'f'), lenSecs, h('span', { class: 'of' }, 's')),
@@ -4396,12 +4640,29 @@ function bindTimelineScrub(box) {
     const keyFrames = visibleKeyFrames(box);
     const marking=e.shiftKey&&!!lane.closest('.ruler');
     const anchor=marking?scrubFrameAt(e.clientX,lane,pxPerFrame(),keyFrames):null;
-    let x = e.clientX, pending = null, lastFrame = null;
+    let x = e.clientX, pending = null, lastFrame = null, edgeTicket = null, edgeSince = 0;
+    // dragged past either end of the visible lane: scroll the view so the playhead follows it,
+    // down to frame 0 at the start (it never runs into the track names)
+    const edge = () => {
+      edgeTicket = null;
+      const r = box.getBoundingClientRect(), from = r.left + trackNameWidth(), to = r.left + box.clientWidth;
+      const out = x < from ? from - x : x > to - 12 ? x - to + 12 : 0;
+      if (!out) { edgeSince = 0; return; }
+      // speeds up the longer it is held, so a long take gets back to the start in about a second
+      const now = performance.now(); if (!edgeSince) edgeSince = now;
+      const dx = Math.sign(x - from) * Math.min(80 + box.scrollWidth / 25, (8 + out / 2) * (1 + (now - edgeSince) / 150));
+      const before = box.scrollLeft;
+      box.scrollLeft = Math.max(0, before + dx);
+      if (box.scrollLeft !== before) { lastFrame = null; seek(); drawPlayhead(); }
+      edgeTicket = w.requestAnimationFrame(edge);
+    };
     const seek = () => {
       pending = null;
       const ruler = box.querySelector('.ruler .lane');
       if (!ruler) return;
-      const f = scrubFrameAt(x, ruler, pxPerFrame(), keyFrames);
+      // only frames in the visible lane count, so the playhead rides its edge, never the names
+      const ppf = pxPerFrame(), firstSeen = Math.ceil(box.scrollLeft / ppf), lastSeen = Math.floor((box.scrollLeft + box.clientWidth - trackNameWidth() - 1) / ppf);
+      const f = Math.max(Math.min(firstSeen, project.length - 1), Math.min(lastSeen, scrubFrameAt(x, ruler, ppf, keyFrames)));
       if (f === lastFrame) return;
       lastFrame = f;
       if(marking){
@@ -4417,6 +4678,7 @@ function bindTimelineScrub(box) {
       if (ev.pointerId !== id) return;
       x = ev.clientX;
       if (pending === null) pending = w.requestAnimationFrame(seek);
+      if (edgeTicket === null) edgeTicket = w.requestAnimationFrame(edge);
     };
     const finish = ev => {
       if (ev.pointerId != null && ev.pointerId !== id) return;
@@ -4426,6 +4688,7 @@ function bindTimelineScrub(box) {
       box.removeEventListener('lostpointercapture', finish);
       w.removeEventListener('blur', finish);
       if (pending !== null) w.cancelAnimationFrame(pending);
+      if (edgeTicket !== null) { w.cancelAnimationFrame(edgeTicket); edgeTicket = 0; }
       if (ev.type === 'pointerup') { x = ev.clientX; seek(); }
       if (box.hasPointerCapture(id)) box.releasePointerCapture(id);
       if(marking&&ev.type==='pointerup'&&lastFrame!==null&&lastFrame!==anchor)
@@ -4994,9 +5257,30 @@ function keyEl(id,k,ppf,owner=T()) {
   return el;
 }
 
+// The playhead lives in the scrolled lanes, so frames scrolled out of view sit under the sticky
+// track names. Cut it at the lane's visible start: it never draws over the names or the divider.
+function clipPlayhead(ph, x) {
+  const box = $('#tracks');
+  const cut = (box ? box.scrollLeft : 0) + trackNameWidth() - (x - 1);
+  ph.style.visibility = cut >= 2 ? 'hidden' : '';
+  ph.style.clipPath = cut > -6 ? `inset(0 -8px 0 ${Math.max(0, cut)}px)` : '';
+}
+// Jump the playhead and bring the view with it at once: Home scrolls back to the very start.
+function gotoAndShow(f) {
+  goto(f);
+  const box = $('#tracks');
+  if (!box) return;
+  const before = box.scrollLeft;
+  if (frame === 0) box.scrollLeft = 0; else centreOn(frame);
+  if (box.scrollLeft !== before) drawTracks(); else drawPlayhead();
+}
 function drawPlayhead() {
   const ph = $('#playhead');
-  if (ph) ph.style.left = `${trackNameWidth() + (voiceCursor == null ? frame : voiceCursorTime() * project.fps) * pxPerFrame()}px`;
+  if (ph) {
+    const at = Math.max(0, voiceCursor == null ? frame : voiceCursorTime() * project.fps), x = trackNameWidth() + at * pxPerFrame();
+    ph.style.left = `${x}px`;
+    clipPlayhead(ph, x);
+  }
   const box = $('#frame-box');
   if (box && box.ownerDocument.activeElement !== box) box.value = frame;
   const time = $('#timeline-time');
@@ -5125,6 +5409,7 @@ function musicLane(ppf) {
 }
 let last = 0, loopPlay = true;
 function togglePlay() {
+  if (takeRunning()) return;   // a take is exporting: the playhead belongs to it
   MUS.stopScorePreview();
   if(playing && timelineTake?.phase==='recording'){finishTimelineTake().catch(e=>toast(e.message,6000));return;}
   playing = !playing;
@@ -5175,7 +5460,13 @@ async function exportBridge() {
 }
 const ALL_IDS = () => BUNNY_IDS.concat(FACE_IDS, CAM_IDS);
 const character = () => scene.character || 'bunny';
-const bridge = s => toBridgeShot(s, ALL_IDS(), data.face.faces, character(), stageOf(scene, s), materialsOf(scene, s));
+const bridge = s => seatBridge(s, toBridgeShot(s, ALL_IDS(), data.face.faces, character(), stageOf(scene, s), materialsOf(scene, s)));
+// podcast mode: every rendered frame of a seated shot keeps him on the cushion, whatever keys a motion left
+function seatBridge(s, b) {
+  const seat = POD.seatOf(scene, s, data?.species_scale || 1);
+  if (seat && Array.isArray(b?.frames)) b.frames = b.frames.map(v => seatClamp(v, seat));
+  return b;
+}
 // a shot that cuts between locations renders as one part per location: every part carries the whole
 // shot (so keys, items, co-stars and audio stay in step) and Blender renders only its frame range
 // A long render is also cut into about four chunks (renderPieces in project.js): each chunk is its own
@@ -5253,6 +5544,38 @@ async function pickRenderRoot(what = 'Render') {
     showFree();
   });
 }
+// Export take: the marked range (else the whole shot) from the 3D view to MP4 + WAV, no Blender (take-export.js)
+async function exportTakeNow({ from = null, to = null, width = null, height = null, record = false, range: given = null, mic = null } = {}) {
+  if (timelineTake) throw Error('Apply or discard the pending take before exporting.');
+  if (playing) togglePlay();
+  const fps = project.fps, range = given ? given : from != null || to != null
+    ? { in: Math.round((from ?? 0) * fps), out: Math.min(project.length - 1, to != null ? Math.round(to * fps) - 1 : project.length - 1) }
+    : timelineRange();
+  const name = filePath?.split(/[\\/]/).pop().replace(/\.ds3d$/i, '') || scene.name;
+  return exportTake({ h, api, toast, view: () => view, scene: () => scene, project: () => project, range: timelineRange, goto, frame: () => frame, sceneStart,
+    setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null, mode: () => stageOf(scene, project, frame).mode || '' }, { range, width, height, record, mic });
+}
+// DualSense live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
+PAD.initPad({ h, toast, scene: () => scene, project: () => project, whiteboard: a => whiteboardNow(a), faces: () => data.face.faces, frame: () => frame, playing: () => playing,
+  togglePlay: () => togglePlay(), refresh: () => { apply(); drawTracks(); }, label: id => LABEL[id] || id,
+  faceThumb: i => faceThumb(data, i), picture: row => libPicture(h, row), motionPicker: (rows, opts) => motionPicker(h, rows, opts),
+  camNow: home => Object.fromEntries(['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'].map(k => [k, home ? valueAt(project, 'cam.' + k, 0) : current('cam.' + k)])),
+  snapshot: () => JSON.parse(JSON.stringify(T().tracks)),
+  base: (id, snap) => (webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : snap ? valueAt({ ...T(), tracks: snap }, id, frame) : valueAt(project, id, frame)),
+  limits: id => { const r = range(id); return [r[0], r[1]]; },   // seated in podcast mode: range() holds legs and seat height
+  key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
+  dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
+  hud: show => document.body.classList.toggle('pad-rec', !show), api,
+  saveTake: (range, mic) => exportTakeNow({ range, record: true, mic }),
+  // live mic for Pad recordings: the same recorder as the Voice panel, started while the timeline plays
+  mic: () => { voicePanel(); return voiceRecorder.live; },
+  micPrepare: () => { voicePanel(); return voiceRecorder.prepare(); },
+  micCancel: () => voiceRecorder.finish().catch(() => {}),
+  micStart: f => { voicePanel(); return voiceRecorder.begin({ whilePlaying: true, offsetSeconds: (sceneStart() + f) / scene.fps, baseVoicePath: null, timelineLayer: true }); },
+  // the voice layer joins the take's own undo step, so one Ctrl+Z removes the moves and the voice together
+  micStop: async () => { const take = await voiceRecorder.finish(); if (take) { appendAudioLayer(take.path, { offset: take.offset, seconds: take.seconds, kind: 'voice' }); drawTracks(); } return take; }, chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, restValue(id)); drawTracks(); }, liveLook: (cam, f) => liveLook(cam, f),
+  pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
+  useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
   if (!project.webcamLoop || timelineTake) throw Error('Mark In and Out before exporting a range.');
   const shot=project, owner=scene, bounds=timelineRange(), index=scene.active;
@@ -5263,7 +5586,7 @@ async function renderMarkedRange() {
   if(scene!==owner||project!==shot)return;
   const name=filePath?.split(/[\\/]/).pop().replace(/\.ds3d$/i,'') || scene.name;
   const r=await api('render',{name,code:project.code+'-range-'+bounds.in+'-'+bounds.out,
-    shot:bridge(shot),range:bounds,fps:scene.fps,...frameSize([shot]),post,
+    shot:await boardForRender(shot, bridge(shot)),range:bounds,fps:scene.fps,...frameSize([shot]),post,
     audio:shot.audio?.path || null, sceneAudio:scene.audio?.path || null, ...rootReq()});
   toast(r.message || 'Range export started');pollRender();
 }
@@ -5275,6 +5598,8 @@ async function render(still = false, preview = false, stillFrame = null, previz 
   try {
     const post = still ? null : await buildPost([scene.active], false);
     const one = previz ? { ...bridge(project), previz: true } : bridge(project);
+    if (!still) await boardForRender(project, one);
+    else if (one.board) { const b = WB.boardOf(project), [W, H] = WB.texSize(b), F = stillFrame ?? frame, r = await api('write-file', { path: `${await renderRootNow()}/${safeName(scene.name)}/work/board/still_${one.board.key}_${F}.png`, data: pngOf(W, H, g => WB.paintBoard(g, W, H, project, F, project.fps || scene.fps)) }); one.board.images = [{ i: 1, path: r.path, start: 0, length: project.length }]; }
     if (still) one.stage = stageOf(scene, project, stillFrame ?? frame);   // a still shows the location of its frame
     const parts = still ? [] : renderParts(project, { code: project.code, audio: null, shot: one });
     const r = parts.length > 1
@@ -5292,7 +5617,9 @@ async function renderScene(preview = false, checked = false, previz = false) {
   scene.name = $('#shot-name').value || scene.name;
   try {
     const chunk = chunkSize(scene.shots.reduce((n, s) => n + s.length, 0), scene.fps);   // about four chunks over the whole scene
-    const shots = scene.shots.flatMap(s => renderParts(s, { code: s.code, audio: s.audio?.path || null, shot: previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s)) }, scene, chunk));
+    const bridged = [];
+    for (const s of scene.shots) bridged.push(await boardForRender(s, previz ? { ...bridge(bindShot(scene, s)), previz: true } : bridge(bindShot(scene, s))));
+    const shots = scene.shots.flatMap((s, i) => renderParts(s, { code: s.code, audio: s.audio?.path || null, shot: bridged[i] }, scene, chunk));
     const post = await buildPost(scene.shots.map((_, i) => i), true);
     const r = await api('render-scene', { name: scene.name, fps: scene.fps, ...frameSize(scene.shots), audio: scene.audio?.path || null, preview, shots, post, ...rootReq() });
     toast(r.message || 'Scene render started');
@@ -5503,8 +5830,8 @@ function keyHandler(e) {
     if (c && !e.shiftKey && lk === 'v' && lastCopy === 'keys' && keyClip?.length) { e.preventDefault(); pasteSelectedKeys(); return; }
     if (!c && !e.altKey && (k === ';' || k === 'ArrowUp')) { e.preventDefault(); stepKey(-1); return; }
     if (!c && !e.altKey && (k === "'" || k === 'ArrowDown')) { e.preventDefault(); stepKey(1); return; }
-    if (!c && k === ',') { goto(frame - 1); return; }
-    if (!c && k === '.') { goto(frame + 1); return; }
+    if (!c && k === ',') { gotoAndShow(frame - 1); return; }
+    if (!c && k === '.') { gotoAndShow(frame + 1); return; }
     if (!c && k === '\\') { setZoom(1); return; }
     if (c && (k === '=' || k === '+' || k === '-') && inTl) { e.preventDefault(); setZoom(tlZoom * (k === '-' ? 1 / 1.5 : 1.5)); return; }
     if (!c && !e.shiftKey && !e.altKey && /^[1-9]$/.test(k) && TABS[Number(k) - 1]) { setTab(TABS[Number(k) - 1][0]); return; }
@@ -5544,10 +5871,10 @@ function keyHandler(e) {
     else if (k === 'PageUp') { e.preventDefault(); selectShot(Math.max(0, scene.active - 1)); }
     else if (k === 'PageDown') { e.preventDefault(); selectShot(Math.min(scene.shots.length - 1, scene.active + 1)); }
     else if (k === ' ') { e.preventDefault(); togglePlay(); }
-    else if (k === 'ArrowLeft') goto(frame - 1);
-    else if (k === 'ArrowRight') goto(frame + 1);
-    else if (k === 'Home') goto(0);
-    else if (k === 'End') goto(project.length - 1);
+    else if (k === 'ArrowLeft') gotoAndShow(frame - 1);
+    else if (k === 'ArrowRight') gotoAndShow(frame + 1);
+    else if (k === 'Home') gotoAndShow(0);
+    else if (k === 'End') gotoAndShow(project.length - 1);
     else if (k.toLowerCase() === 'k') e.shiftKey ? keyGroup(CAM_IDS) : keyGroup(BUNNY_IDS.concat(FACE_IDS));
     else if (k === 'Delete' || k === 'Backspace') deleteSelected();
     else if (k.toLowerCase() === 'f') frameBunny();
@@ -5574,6 +5901,7 @@ function loop() {
     view.setEarMotion(idleOf(project).earWeight, t / 1000, project.uid + ':live');
     if (was !== previewIdleSignature || view.earsMoving()) { view.pose(vals); syncCostars(); }
   }
+  if (!takeRunning()) { const was = JSON.stringify([PAD.liveCam(), PAD.liveBody()]); PAD.padTick(t); if (!playing && JSON.stringify([PAD.liveCam(), PAD.liveBody()]) !== was) apply(); }
   const drew = view.renderIfChanged(alwaysRedraw);
   if (drew) perf('3D view', performance.now() - t);
   publishObs(view, t);
@@ -5591,6 +5919,7 @@ function loop() {
   BUNNY_IDS = PARTS.flatMap(p => p[2]);
   stage = new ST.Stage(view, stageCtx());
   drawStage = new DrawingStage(view);
+  wbStage = new WhiteboardStage(view, stage);
   buildMenu(); buildTabs(); buildRail(); buildCanvasTop(); bindViewport(); bindKeys(); bindTimelineWheel(); bindCameraPresets(presetCtx());
   DOCK.init({ icon, resized: () => { layout(); drawTracks(); }, toast, busy: () => playing || !!stage?.busy(), popOut: () => popOut(wfCtx()), pointerdownIn });
   // "group": frames the lead and every co-star together
@@ -5612,6 +5941,7 @@ function loop() {
   if (scene.audio?.path) loadAudio(api, scene.audio.path).then(drawTracks).catch(() => {});
   window.ds3dLibraryExtra = () => EXTRA.map(({ ask, def, ...r }) => r);
   window.ds3d = {
+    audioLayers: () => (scene.soundtracks || []).map(({ kind, path, offset, seconds }) => ({ kind, path, offset, seconds })),
     get project() { return project; }, get scene() { return scene; }, set scene(s) { useScene(migrate(s)); }, goto, setValue, keyGroup, view, get frame() { return frame; }, get stage3d() { return stage; },
     // MCP surface (called by the desktop host)
     controls: () => [...BUNNY_IDS, ...FACE_IDS, ...CAM_IDS].map(id => {
@@ -5705,11 +6035,23 @@ function loop() {
       return r;
     },
     location: a => locationAct(a),
+    podcast: a => podcastNow(a || {}),
+    // whiteboard mode (whiteboard-ui.js act)
+    whiteboard: a => whiteboardNow(a || {}),
+    // checks for tests and Claude: the live board picture (ink pixels, a picture key), the render's pictures, the laser dot
+    whiteboardInk: () => { apply(); const c = wbStage.canvas, a = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] < 90) n++; return n; },
+    whiteboardPicture: () => { apply(); const c = wbStage.canvas, a = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let h1 = 7; for (let i = 0; i < a.length; i += 97) h1 = (h1 * 31 + a[i]) % 1000000007; return h1; },
+    whiteboardRuns: () => { const runs = WB.boardRuns(project, project.length, project.fps); return { pictures: new Set(runs.map(r => r.sig)).size, runs: runs.length, covered: runs.reduce((n, r) => n + r.length, 0) }; },
+    whiteboardDot: () => { apply(); const d = wbStage.dot; return { onBoard: !!d.visible, at: d.visible ? d.position.toArray().map(v => +v.toFixed(3)) : null }; },
+    importAsset: a => importAssetNow(a || {}),
+    exportTake: a => exportTakeNow(a || {}),
+    padTab: key => { const r = setTab('pad'); if (key) PAD.padInspect(key); return r; },
+    padState: () => ({ connected: PAD.padConnected()?.id || null, live: PAD.liveCam(), recording: PAD.padRecording(), mapping: PAD.padOf(scene) }),
     undoStats: () => ({ ...hist.sizes(), bytes: hist.bytes(), changeLog: claude.list().length }),
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
     renderPartsPreview: () => renderParts(project, { code: project.code, audio: null, shot: bridge(project) }).map(x => ({ code: x.code, range: x.range || null, set: x.shot.stage?.set || null, frames: x.shot.frames.length })),
     setStage(patch, shotOnly) {
-      const bad = Object.keys(patch).filter(k => !['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet', 'teethEnabled'].includes(k));
+      const bad = Object.keys(patch).filter(k => !['set', 'setProps', 'time', 'sky', 'shadows', 'halftone', 'lighting', 'inks', 'outfit', 'accessories', 'mouthSet', 'teethEnabled', 'room'].includes(k));
       if (bad.length) throw Error('Unknown stage keys: ' + bad.join(', '));
       const r = setStage(libCtx(), patch, !!shotOnly);
       if (tab === 'library') buildPanel();

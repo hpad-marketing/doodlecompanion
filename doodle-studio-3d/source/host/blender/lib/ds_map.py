@@ -196,7 +196,7 @@ def apply_pose(arm, controls, values, S, settings=None, face_bone='face'):
             f['brow_'+side] = face_layout.brow_value(float(values.get('brow'+side.upper(), 2)), f['expression'], arm)
         f['mouth_open'] = max(-1.0, min(1.0, float(values.get('mouthOpen', -1))))
         f['mouth_teeth'] = int(float(values.get('mouthTeeth', 0)) >= .5)
-        f['mouth_act'] = max(0, min(7, int(round(float(values.get('mouthAct', 0))))))
+        f['mouth_act'] = max(0, min(9, int(round(float(values.get('mouthAct', 0))))))
         f['mouth_width'] = max(.45, min(1.65, float(values.get('mouthWidth', 1))))
         if f['mouth_open'] < 0 and f['speech_mouth'] in (1, 7):
             f['mouth_open'] = 0.0

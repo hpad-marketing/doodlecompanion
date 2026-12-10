@@ -258,3 +258,105 @@ dialog::backdrop{background:rgba(31,31,29,.45)}
 #render-progress .rp-track{height:8px;margin:6px 0 4px;border:2px solid var(--fg,#1F1F1D);border-radius:6px;overflow:hidden}
 #render-progress .rp-fill{height:100%;width:0;background:var(--fg,#1F1F1D);transition:width .6s ease}
 #render-progress .rp-detail{white-space:normal}
+
+/* DualSense live: mode chip outside the frame, panel in rows, every slot a picture (brand colours only) */
+body.pad-rec #hud{visibility:hidden}
+.pad-chip{display:inline-flex;align-items:center;min-height:30px;background:#1F1F1D;color:#E0A64B;font:800 12px system-ui;padding:0 9px;border-radius:2px;white-space:nowrap}
+.pad-chip.rec{background:#E0A64B;color:#1F1F1D;outline:2px solid #1F1F1D;outline-offset:-2px}
+.pad-dialog{max-width:min(1100px,94vw);width:1100px;background:var(--bg);color:var(--fg);border:var(--line)}
+.pad-pop{max-width:min(980px,92vw);width:980px;max-height:86vh;background:var(--bg);color:var(--fg);border:var(--line)}
+.pad-row{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
+.pad-status{font-weight:800;font-size:13px;padding:4px 8px;border:var(--line);border-radius:2px}
+.pad-status.on{background:var(--fg);color:var(--bg)}
+.pad-slot{display:flex;flex-direction:column;align-items:center;gap:4px;width:150px;padding:6px;border:var(--line);border-radius:2px}
+.pad-key{font:900 16px system-ui}
+.pad-pic{width:132px;height:106px;padding:2px;display:grid;place-items:center;overflow:hidden}
+.pad-pic img,.pad-pic video,.pad-pic canvas{max-width:100%;max-height:100%;display:block}
+.pad-name{font-size:12px;font-weight:700;text-align:center;min-height:2.4em}
+.pad-clear{min-height:24px;font-size:12px}
+.pad-axis{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0}
+.pad-axis>b{min-width:9.5em}
+.pad-faces{max-height:64vh;overflow:auto}
+.dock-title .pad-chip{min-height:20px;margin:0 6px 0 auto;font-size:11px}
+.dock-title .pad-chip:not([style*="none"]) + .dock-btns{margin-left:0}
+.pad-recbtn{min-height:20px;margin:0 6px 0 auto;padding:0 10px;font:800 11px system-ui;background:#1F1F1D;color:#F3D08E;border:1px solid #1F1F1D;border-radius:2px;white-space:nowrap;cursor:pointer}
+.pad-recbtn.on{background:#F3D08E;color:#1F1F1D;animation:pad-blink 1s steps(2) infinite}
+@keyframes pad-blink{50%{box-shadow:inset 0 0 0 2px #1F1F1D}}
+.dock-title .pad-recbtn + .pad-chip{margin-left:0}
+.pad-folder{padding:4px 8px;border:1px solid #1F1F1D;border-radius:2px;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dock-title .pad-recbtn + .dock-btns{margin-left:0}
+.pad-dialog .hint.warn{color:#1F1F1D;font-weight:700}
+
+/* Pad workspace: controller picture + inline settings, no pop-ups, no page scroll */
+.pad-panel{display:flex;flex-direction:column;gap:10px;height:100%;min-height:0}
+.pad-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid color-mix(in srgb,#1F1F1D 30%,transparent)}
+.pad-bar-item{display:inline-flex;align-items:center;gap:8px}
+.pad-bar .pad-mini:last-child{margin-left:auto}
+.pad-check{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.pad-range{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.pad-range input{width:110px}
+.pad-main{display:grid;grid-template-columns:minmax(330px,400px) 1fr;gap:16px;min-height:0;flex:1}
+.pad-ctl{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(4,auto);gap:5px;align-content:start;align-self:start;padding:10px 12px;border:2px solid #1F1F1D;border-radius:28px 28px 60px 60px;background:color-mix(in srgb,#F3D08E 35%,transparent)}
+.pad-b{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-height:34px;min-width:0;padding:3px 4px;border:1.5px solid #1F1F1D;border-radius:8px;background:transparent;color:#1F1F1D;cursor:pointer;overflow:hidden;font:600 10px system-ui}
+.pad-b b{font:800 12px system-ui;line-height:1.1}
+.pad-b span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}
+.pad-b img{width:22px;height:18px;object-fit:contain}
+.pad-b[aria-pressed=true]{background:#1F1F1D;color:#E0A64B}
+.pad-b[aria-pressed=true] img{filter:invert(1) sepia(1) saturate(3) hue-rotate(5deg)}
+.pad-b:hover{box-shadow:inset 0 0 0 2px #1F1F1D}
+.pad-b.l2{grid-area:1/1/2/2}.pad-b.l1{grid-area:1/2/2/3}.pad-b.r1{grid-area:1/7/2/8}.pad-b.r2{grid-area:1/8/2/9}
+.pad-b.dpad{grid-area:2/1/4/3;border-radius:12px}.pad-b.create{grid-area:1/3/2/4}.pad-b.touch{grid-area:1/4/3/6;border-radius:10px}.pad-b.options{grid-area:1/6/2/7}
+.pad-b.tri{grid-area:2/7/3/8;border-radius:50%}.pad-b.cir{grid-area:2/8/3/9;border-radius:50%}.pad-b.sqr{grid-area:3/7/4/8;border-radius:50%}.pad-b.crs{grid-area:3/8/4/9;border-radius:50%}
+.pad-b.ls{grid-area:4/1/5/4;border-radius:22px}.pad-b.ps{grid-area:3/4/5/6;border-radius:22px}.pad-b.rs{grid-area:4/6/5/9;border-radius:22px}
+.pad-insp{display:flex;flex-direction:column;gap:8px;min-width:0;overflow:auto;padding-right:4px}
+.pad-insp-head{display:flex;align-items:baseline;gap:10px}
+.pad-insp-head b{font:800 16px system-ui}
+.pad-strip{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scroll-snap-type:x proximity}
+.pad-strip button{flex:none;width:78px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px;border:1.5px solid #1F1F1D;border-radius:8px;background:transparent;font:600 10px system-ui;scroll-snap-align:start}
+.pad-strip button img{width:64px;height:52px;object-fit:contain}
+.pad-strip button span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pad-strip button[aria-pressed=true]{background:#1F1F1D;color:#E0A64B}
+.pad-strip button[aria-pressed=true] img{filter:invert(1) sepia(1) saturate(3) hue-rotate(5deg)}
+.pad-none{display:grid;place-items:center;width:64px;height:52px;font:800 20px system-ui}
+.pad-motions .libx-grid{max-height:170px}
+.pad-axis{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+.pad-axis b{width:8.5em;flex:none}
+.pad-axis select{width:12em}
+.pad-axis input[type=number]{width:4.6em}
+.pad-dir{font-weight:800}
+.pad-mini{min-height:26px;padding:0 9px;font-size:12px}
+
+.pad-b.create b,.pad-b.options b{font-size:10px}
+.pad-b.l1 img,.pad-b.l2 img,.pad-b.r1 img,.pad-b.r2 img{width:20px;height:14px}
+.pad-dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.pad-insp .pad-axis{min-height:30px}
+.pad-insp .pad-axis select,.pad-insp .pad-axis input,.pad-insp .pad-mini,.pad-insp .chips button{min-height:28px;height:28px;padding-top:0;padding-bottom:0}
+.pad-insp .pad-axis b{width:7.5em;font-size:13px}
+.pad-insp .pad-axis select{width:11em}
+.pad-insp .pad-row{gap:8px}
+.pad-insp-head{flex-wrap:wrap}
+.pad-insp-head .chips{margin-left:4px}
+.pad-insp{gap:6px}.pad-insp .pad-axis{min-height:28px}
+.pad-ctl{position:relative;border:0;background:transparent;padding:10px 20px 34px}
+.pad-outline{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.pad-outline path{fill:none;stroke:#1F1F1D;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.pad-outline path:first-child{fill:color-mix(in srgb,#F3D08E 40%,transparent)}
+.pad-ctl .pad-b{position:relative;z-index:1;background:color-mix(in srgb,#E0A64B 70%,#F3D08E)}
+.pad-ctl .pad-b[aria-pressed=true]{background:#1F1F1D}
+.pad-tiny{font-size:9px;opacity:.85}
+/* Pad: mic button with a live level, and the mic inspector meter */
+.pad-mic{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;font:inherit;cursor:pointer;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pad-mic[aria-pressed=true]{border-color:#E0A64B;box-shadow:inset 0 0 0 1px #E0A64B}
+.pad-meter{display:inline-block;width:46px;height:6px;border-radius:3px;background:rgba(31,31,29,.22);overflow:hidden;flex:none}
+.pad-meter.big{width:180px;height:10px;border-radius:5px}
+.pad-meter i{display:block;height:100%;width:0;background:#E0A64B;transition:width 60ms linear}
+.pad-meter i.hot{background:#d2452f}
+.pad-db{min-width:9ch;font-variant-numeric:tabular-nums}
+.pad-mic-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pad-mic[aria-pressed=true] .pad-meter{background:rgba(243,208,142,.3)}
+
+/* Podcast mode card: room shape sliders and My assets */
+.room-shape .row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.room-shape h4, .my-assets h4 { margin: 10px 0 4px; }
+.room-slider { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.room-slider output { min-width: 4.2em; font-variant-numeric: tabular-nums; }

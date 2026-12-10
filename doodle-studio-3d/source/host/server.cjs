@@ -28,7 +28,7 @@ async function serveRef(req, res, name) {
   fs.createReadStream(file, { start: a, end: b }).pipe(res);
 }
 
-module.exports = function start({ root, port = 54190, api = {}, mcp = null, statics = {} }) {
+module.exports = function start({ root, port = 54190, api = {}, mcp = null, statics = {}, takeFrame = null }) {
   const obsSession = require('node:crypto').randomUUID();
   let obsFrame = null, obsVersion = 0;
   const server = http.createServer(async (req, res) => {
@@ -73,6 +73,15 @@ module.exports = function start({ root, port = 54190, api = {}, mcp = null, stat
         obsFrame = { bytes, time: Date.now(), version: obsSession + '-' + (++obsVersion) };
         res.writeHead(204, headers); return res.end();
       }
+      // Export take: one raw RGBA frame per POST from the editor (same origin only)
+      if (url.pathname === '/take-frame' && takeFrame) {
+        if (req.method !== 'POST' || (req.headers.origin && req.headers.origin !== `http://127.0.0.1:${port}`) || req.headers['x-ds3d-take'] !== '1') { res.writeHead(403); return res.end(); }
+        const chunks = []; let size = 0;
+        for await (const chunk of req) { size += chunk.length; if (size > 64 * 1024 * 1024) { res.writeHead(413, { connection: 'close' }); return res.end(); } chunks.push(chunk); }
+        try { await takeFrame(url.searchParams.get('id'), Buffer.concat(chunks)); }
+        catch (e) { res.writeHead(500, { 'content-type': 'text/plain' }); return res.end(String(e.message || e)); }
+        res.writeHead(204); return res.end();
+      }
       if (url.pathname === '/mcp' && mcp) {
         let body = '';
         for await (const chunk of req) body += chunk;
@@ -104,7 +113,7 @@ module.exports = function start({ root, port = 54190, api = {}, mcp = null, stat
       const pre = Object.keys(statics).find(k => p.startsWith(k + path.sep) || p.startsWith(k + '/'));
       const base = pre ? path.resolve(statics[pre]()) : root;
       const file = pre ? path.join(base, p.slice(pre.length + 1)) : path.join(root, p);
-      if (!file.startsWith(base + path.sep) || (pre && !/[.](png|jpg|webp|ttf|glb|mp3)$/i.test(file))) { res.writeHead(403); return res.end(); }
+      if (!file.startsWith(base + path.sep) || (pre && !/[.](png|jpg|webp|ttf|glb|mp3|obj)$/i.test(file))) { res.writeHead(403); return res.end(); }
       const data = await fs.promises.readFile(file);
       res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
       res.end(data);

@@ -127,6 +127,15 @@
   ],
   "location": [
    "action"
-  ]
+  ],
+  "podcast_mode": [],
+  "import_model": [],
+  "bubbles": [],
+  "reels": [
+   "action"
+  ],
+  "music": [],
+  "whiteboard": [],
+  "export_take": []
  }
 }

@@ -171,6 +171,8 @@ def arm_in_front(apply, vals, objs, cam=None, hint=None, scan=90, step=10):
         return vals, fix      # his back is to the camera: a hand at his face is simply out of sight
     hb = collision._cage_bvh(objs['head'])
     for side in 'LR':
+        if vals.get('pointerArm') == side:
+            continue    # whiteboard mode: the arm holding the pointer stays as keyed (aimed in the editor, kept clear of the head there)
         share, fr = hidden_share(objs, side, cam, hb)
         if _clear(share, fr):
             continue
@@ -361,14 +363,43 @@ def props_on_floor(pieces, ground, log=None):
     return lifted
 
 
+def flat_on_floor(pieces, ground, log=None):
+    """A rug or mat lies flat on the floor, so its outline's lower edge sits right at the floor and
+    flickers in and out of it as a broken line (user, 2026-12-09: "the carpet kept jittering").
+    Lift it just enough that the whole stroke rests on the floor, measured from the floor plane."""
+    lifted = []
+    for ob in pieces:
+        if ob.type != 'MESH' or ob.hide_render or _animated_location(ob) or ob.dimensions.z >= 0.08:
+            continue
+        if not any(w in ob.name.lower() for w in ('rug', 'carpet', 'mat')):
+            continue
+        lo = collision.drawn_zmin([ob])
+        if lo is None:
+            continue
+        d = ground + collision.FLOOR_AIR - lo
+        if d <= 2e-4 or d > 0.05:
+            continue
+        ob.location.z += d
+        bpy.context.view_layer.update()
+        lifted.append((ob.name, round(d * 100, 2)))
+    if lifted and log:
+        log('rules: rug resting on the floor ' + ', '.join(f'{n} (+{cm} cm)' for n, cm in lifted))
+    return lifted
+
+
 # ---------------------------------------------------------------- nothing blocks the face (or the body under it)
 CLEAR_PARTS = ('head', 'shirt')   # the face and the body under it: never hidden behind a prop
 CLEAR_MARGIN = 2                  # extra steps past the first clear spot, so edges don't kiss
 
 
-def _face_points(objs, every=10):
-    obs = [objs[k] for k in CLEAR_PARTS if k in objs and not objs[k].hide_render]
+def _face_points(objs, every=10, parts=CLEAR_PARTS):
+    obs = [objs[k] for k in parts if k in objs and not objs[k].hide_render]
     return _points(obs, every) if obs else []
+
+
+# A piece set up to sit right by the face on purpose (the podcast boom mic, dsl_face_side) may overlap
+# his cheek or chin, never the eyes or the mouth: for it only the face drawing (eyes, brows, mouth) counts.
+FACE_ONLY = ('face',)
 
 
 def _blocks(bvh, cam, pts):
@@ -399,13 +430,16 @@ def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach
             return None
         return min(x.x for x in q), max(x.x for x in q), min(x.y for x in q), max(x.y for x in q), min(x.z for x in q)
 
+    def parts(ob):
+        return FACE_ONLY if ob.get('dsl_face_side') else CLEAR_PARTS
+
     def maybe(ob):
         """Cheap test first: the piece's box overlaps a face's box on screen and is nearer the camera."""
         a = _screen_box([ob.matrix_world @ Vector(b) for b in ob.bound_box])
         if a is None:
             return False
         for o in faces:
-            fo = [objs_[k] for objs_ in (o,) for k in CLEAR_PARTS if k in objs_]
+            fo = [objs_[k] for objs_ in (o,) for k in parts(ob) if k in objs_]
             b = _screen_box([x.matrix_world @ Vector(c) for x in fo for c in x.bound_box])
             if b and a[0] < b[1] and b[0] < a[1] and a[2] < b[3] and b[2] < a[3] and a[4] < b[4] + 0.3:
                 return True
@@ -418,13 +452,13 @@ def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach
             if not maybe(ob):
                 continue
             t = rules_scene._world_bvh(ob)
-            if any(_blocks(t, cam, _face_points(o)) for o in faces):
+            if any(_blocks(t, cam, _face_points(o, parts=parts(ob))) for o in faces):
                 out.append(f)
         return out
 
     for ob in pieces:
-        if ob.hide_render or max(ob.dimensions) > 3.0:
-            continue
+        if ob.hide_render or max(ob.dimensions) > 3.0 or ob.get('dsl_seat'):
+            continue   # the seat he sits in stays under him (podcast chair)
         bad = blockers(ob, frames)
         if not bad:
             continue
@@ -462,14 +496,16 @@ def face_clear(pieces, faces, cam, n, room_prefix=None, log=None, every=4, reach
         top.location = start
         bpy.context.view_layer.update()
         if room_prefix and ob.name.startswith(room_prefix + ':'):
-            # a set piece that can't clear: hidden only while it would block (and one frame round it)
-            still = blockers(ob, range(first, n + 1))
-            for f in range(first, n + 1):
-                block = any(abs(f - b) <= 1 for b in still)
-                ob.hide_render = block
-                ob.keyframe_insert('hide_render', frame=f)
+            # a set piece that can't clear: hidden for each camera hold in which it would block the
+            # face, never frame by frame (with a drifting camera that made props blink on and off)
+            still = set(blockers(ob, range(first, n + 1)))
+            count = 0
+            for a, b in rules_scene.camera_holds(cam, first, n):
+                if any(a <= f <= b for f in still):
+                    rules_scene.hide_for_hold(ob, a, b, n)
+                    count += b - a + 1
             ob.hide_render = False
-            hidden[ob.name] = len(still)
+            hidden[ob.name] = count
     sc.frame_set(1)
     if log and moved:
         log('rules: slid clear of the face ' + ', '.join(moved))

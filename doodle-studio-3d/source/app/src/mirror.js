@@ -102,6 +102,13 @@ function handle(m) {
     return;
   }
   if (m.t === 'edit') applyEdit(m);
+  // a model made in Blender: saved to My assets there, placed here where it stood, in the doodle look
+  if (m.t === 'asset') {
+    C.addAsset({ path: m.path, at: m.at, name: m.name })
+      .then(() => C.toast(`${m.name} came over from Blender. It is in My assets now, so you can reuse it in any scene.`, 6000))
+      .catch(e => C.toast('Could not bring the model over: ' + e.message, 7000));
+    return;
+  }
 }
 
 function applyEdit(m) {

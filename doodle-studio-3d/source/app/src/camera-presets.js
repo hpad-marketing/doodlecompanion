@@ -509,6 +509,16 @@ function bakeLook() {
   lookSig = camSig();
   return { turns: turns.length };
 }
+// Follow camera, live (Pad and webcam performance): where his head should point for a camera that is
+// not keyed yet. Same aim as the bake: the neck first, and the body angle he would need past its limit.
+export function liveLook(cam, f) {
+  const p = ctx.project(), yawMax = limitOf('headYaw', 50) * 0.92, nodMax = limitOf('headNod', 18) * 0.95;
+  const val = id => valueAt(p, id, f), S = ctx.view.data.S, sc = val('s') || 1;
+  const H = new THREE.Vector3(val('bodyX') / STAGE_BODY_UNIT * S, val('depth') * S, -val('bodyY') / STAGE_BODY_UNIT * S + 0.487 * sc);
+  const d = posOf({ ...camAt(f), ...cam }).sub(H);
+  const camYaw = Math.atan2(d.x, -d.y) / RAD, elev = Math.atan2(d.z, Math.hypot(d.x, d.y)) / RAD;
+  return { camYaw, rel: wrapYaw(camYaw - val('turn')), nod: Math.max(-nodMax, Math.min(nodMax, -elev)), yawMax, nodMax };
+}
 let lookSig = '';
 const camSig = () => { const p = ctx.project(); return JSON.stringify([p.length, CAM_KEYS.map(k => p.tracks['cam.' + k]), ['bodyX', 'bodyY', 'depth', 's'].map(k => p.tracks[k])]); };
 export function setLookAtCamera(on) {

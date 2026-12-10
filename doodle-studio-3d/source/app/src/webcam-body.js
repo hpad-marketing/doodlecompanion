@@ -113,8 +113,18 @@ export function bodyRetarget(sample, currentValues, range, keepCurrent = false, 
         const baseline = keepCurrent || calibrated ? human[id] ?? 0 : 0;
         const delta = raw - baseline;
         if (!keepCurrent && !id.endsWith('Forward') && delta < 0) return 0;
-        return Math.sign(delta) * Math.max(0, Math.abs(delta) - raiseThreshold) * 90 / (90 - raiseThreshold);
+        let d = Math.sign(delta) * Math.max(0, Math.abs(delta) - raiseThreshold) * 90 / (90 - raiseThreshold);
+        // Elbow first: when the forearm comes up from a bent elbow, the elbow point drifts and the upper arm reads a
+        // little raised. Bunny should bend the elbow then, not lift the whole arm. The more the elbow bends, the
+        // higher the bar for a shoulder raise; an upper arm that is clearly up (past ~55°) still lifts as before.
+        const side = id[3], bend = Math.hypot(values['elbow' + side] || 0, values['elbow' + side + 'Forward'] || 0);
+        if (bend > 30 && Math.abs(raw) < 55) {
+          const k = clamp((bend - 30) / 60, 0, 1);
+          d = Math.sign(d) * Math.max(0, Math.abs(d) - 20 * k) * (1 - 0.55 * k);
+        }
+        return d;
       };
+      const elbowGain = clamp(settings.elbowGain ?? 1.2, 0.5, 2);   // the bend reads a touch stronger, so a gesture lands
       for (const side of ['L', 'R']) if (next.armStatus) {
         const moving = ['arm' + side, 'arm' + side + 'Forward'].some(id =>
           Number.isFinite(values[id]) && Math.abs(shoulderDelta(id, values[id])) > 3) ||
@@ -152,7 +162,7 @@ export function bodyRetarget(sample, currentValues, range, keepCurrent = false, 
         let delta = !keepCurrent && /^hand[LR]Scale$/.test(id) ? raw-1 : !keepCurrent && (shoulder || elbow) ? raw : ((raw - human[id] + 180) % 360 + 360) % 360 - 180;
         if (shoulder) delta = shoulderDelta(id, raw);
         if (elbow) delta = Math.sign(delta) * Math.max(0, Math.abs(delta) - 10);
-        let want = clamp(rest[id] + delta * (elbow ? 1 : gain), lo, hi);
+        let want = clamp(rest[id] + delta * (elbow ? elbowGain : gain), lo, hi);
         if (next.armStatus && Number.isFinite(settings.now) && (shoulder || elbow)) {
           const side = id.match(/[LR]/)[0];
           const quiet = ['arm'+side,'arm'+side+'Forward','elbow'+side,'elbow'+side+'Forward'].every(k => Math.abs(last[k]-rest[k]) < 3);

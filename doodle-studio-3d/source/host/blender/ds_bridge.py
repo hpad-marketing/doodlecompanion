@@ -328,7 +328,10 @@ if stage_items is not None and not LIVE:
         sc.frame_set(1)
         _scenery, _ = rules_scene.classify(arm, cast, objs.values())
         # small props the user placed (a 7 cm apple on a table) rest too; tiny set dressing is left alone
-        constraints.props_on_floor([o for o in _scenery if o.dimensions.z >= 0.08 or o.get('ds_item') is not None], arm.matrix_world.translation.z, log)
+        _lifted = constraints.props_on_floor([o for o in _scenery if o.dimensions.z >= 0.08 or o.get('ds_item') is not None], arm.matrix_world.translation.z, log)
+        constraints.flat_on_floor(_scenery, arm.matrix_world.translation.z, log)
+        # seated (podcast mode): when the chair's stroke is rested on the floor, he rises with it
+        stage.follow_seat(shot, arm, _lifted or [], log)
     except Exception as e:
         print('rules: props on floor skipped:', e, flush=True)
 
@@ -369,6 +372,13 @@ if held_props and not flag('--no-collide'):
 powers.apply(shot, cam, lambda m: print(m, flush=True))
 # scene drawings: imported SVGs standing in the 3D world, drawn on and boiling (drawings.py)
 drawings.apply(shot, cam, lambda m: print(m, flush=True))
+# whiteboard mode: the board on its wall showing the editor's pictures, the pointer in his hand (whiteboard.py)
+if shot.get('board'):
+    try:
+        import whiteboard
+        whiteboard.apply(shot, cam, arm, lambda m: print(m, flush=True))
+    except Exception as e:   # the shot still renders without its board
+        print('whiteboard: skipped:', e, flush=True)
 # Materials tab: a look (clay, cel, felt... or an add-on's) on the scene, characters, set or props
 try:
     materials.apply(shot, cam, lambda m: print(m, flush=True), out_dir)

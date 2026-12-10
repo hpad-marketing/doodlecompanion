@@ -122,6 +122,7 @@ const stageModels = require('./models.cjs')({ libraryDir: () => settings.get().l
 // render folders: DeepInDoodles plus any folder the user picked on Render (a native folder dialog)
 const renderRoots = () => [settings.get().rendersRoot, ...(settings.get().renderRoots || [])].map(r => path.resolve(r));
 const allowedRoot = r => { if (!r) return null; const x = path.resolve(String(r)); if (!renderRoots().includes(x)) throw Error('Pick that render folder on Render first'); return x; };
+const takes = require('./takes.cjs')({ settings, rootOf: r => allowedRoot(r) || settings.get().rendersRoot });
 function insideRenders(p, exts = ['.png']) {
   const f = path.resolve(String(p || ''));
   if (!renderRoots().some(root => f.startsWith(root + path.sep))) throw Error('Only files inside DeepInDoodles or a render folder you picked');
@@ -129,6 +130,15 @@ function insideRenders(p, exts = ['.png']) {
   return f;
 }
 
+// a picture of a My assets model in the Doodle look, next to it (Blender, in the background)
+function assetPicture(obj) {
+  const exe = renders.blender();
+  if (!exe) return;
+  try {
+    require('node:child_process').spawn(exe, ['-b', '--factory-startup', '--python', path.join(appDir, 'blender', 'asset_preview.py'), '--', obj, obj.replace(/\.obj$/i, '.png')],
+      { windowsHide: true, stdio: 'ignore', env: { ...process.env, ...renders.env() } }).on('error', () => {});
+  } catch {}
+}
 const api = {
   ...mirror.api,
   ...looks.api,
@@ -222,6 +232,26 @@ const api = {
     if (!renderRoots().includes(root)) settings.set({ renderRoots: [root, ...(settings.get().renderRoots || [])].slice(0, 12) });
     return { root, freeGB: +(s.bavail * s.bsize / 1e9).toFixed(1) };
   },
+  // Export take (fast, from the 3D view): see takes.cjs
+  // Record (OBS style): the folder every performance recording is saved to, picked once and remembered
+  async 'record-folder'() { return { folder: settings.get().recordFolder || null }; },
+  async 'pick-record-folder'({ current, clear } = {}) {
+    if (clear) { settings.set({ recordFolder: null }); return { folder: null }; }
+    const r = await dialog.showOpenDialog(main, { title: 'Save recordings to', defaultPath: current || settings.get().recordFolder || settings.get().rendersRoot, properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return { folder: settings.get().recordFolder || null, canceled: true };
+    const folder = path.resolve(r.filePaths[0]);
+    fs.mkdirSync(folder, { recursive: true });
+    settings.set({ recordFolder: folder });
+    return { folder };
+  },
+  // the PS button: Steam catches it too while it runs, so the DualSense panel warns when it does
+  async 'steam-running'() {
+    if (process.platform !== 'win32') return { running: false };
+    const r = require('node:child_process').spawnSync('tasklist', ['/FI', 'IMAGENAME eq steam.exe', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+    return { running: /steam\.exe/i.test(r.stdout || '') };
+  },
+  async 'take-start'(req) { return takes.start(req); },
+  async 'take-end'(req) { return takes.end(req); },
   async 'render-carousel'(req) { return renders.renderCarousel(req); },
   // carousel bubbles are drawn in the window, so it reads and writes the slide PNGs, inside DeepInDoodles only
   async 'read-png'({ path: p }) { return { data: fs.readFileSync(insideRenders(p)).toString('base64') }; },
@@ -401,6 +431,50 @@ const api = {
   // the Doodle Library on this PC (motions, faces, props, sets, outfits): read-only here
   async library() { return library.items(); },
   async 'library-motion'({ id }) { return library.motion(id); },
+  // My assets (podcast mode and any room): OBJ models the user imports or sends from Blender.
+  // They live in DeepInDoodles\My assets and are drawn in the Doodle look in the 3D view and the render.
+  async 'asset-import'({ path: given, name } = {}) {
+    let src = given;
+    if (!src) {
+      const r = await dialog.showOpenDialog(main, { title: 'Import a model (OBJ)', filters: [{ name: 'OBJ model', extensions: ['obj'] }], properties: ['openFile'] });
+      if (r.canceled || !r.filePaths[0]) return { canceled: true };
+      src = r.filePaths[0];
+    }
+    if (!/\.obj$/i.test(src) || !fs.existsSync(src)) throw Error('Pick an .obj file');
+    const dir = renders.assetsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const stem = String(name || path.basename(src, path.extname(src))).replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'Model';
+    let file = stem + '.obj', n = 2;
+    // the same file again is reused; a different file with the same name gets a number
+    while (fs.existsSync(path.join(dir, file)) && path.resolve(dir, file) !== path.resolve(src) && !fs.readFileSync(path.join(dir, file)).equals(fs.readFileSync(src))) file = `${stem} ${n++}.obj`;
+    const copied = path.resolve(dir, file) !== path.resolve(src);
+    if (copied) fs.copyFileSync(src, path.join(dir, file));
+    if (copied || !fs.existsSync(path.join(dir, file.replace(/\.obj$/i, '.png')))) assetPicture(path.join(dir, file));
+    return { id: 'asset:' + file, file, name: stem, dir, preview: file.replace(/\.obj$/i, '.png') };
+  },
+  async 'assets-list'() {
+    const dir = renders.assetsDir();
+    let files = [];
+    try { files = fs.readdirSync(dir).filter(f => /\.obj$/i.test(f)); } catch {}
+    return { dir, assets: files.map(f => { const png = f.replace(/\.obj$/i, '.png'); return { id: 'asset:' + f, file: f, name: f.replace(/\.obj$/i, ''), preview: fs.existsSync(path.join(dir, png)) ? png : null }; }) };
+  },
+  // Podcast mode: adds the podcast room (chair, mic, posters, plant...) to the Doodle Library on this PC
+  async 'podcast-install'() {
+    const exe = renders.blender(), lib = settings.get().libraryDir;
+    if (!exe) throw Error('Blender was not found. Set its path in Render › Blender location.');
+    if (!lib || !fs.existsSync(path.join(lib, 'library.json'))) throw Error('The Doodle Library folder was not found. Set it in the Library tab.');
+    const script = path.join(appDir, 'blender', 'extras', 'podcast_room', 'build.py');
+    const logFile = path.join(dataDir, 'podcast-install.log');
+    const code = await new Promise(resolve => {
+      const log = fs.openSync(logFile, 'w');
+      const p = require('node:child_process').spawn(exe, ['-b', '--factory-startup', '--python-exit-code', '1', '--python', script, '--', lib, '--previews'],
+        { windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, ...renders.env() } });
+      p.on('exit', c => { try { fs.closeSync(log); } catch {} resolve(c); });
+      p.on('error', () => { try { fs.closeSync(log); } catch {} resolve(-1); });
+    });
+    if (code !== 0) throw Error('Adding the podcast room failed. Details are in ' + logFile);
+    return { installed: true, log: logFile };
+  },
   async 'pick-library'() {
     const r = await dialog.showOpenDialog(main, { title: 'Find the Doodle Library folder (it holds library.json)', defaultPath: settings.get().libraryDir, properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return library.items();
@@ -439,7 +513,7 @@ else {
     // the old copy may still be closing after an update restart: give the port a few seconds
     for (let tries = 0; ; tries++) {
       try {
-        await require('./server.cjs')({ root: path.join(appDir, 'ui'), port: PORT, api, mcp, statics: { lib: () => settings.get().libraryDir, models: () => path.join(dataDir, 'models'), sounds: () => path.join(dataDir, 'sounds') } });
+        await require('./server.cjs')({ root: path.join(appDir, 'ui'), port: PORT, api, mcp, takeFrame: (id, bytes) => takes.frame(id, bytes), statics: { lib: () => settings.get().libraryDir, assets: () => renders.assetsDir(), models: () => path.join(dataDir, 'models'), sounds: () => path.join(dataDir, 'sounds') } });
         break;
       } catch (e) {
         if (e.code !== 'EADDRINUSE' || tries >= 8) {
@@ -457,6 +531,12 @@ else {
       backgroundColor: '#E0A64B', show: false, autoHideMenuBar: true,
       webPreferences: { preload: path.join(appDir, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
     main.removeMenu();
+    // DualSense touchpad (pad-touch.js): the page reads the controller's raw HID reports for swipes and drags.
+    // Only Sony controllers (vendor 0x054C) are allowed, and only for the app's own page.
+    const SONY = 0x054c, ours = o => String(o || '').startsWith(`http://127.0.0.1:${PORT}`);
+    main.webContents.session.setDevicePermissionHandler(d => d.deviceType === 'hid' && d.device?.vendorId === SONY && ours(d.origin));
+    main.webContents.session.setPermissionCheckHandler((wc, perm, origin) => (perm === 'hid' ? ours(origin) : true));
+    main.webContents.session.on('select-hid-device', (e, details, cb) => { e.preventDefault(); cb(details.deviceList.find(d => d.vendorId === SONY)?.deviceId || ''); });
     main.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`http://127.0.0.1:${PORT}/`)) e.preventDefault(); });
     // only the viewport pop-out may open, and it goes to the second screen: the Kamvas pen display stays the primary
     main.webContents.setWindowOpenHandler(({ frameName, features }) => {

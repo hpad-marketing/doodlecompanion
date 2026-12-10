@@ -93,7 +93,10 @@ export function openWebcam(ctx, services = {}) {
   let stream, recognizer, closed = false, starting = false, recording = false, taking = false, took = false;
   let disposePanel = null;
   let generation = 0, raf = 0, originalPreview = null, restorePlayback, activeKey = '', changes = 0;
-  let gate, lastVideo = -1, lastInfer = -Infinity, lastFrame = -Infinity;
+  let lastEmotion = 'neutral', teethSeen = 0;
+  let gate, lastVideo = -1, lastInfer = -Infinity, lastFrame = -Infinity, inferMs = 20, camFrameMs = 33;
+  // how late a reading is by the time it is keyed: one camera frame (exposure + transfer) plus the model's time
+  const mouthLeadMs = () => Math.round(camFrameMs + inferMs);
   let mode = ['follow', 'tabletop', 'mimic'].includes(scene.webcamMode) ? scene.webcamMode : 'follow', faceCenter = scene.webcamFaceSettings.center || scene.webcamCameraTemplate?.calibration?.faceCenter || null, faceSmooth = null, faceRaw = null;
   if (scene.webcamMode !== mode) { scene.webcamMode = mode; ctx.changed(); }
   let lastFaceSample = -1;
@@ -133,7 +136,14 @@ export function openWebcam(ctx, services = {}) {
   const headAmount = h('input', { type: 'range', min: 0, max: 200, value: scene.webcamFaceSettings?.headAmount ?? 100, 'aria-label': 'Head movement' });
   const smoothAmount = h('input', { type: 'range', min: 0, max: 90, value: scene.webcamFaceSettings?.smoothing ?? 50, 'aria-label': 'Face smoothing' });
   const expressionSensitivity = h('input', { type: 'range', min: 50, max: 300, value: scene.webcamFaceSettings.expressionSensitivity ?? 150, 'aria-label': 'Expression sensitivity' });
-  const mouthSensitivity = h('input', { type: 'range', min: 50, max: 200, value: scene.webcamFaceSettings?.mouth?.sensitivity ?? 115, 'aria-label': 'Mouth sensitivity' });
+  const mouthSensitivity = h('input', { type: 'range', min: 50, max: 300, step: 5, value: scene.webcamFaceSettings?.mouth?.sensitivity ?? 115, 'aria-label': 'Mouth sensitivity' });
+  // beard and moustache: a gate that keeps the mouth shut below it, and which part of the face to read
+  const mouthGate = h('input', { type: 'range', min: 0, max: 40, step: 1, value: Math.round((scene.webcamFaceSettings?.mouth?.gate ?? 0) * 100), 'aria-label': 'Closed below', title: 'Readings under this count as a closed mouth. Raise it if his mouth stays a little open when yours is shut.' });
+  const mouthGateOut = h('output', {}, mouthGate.value + '%');
+  const mouthRead = h('select', { 'aria-label': 'Read the mouth from', title: 'A moustache can hide the lip line and a beard the jaw: try each and keep the one whose closed mouth reads 0%.' },
+    ...[['both', 'Lips + jaw'], ['gap', 'Lips only'], ['jaw', 'Jaw only']].map(([v, n]) => h('option', { value: v, selected: (scene.webcamFaceSettings?.mouth?.read || 'both') === v }, n)));
+  const saveMouthRead = () => { scene.webcamFaceSettings.mouth = { ...scene.webcamFaceSettings.mouth, gate: +mouthGate.value / 100, read: mouthRead.value }; mouthGateOut.textContent = mouthGate.value + '%'; ctx.changed(); };
+  mouthGate.addEventListener('input', saveMouthRead); mouthRead.addEventListener('change', () => { saveMouthRead(); });
   const mouthLook = (key, label, fallback) => {
     const teeth = h('input', {
       type: 'checkbox', checked: !!(scene.webcamFaceSettings.mouth?.[key] ?? fallback),
@@ -194,7 +204,7 @@ export function openWebcam(ctx, services = {}) {
     ctx.changed();
   };
   expressionSensitivity.addEventListener('change', saveFaceSettings);
-  eyeInput.addEventListener('change', () => { eyeSamples = []; eyeLeeway.value = ['left','right'].includes(eyeInput.value) ? 65 : 0; eyeLevel.textContent = 'Open-eye allowance: ' + eyeLeeway.value + '%'; saveFaceSettings(); say(eyeInput.value === 'left' ? 'Your right eye is ignored. Your left eye controls Bunny’s eyelids.' : 'Eye control updated.'); });
+  eyeInput.addEventListener('change', () => { eyeSamples = []; gazeTracker.reset(); eyeLeeway.value = ['left','right'].includes(eyeInput.value) ? 65 : 0; eyeLevel.textContent = 'Open-eye allowance: ' + eyeLeeway.value + '%'; saveFaceSettings(); say(eyeInput.value === 'left' ? 'Your right eye is ignored. Your left eye controls Bunny’s eyelids.' : 'Eye control updated.'); });
   tiltMode.addEventListener('change', () => { saveFaceSettings(); faceSmooth = null; say(tiltMode.value === 'upright' ? 'Resting tilt is neutral. Bunny follows sideways tilts, turns and nods from that alignment.' : 'Bunny follows your full sideways camera tilt, including your resting angle.'); });
   headAmount.addEventListener('change', saveFaceSettings); smoothAmount.addEventListener('change', saveFaceSettings);
   mouthSensitivity.addEventListener('change', () => { saveFaceSettings(); mouthTracker.reset(); });
@@ -324,9 +334,13 @@ export function openWebcam(ctx, services = {}) {
     gazePercent.textContent = gazeAmount.value + '%';
     ctx.changed();
   };
+  let lastRawGaze = null;
+  const locked = () => !!ctx.gazeLock?.();
   const gazeRadio = (enabled, label) => h('label', {},
-    h('input', { type: 'radio', name: 'wc-eye-gaze', checked: gazeEnabled() === enabled, onchange: e => {
+    h('input', { type: 'radio', name: 'wc-eye-gaze', checked: enabled === 'center' ? locked() : !locked() && gazeEnabled() === enabled, onchange: e => {
       if (!e.target.checked) return;
+      ctx.gazeLock?.(enabled === 'center');
+      if (enabled === 'center') { gazeStatus.textContent = 'Centred'; gazeTracker.reset(); ctx.changed(); return; }
       gazeSettings().trackGaze = enabled;
       gazeAmount.disabled = !enabled;
       gazeStatus.textContent = enabled ? 'Center' : 'Off';
@@ -336,7 +350,15 @@ export function openWebcam(ctx, services = {}) {
     } }), ' ' + label);
   const gazeControls = h('fieldset', { class: 'wc-gaze-controls' },
     h('legend', {}, 'Eye gaze'),
-    h('div', { class: 'row' }, gazeRadio(true, 'On'), gazeRadio(false, 'Off'), gazeStatus),
+    h('div', { class: 'row' }, gazeRadio(true, 'Track my eyes'), gazeRadio('center', 'Centred (always into the camera)'), gazeRadio(false, 'Off'), gazeStatus),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', title: 'Look straight into your webcam, then press: this becomes "looking at the camera" for the eye you chose', onclick: () => {
+        if (!lastRawGaze || !faceCenter) return say('No eyes seen yet: start the webcam and look into it.');
+        faceCenter.gazeBy = { ...faceCenter.gazeBy, [eyeInput.value]: { ...lastRawGaze } }; gazeTracker.reset();
+        persistCenter(); ctx.changed(); say('Eyes centred: this is now "looking at the camera".');
+      } }, 'I’m looking at the camera: centre eyes'),
+      h('label', { class: 'wc-check', title: 'His head and eyes turn to the camera wherever it moves (the sticks, a saved angle, a keyed move). Your face still drives the mouth, brows and expressions.' },
+        h('input', { type: 'checkbox', checked: !!ctx.followCam?.(), onchange: e => { ctx.followCam?.(e.target.checked); ctx.changed(); } }), ' Follow camera (head and eyes)')),
     h('label', { class: 'row', title: 'Lower values require a bigger look to move the character’s eyes. 0% keeps the eyes centered.' },
       'Movement', gazeAmount, gazePercent));
   function setFaceCenter(value) {
@@ -346,8 +368,10 @@ export function openWebcam(ctx, services = {}) {
     try { localStorage.setItem('ds3d.webcam.faceCenter.' + character, JSON.stringify(faceCenter)); } catch {}
     ctx.changed();
   }
+  // the scene's centre and the per-character copy in localStorage move together, so a new scene never starts from a stale centre
+  function persistCenter() { if (!faceCenter) return; scene.webcamFaceSettings.center = { ...faceCenter }; try { localStorage.setItem('ds3d.webcam.faceCenter.' + character, JSON.stringify(faceCenter)); } catch {} }
   if (!faceCenter) { try { faceCenter = JSON.parse(localStorage.getItem('ds3d.webcam.faceCenter.' + character) || 'null') || JSON.parse(localStorage.getItem('ds3d.webcam.templates') || '[]').find(t => t.character === character && t.name === 'My Bunny performance')?.calibration?.faceCenter || null; } catch {} }
-  if (faceCenter && !scene.webcamFaceSettings.center) { scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed(); }
+  if (faceCenter && !scene.webcamFaceSettings.center) { persistCenter(); ctx.changed(); }
   const calibrateNeutral = h('button', { class: 'primary', onclick: () => {
     const armsReady = mode === 'tabletop' && tableInput.arms?.length > 0 || mode === 'mimic' && bodyInput?.torso && bodyInput.arms.length === 2;
     if (!faceRaw && !armsReady) return say('Start the camera and show your face, or both shoulders, elbows and wrists.');
@@ -363,7 +387,8 @@ export function openWebcam(ctx, services = {}) {
     h('label', {}, 'Open-eye allowance', eyeLeeway), eyeLevel, captureEye, eyeHelp,
     h('p', { class: 'wc-note' }, 'Your head also follows forward/back movement. Camera → Lens & angle → FOV push makes nearby head and hand movement look larger. Set my resting pose centres your depth too.'),
     h('label', {}, 'Head movement', headAmount), h('label', {}, 'Smoothing', smoothAmount),
-    h('label', {}, 'Mouth sensitivity', mouthSensitivity), mouthFeedback, smileMouth, sadMouth, frownMouth, h('label',{class:'wc-check'},tongueTracking,' Track tongue out'),
+    h('label', {}, 'Mouth sensitivity', mouthSensitivity), h('label', {}, 'Closed below', mouthGate, mouthGateOut), h('label', {}, 'Read from', mouthRead), mouthFeedback,
+    h('p', { class: 'wc-note' }, 'Beard or moustache? Sit a little closer so your mouth fills more of the picture, light your face from the front (light from above shades the lip line under a moustache), then run Calibrate my mouth. If his mouth stays open when yours is shut, raise Closed below until the mouth reading shows 0%.'), smileMouth, sadMouth, frownMouth, h('label',{class:'wc-check'},tongueTracking,' Track tongue out'),
     h('label', {}, 'Expression sensitivity', expressionSensitivity),
     h('p', { class: 'wc-note' }, 'Push your lower lip forward and up over your upper lip for a sad pout. Pull your brows together and down for Frown. Raise sensitivity for subtler expressions.'),
     h('p', { class: 'wc-note' }, 'Smiles curve upward; sad mouths curve downward. Choose teeth for each. Opening and Ee/Oo width stay continuous. Save my setup keeps these looks.'),
@@ -547,7 +572,7 @@ export function openWebcam(ctx, services = {}) {
   async function startCamera() {
     const token = ++generation; starting = true; buttons(); say('Opening camera…'); detected.textContent = 'Opening camera…';
     try {
-      const incoming = await (services.getUserMedia || (c => navigator.mediaDevices.getUserMedia(c)))({ video: { width: { ideal: 640 }, height: { ideal: 480 },
+      const incoming = await (services.getUserMedia || (c => navigator.mediaDevices.getUserMedia(c)))({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 },   // more frames = fast vowels caught
         ...(device.value ? { deviceId: { exact: device.value } } : { facingMode: 'user' }) }, audio: false });
       if (closed || token !== generation) { incoming.getTracks().forEach(t => t.stop()); return; }
       stream = incoming; video.srcObject = stream; buttons(); await video.play();
@@ -603,7 +628,7 @@ export function openWebcam(ctx, services = {}) {
   }
   function restoreTemplateCalibration(template) {
     const c = template.calibration; if (!c) return;
-    originalPreview ??= ctx.previewSnapshot(); faceCenter = scene.webcamFaceSettings.center || c.faceCenter || faceCenter;
+    originalPreview ??= ctx.previewSnapshot(); faceCenter = scene.webcamFaceSettings.center || c.faceCenter || faceCenter; if (scene.webcamFaceSettings.center) try { localStorage.setItem('ds3d.webcam.faceCenter.' + character, JSON.stringify(faceCenter)); } catch {}
     const rest = { ...ctx.rigValues(), ...c.bunnyRest };
     if (mode === 'tabletop' && c.table?.arms?.length === 2) { tableEngine = bodyRetarget(c.table, rest, ctx.range, c.restPolicy === 'lowered-v2' && keepArms.checked, DESK_POSE, true); ctx.applyPose(armValues(tableEngine.values), false); }
     if (mode === 'mimic' && c.body) { bodyEngine = bodyRetarget(c.body, rest, ctx.range, keepBody.checked, {}, true); ctx.applyPose(bodyEngine.values, false); }
@@ -619,14 +644,17 @@ export function openWebcam(ctx, services = {}) {
     }
     if (reviewing) { reviewing = false; resetGate(); faceSmooth = null; mouthTracker.reset(); lastInfer = -Infinity; }
     recordTime.textContent = `${(ctx.frame() / (ctx.fps?.() || 30)).toFixed(1)} / ${(ctx.length() / (ctx.fps?.() || 30)).toFixed(1)} s`;
-    if (video.readyState >= 2 && video.currentTime !== lastVideo && now - lastInfer >= (mode === 'tabletop' || mode === 'mimic' ? 100 : 65)) {
+    if (video.readyState >= 2 && video.currentTime !== lastVideo && now - lastInfer >= (mode === 'tabletop' || mode === 'mimic' ? 100 : 15)) {
       lastVideo = video.currentTime; lastInfer = now; lastFrame = now;
       try {
         if (['follow', 'tabletop', 'mimic'].includes(mode)) {
           const table = mode === 'tabletop', body = mode === 'mimic', multi = table || body;
           const handResult = recognizer.motionHands?.recognizeForVideo(video,now);
+          const t0 = performance.now();
           const result = multi ? ((!table || tableFace.checked) ? recognizer.face.detectForVideo(video, now) : {}) : recognizer.detectForVideo(video, now);
-          const face = readFace(result, ctx.faces?.() || [], { center: faceCenter, amount: Number(headAmount.value) / 100, map: scene.webcamFaceMap, expressionSensitivity: +expressionSensitivity.value, eyeInput: eyeInput.value, eyeLeeway: +eyeLeeway.value, tiltMode: tiltMode.value, mouth: scene.webcamFaceSettings.mouth, brows: scene.webcamFaceSettings.brows, holdingPout: faceSmooth?.mouthAct === 2 });
+          inferMs = inferMs * .9 + (performance.now() - t0) * .1;
+          { const fr = stream?.getVideoTracks?.()[0]?.getSettings?.().frameRate; if (fr > 5) camFrameMs = 1000 / fr; }
+          const face = readFace(result, ctx.faces?.() || [], { smileHeld: lastEmotion === 'smile', center: faceCenter, amount: Number(headAmount.value) / 100, map: scene.webcamFaceMap, expressionSensitivity: +expressionSensitivity.value, eyeInput: eyeInput.value, eyeLeeway: +eyeLeeway.value, tiltMode: tiltMode.value, mouth: scene.webcamFaceSettings.mouth, brows: scene.webcamFaceSettings.brows, holdingPout: faceSmooth?.mouthAct === 2 });
           skeleton.width = video.videoWidth || 640; skeleton.height = video.videoHeight || 480;
           let tonguePose = manualTongue ? {mouth:2,mouthAct:4,mouthOpen:.5,mouthWidth:1} : null;
           if (face) {
@@ -636,6 +664,10 @@ export function openWebcam(ctx, services = {}) {
             const mouth = mouthTracker.step(face.mouthSample, scene.webcamFaceSettings.mouth, now);
             face.values.mouth = 2; face.values.mouthOpen = face.pout ? Math.min(.12, mouth.level) : mouth.level; face.values.mouthWidth = face.pout ? Math.min(.78, mouth.width) : mouth.width;
             if (face.pout || mouth.level <= .025 || mouth.width < .8) face.values.mouthTeeth = 0;
+            lastEmotion = face.emotion;
+            // teeth hold: once showing, they stay until the reason to hide them has lasted 300 ms (a head tip or one
+            // noisy frame no longer blinks them off); a pout still hides them at once
+            if (face.values.mouthTeeth) teethSeen = now; else if (!face.pout && teethSeen && now - teethSeen < 300) face.values.mouthTeeth = 1; else teethSeen = 0;
             if (face.values.mouthAct === 5 && mouth.level <= .025) face.values.mouthAct = 1;
             if (face.values.mouthAct===5) {
               face.values.mouthOpen=.34;
@@ -652,18 +684,27 @@ export function openWebcam(ctx, services = {}) {
             faceRaw = face.raw; faceCenter ||= { ...face.raw };
             if (!(faceCenter.headSpan > .02) && face.raw.headSpan > .02) {
               faceCenter = { ...faceCenter, headSpan: face.raw.headSpan };
-              scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed();
+              persistCenter(); ctx.changed();
             }
-            if (gazeEnabled()) {
-              face.values.gaze = gazeTracker.step(face.raw.gaze, faceCenter?.gaze, true, Number(gazeAmount.value) / 100);
+            // the gaze centre belongs to the eye being read: a centre taken with the other eye (or both) is
+            // what left a squinting eye off-centre when Use my left / right eye was switched
+            const eyeKey = eyeInput.value;
+            if (face.raw.gaze && !faceCenter.gazeBy?.[eyeKey]) { faceCenter.gazeBy = { ...faceCenter.gazeBy, [eyeKey]: { ...face.raw.gaze } }; persistCenter(); ctx.changed(); }
+            lastRawGaze = face.raw.gaze;
+            const gazeOv = ctx.gazeOverride?.();
+            if (gazeOv != null) { face.values.gaze = gazeOv; gazeStatus.textContent = gazeOv === 0 ? 'Centred' : GAZE_NAMES[gazeOv]; }
+            else if (gazeEnabled()) {
+              face.values.gaze = gazeTracker.step(face.raw.gaze, faceCenter.gazeBy?.[eyeKey], true, Number(gazeAmount.value) / 100);
               gazeStatus.textContent = GAZE_NAMES[face.values.gaze];
             } else delete face.values.gaze;
+            const headOv = ctx.headOverride?.();   // Follow camera: his head points at the camera, not where yours does
+            if (headOv) Object.assign(face.values, headOv);
             originalPreview ??= ctx.previewSnapshot();
             const alpha = 1 - Number(smoothAmount.value) / 100;
             for (const id of ['headYaw', 'headNod', 'rot', 'headForward', 'browL', 'browR']) face.values[id] = (faceSmooth?.[id] ?? face.values[id]) * (1 - alpha) + face.values[id] * alpha;
             faceSmooth = face.values;
             const key = recording && ctx.frame() !== lastFaceSample;
-            if (!multi) { followPerspective(face, null, now); ctx.applyPose({ ...face.values, ...poseOverride, ...tonguePose }, key); if (key) { changes++; lastFaceSample = ctx.frame(); } }
+            if (!multi) { followPerspective(face, null, now); ctx.applyPose({ ...face.values, ...poseOverride, ...tonguePose }, key, { mouthLeadMs: mouthLeadMs() }); if (key) { changes++; lastFaceSample = ctx.frame(); } }
             detected.textContent = '● Face tracked'; confidence.textContent = `Smile ${Math.round(face.smile * 100)}% · downturned mouth ${Math.round(face.frown * 100)}% · mouth ${Math.round(mouth.level * 100)}%`;
             poseNow.textContent = tongueOut ? 'Tongue out' : face.values.mouthAct===5 ? 'Cheeky grin' : face.pout ? 'Sad pout' : face.emotion[0].toUpperCase() + face.emotion.slice(1); progress.value = 1;
             const g = skeleton.getContext('2d'); g.fillStyle = '#8dffba';
@@ -683,7 +724,7 @@ export function openWebcam(ctx, services = {}) {
             if (Object.keys(values).length) {
               originalPreview ??= ctx.previewSnapshot();
               const key = recording && ctx.frame() !== lastFaceSample;
-              ctx.applyPose({ ...values, ...poseOverride, ...tonguePose }, key); if (key) { changes++; lastFaceSample = ctx.frame(); }
+              ctx.applyPose({ ...values, ...poseOverride, ...tonguePose }, key, { mouthLeadMs: mouthLeadMs() }); if (key) { changes++; lastFaceSample = ctx.frame(); }
             }
             detected.textContent = tableEngine ? '● Tabletop following' : 'Face live · calibrate arms when visible';
             confidence.textContent = `${armFeedback(tableInput, 'L')} · ${armFeedback(tableInput, 'R')}${tableFace.checked ? ` · face ${face ? '✓' : '—'}` : ''}`;

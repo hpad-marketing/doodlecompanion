@@ -712,9 +712,66 @@ def _run_bridge():
     return None
 
 
+# ---------------------------------------------------------------- Send to Doodle Studio (models made here)
+SHOT_TAGS = ('ds_item', 'dsl_set', 'dsl_prop', 'dsl_id', 'ds_shell')
+
+
+def _made_here(o):
+    """A mesh the user modelled in this window: not Bunny, not a set piece, not a placed item."""
+    if o.type != 'MESH' or o.name.startswith(('BUNNY', 'DS_', 'DSL_')) or any(k in o for k in SHOT_TAGS):
+        return False
+    return o.parent is None or o.parent.type != 'ARMATURE'
+
+
+def send_selected(name=None):
+    """Save the selected new meshes as one OBJ in My assets and place it in the app where it stands."""
+    folder = os.environ.get('DS3D_ASSETS')
+    if not folder:
+        raise RuntimeError('No My assets folder: update Doodle Studio 3D')
+    obs = [o for o in bpy.context.selected_objects if _made_here(o)]
+    if not obs:
+        raise RuntimeError('Select the model you made (not Bunny or the set)')
+    os.makedirs(folder, exist_ok=True)
+    stem = ''.join(ch for ch in (name or obs[0].name) if ch not in '<>:"/\\|?*').strip() or 'Model'
+    file, n = stem + '.obj', 2
+    while os.path.exists(os.path.join(folder, file)):
+        file, n = f'{stem} {n}.obj', n + 1
+    dg = bpy.context.evaluated_depsgraph_get()
+    pts = [o.matrix_world @ Vector(c) for o in obs for c in o.evaluated_get(dg).bound_box]
+    at = [(min(p.x for p in pts) + max(p.x for p in pts)) / 2, (min(p.y for p in pts) + max(p.y for p in pts)) / 2, min(p.z for p in pts)]
+    for o in bpy.context.selected_objects:
+        o.select_set(o in obs)
+    path = os.path.join(folder, file)
+    bpy.ops.wm.obj_export(filepath=path, export_selected_objects=True, apply_modifiers=True,
+                          export_materials=False, export_uv=False, forward_axis='NEGATIVE_Z', up_axis='Y')
+    for o in obs:   # the app adds it to the shot; the rebuilt shot brings it back in the doodle look
+        o.hide_set(True)
+    send({'t': 'asset', 'path': path, 'name': os.path.splitext(file)[0], 'at': [round(v, 4) for v in at]})
+    log(f'sent {file} at {at}')
+    return file
+
+
+class DS3D_OT_send_asset(bpy.types.Operator):
+    """Save the selected model to My assets and add it to the Doodle Studio 3D shot where it stands"""
+    bl_idname = 'ds3d.send_asset'
+    bl_label = 'Send to Doodle Studio'
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        try:
+            f = send_selected()
+        except Exception as e:
+            self.report({'WARNING'}, str(e))
+            return {'CANCELLED'}
+        self.report({'INFO'}, f'{f} sent to Doodle Studio 3D (also saved in My assets)')
+        return {'FINISHED'}
+
+
 # ---------------------------------------------------------------- the header badge
 def _draw_header(self, context):
     row = self.layout.row()
+    if S['alive'] and S['connected'] and not S['rebuild']:
+        row.operator('ds3d.send_asset', text='Send to Doodle Studio', icon='EXPORT')
     if not S['alive']:
         row.label(text='Doodle Studio 3D: link closed', icon='UNLINKED')
     elif S['rebuild']:
@@ -767,6 +824,10 @@ def start(ctx):
         threading.Thread(target=_pusher, daemon=True).start()
         bpy.app.timers.register(tick, first_interval=TICK, persistent=True)
         bpy.app.handlers.load_post.append(_after_load)
+        try:
+            bpy.utils.register_class(DS3D_OT_send_asset)
+        except ValueError:
+            pass
         bpy.types.VIEW3D_HT_header.append(_draw_header)
         send({'t': 'hello', 'blender': bpy.app.version_string, 'file': bpy.data.filepath})
     if ctx.get('frame') is not None:

@@ -6,6 +6,7 @@
 // PC (Library › 3D models) and cached.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -84,6 +85,9 @@ const rnd = s => { let x = Math.sin(s * 127.1) * 43758.5453; return x - Math.flo
 // when placed in the room (true scale). Held, it keeps the size it was modelled at.
 const roomScale = o => { let k = 1; o.traverse(c => { const r = c.userData?.ds_room_scale; if (r) k = r; }); return k; };
 
+// stage.room: { depth, width } multipliers on the set's floor plan (1 = as built)
+export const roomShape = st => ({ depth: Math.min(3, Math.max(0.6, Number(st?.room?.depth) || 1)), width: Math.min(2.5, Math.max(0.6, Number(st?.room?.width) || 1)) });
+
 export class Stage {
   constructor(view, ctx) {
     this.view = view; this.ctx = ctx;
@@ -119,6 +123,7 @@ export class Stage {
         gz.traverse(o => { const m = o.material; if (!m?.color) return; const hot = m.color.getHex() === 0xffff00; m.color.copy(INK); if (!hot) m.opacity = Math.min(m.opacity, 0.7); });
       };
     }
+    this.helper.userData.editorOnly = true;
     view.scene.add(this.helper);
     this.gizmo.addEventListener('dragging-changed', e => { this.dragging = e.value; if (e.value) ctx.pushUndo('Move in the 3D view'); else this.commit(); });
     this.gizmo.addEventListener('objectChange', () => this.live());
@@ -166,6 +171,20 @@ export class Stage {
     this.models.set(id, { state: 'loading' });
     this.loader.load(url, g => { this.models.set(id, { state: 'ready', scene: g.scene }); this.dirty = true; this.ctx.changed(); },
       undefined, e => { this.models.set(id, { state: 'missing', error: String(e?.message || e) }); this.ctx.changed(); });
+  }
+  // My assets models come straight from DeepInDoodles\\My assets (no Blender conversion needed)
+  fetchObj(id, file) {
+    this.models.set(id, { state: 'loading' });
+    (this.objLoader ||= new OBJLoader()).load('/assets/' + encodeURIComponent(file), g => {
+      // OBJ is y-up; the stage is Blender's z-up, so stand it up the way Blender's OBJ import does
+      g.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshBasicMaterial(); o.userData.ds_asset = id; } });
+      g.rotation.x = Math.PI / 2;
+      const root = new THREE.Group(); root.add(g);
+      // origin at the bottom centre, like the Blender import, so `at` stands it on the floor
+      const b = new THREE.Box3().setFromObject(root), c = b.getCenter(new THREE.Vector3());
+      g.position.set(-c.x, -c.y, -b.min.z);
+      this.models.set(id, { state: 'ready', scene: root }); this.dirty = true; this.ctx.changed();
+    }, undefined, e => { this.models.set(id, { state: 'missing', error: String(e?.message || e) }); this.ctx.changed(); });
   }
   status() {
     const v = [...this.models.values()];
@@ -322,6 +341,21 @@ export class Stage {
     if (this.setGroup && !this.setGroup.userData.pending) {
       const row = rows.get(setId), def = Object.fromEntries((row?.data?.props || []).map(p => [p.id, p.on !== false]));
       const on = { ...def, ...(st.setProps || {}) };
+      // Room shape (Stage › Set): depth pushes the back of the room away, width spreads it; a piece
+      // standing on another moves with it. Pieces in front of the character stay where they are.
+      const rs = roomShape(st), shift = new Map();
+      this.setGroup.traverse(o => {
+        const u = o.userData || {};
+        if (u.ds_prop && !u.ds_shell && !u.ds_on) {
+          const b = u.base?.p || o.position, at = st.pieces?.[u.ds_prop]?.at || [0, 0, 0];   // where it stands after a move, as the render reads it
+          const x = b.x + at[0], y = b.y + at[1];
+          shift.set(u.ds_prop, [x * (rs.width - 1), y > 0 ? y * (rs.depth - 1) : 0]);
+        }
+        if (u.ds_shell && (u.ds_prop || o.parent === this.setGroup)) {
+          if (!u.shellBase) u.shellBase = o.scale.clone();
+          o.scale.set(u.shellBase.x * rs.width, u.shellBase.y * rs.depth, u.shellBase.z);
+        }
+      });
       this.setGroup.traverse(o => {
         const u = o.userData || {};
         if (u.ds_prop && !u.ds_shell) {
@@ -334,6 +368,11 @@ export class Stage {
             if (moved.rot) o.rotation.z += moved.rot * D2R;
             if (moved.scale) o.scale.multiplyScalar(moved.scale);
           }
+          const sh = shift.get(u.ds_on || u.ds_prop);
+          if (sh) { o.position.x += sh[0]; o.position.y += sh[1]; }
+          // wall-long pieces (the skirting) stretch with the room, as in the render
+          if (u.long == null) u.long = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3()).x > 2;
+          if (u.long) o.scale.x *= rs.width;
         }
       });
     }
@@ -389,6 +428,12 @@ export class Stage {
 
   build(it, kind, cat, want) {
     const name = it.id.split(':')[1];
+    if (kind === 'asset') {   // an imported .obj (My assets): drawn in the Doodle look like any scenery piece
+      const m = this.models.get(it.id);
+      if (!m) this.fetchObj(it.id, name);
+      if (m?.state === 'ready') return this.doodle(m.scene);
+      return this.textSprite(m?.state === 'missing' ? 'Model missing' : 'Loading model…', 0.12, { box: true });
+    }
     if (cat === 'prop' || cat === 'scenery') {
       const m = this.models.get(it.id);
       if (!m) want.push(it.id);

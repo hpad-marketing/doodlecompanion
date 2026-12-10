@@ -499,6 +499,7 @@ export class Viewport {
     grid.position.z = this.data.floor_z || 0;
     grid.material.transparent = true;
     grid.material.opacity = 0.12;
+    grid.userData.editorOnly = true;   // never in an exported take
     this.grid = grid;
     this.scene.add(grid);
   }
@@ -687,6 +688,46 @@ export class Viewport {
       for (const object of hidden) object.visible = true;
       res.set(x, y);
       ink.value = inkPx;
+    }
+  }
+
+  // Export take: one full frame at the render size, through the shot camera, drawn on the
+  // editor's own GPU context (so models and the shadow map are shared) into a multisampled
+  // target, read back as raw RGBA (rows bottom-up). Editor helpers (grid, gizmo, reference
+  // video) are hidden; the ink is sized for this height exactly as Blender's.
+  renderTake(width, height, into = null) {
+    const R = this.renderer;
+    if (!this.takeTarget || this.takeTarget.width !== width || this.takeTarget.height !== height) {
+      this.takeTarget?.dispose();
+      this.takeTarget = new THREE.WebGLRenderTarget(width, height, { samples: 4, colorSpace: THREE.SRGBColorSpace });
+    }
+    const helpers = [];
+    this.scene.traverseVisible(o => { if (o.userData?.editorOnly) helpers.push(o); });
+    const res = this.outlineUniforms.res.value, { x, y } = res, ink = this.outlineUniforms.inkPx, inkPx = ink.value;
+    const aspect = this.aspect, litHeight = LIT.litHeight.value, was = R.getRenderTarget();
+    try {
+      for (const o of helpers) o.visible = false;
+      if (Math.abs(aspect - width / height) > 1e-4) { this.aspect = width / height; this.setCamera({}); }
+      res.set(width, height);
+      ink.value = Math.max(MIN_INK_PX, INK_PX_1920 * height / 1920 * this.inkScale);
+      const headDist = this.camera.position.distanceTo(new THREE.Vector3(0, -0.3, 0.55));
+      const wpp = 2 * headDist * Math.tan(this.camera.fov * Math.PI / 360) / height;
+      const want = (ink.value * wpp) / (0.1132 * this.data.S);
+      if (!this._faceInk || Math.abs(want / this._faceInk - 1) > 0.08) { this._faceInk = want; this.drawFace(); }
+      for (const a of this.actors || []) if (!a._faceInk || Math.abs(want / a._faceInk - 1) > 0.08) { a._faceInk = want; a.drawFace(); }
+      shadowPass(this);
+      LIT.litHeight.value = height;
+      R.setRenderTarget(this.takeTarget);
+      R.render(this.scene, this.camera);
+      const out = into && into.length === width * height * 4 ? into : new Uint8Array(width * height * 4);
+      R.readRenderTargetPixels(this.takeTarget, 0, 0, width, height, out);
+      return out;
+    } finally {
+      R.setRenderTarget(was);
+      for (const o of helpers) o.visible = true;
+      if (this.aspect !== aspect) { this.aspect = aspect; this.setCamera({}); }
+      res.set(x, y); ink.value = inkPx; LIT.litHeight.value = litHeight;
+      this._drawnSig = null;   // the editor view redraws next tick
     }
   }
 

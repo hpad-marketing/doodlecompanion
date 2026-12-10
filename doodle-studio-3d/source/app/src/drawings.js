@@ -12,7 +12,7 @@ export const COLOURS = { ink: '#1F1F1D', mustard: '#E0A64B' };
 export const PLATES = { paper: '#FAF7EF', white: '#FFFFFF', mustard: COLOURS.mustard };
 export const plateColour = key => Object.hasOwn(PLATES, key) ? PLATES[key] : null;
 const inFront = d => placeOf(d) === 'front';
-export const onScreen = d => d.layer === 'screen' || inFront(d) || !!plateColour(d.plate);
+export const onScreen = d => d.layer !== 'board' && (d.layer === 'screen' || inFront(d) || !!plateColour(d.plate));
 export const INK_PX_1920 = 12.73;      // Bunny's line on a 1920 px tall frame (Blender's ink_px)
 export const BOIL_PX_1920 = 4;         // line boil at noise 1, in px on a 1920 px tall frame
 export const WAVE_PX_1920 = 140;       // the boil's wave length along the line, same units
@@ -145,7 +145,7 @@ export function add(p, art, o = {}) {
   if (!art?.strokes?.length) throw Error('Nothing to draw');
   const d = {
     id: uid(), name: String(o.name || 'Drawing').slice(0, 60), strokes: art.strokes, aspect: art.aspect || 1,
-    layer: o.layer === 'scene' ? 'scene' : 'screen',
+    layer: o.layer === 'scene' || o.layer === 'board' ? o.layer : 'screen',   // board: on the whiteboard (whiteboard.js)
     x: o.x ?? 0.5, y: o.y ?? 0.3, size: o.size ?? 0.3, rot: o.rot ?? 0,
     frame: Math.max(0, Math.round(o.frame ?? 0)), build: Math.max(0, Math.round(o.build ?? 18)), until: o.until ?? null,
     noise: clamp01(o.noise ?? 0.5), boil: Math.max(1, Math.round(o.boil ?? 2)), colour: COLOURS[o.colour] ? o.colour : 'ink',
@@ -171,7 +171,7 @@ export function set(p, index, o = {}) {
   const d = drawingsOf(p)[index];
   if (!d) throw Error(`No drawing ${index} on this shot (it has ${drawingsOf(p).length})`);
   if (o.name != null) d.name = String(o.name).slice(0, 60);
-  if (o.layer != null) { d.layer = o.layer === 'scene' ? 'scene' : 'screen'; if (d.layer === 'scene') d.depth ??= 1; else { delete d.world; delete d.depth; } }
+  if (o.layer != null) { d.layer = o.layer === 'scene' || o.layer === 'board' ? o.layer : 'screen'; if (d.layer === 'scene') d.depth ??= 1; else { delete d.world; delete d.depth; } }
   for (const k of ['x', 'y', 'size', 'rot', 'depth']) if (o[k] != null && Number.isFinite(+o[k])) d[k] = +o[k];
   d.size = Math.max(0.02, Math.min(3, d.size));
   if (o.frame != null) d.frame = Math.max(0, Math.round(+o.frame));
