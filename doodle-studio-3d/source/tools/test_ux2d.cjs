@@ -36,12 +36,12 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   const row = await ev(() => { const r = document.querySelector('#tracks .trow[data-id=armR]').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; });
   const top = await ev(() => document.querySelector('#tracks .trow[data-id=headYaw]').getBoundingClientRect().top);
   await p.mouse.move(row[0] + 300, top + 4); await p.mouse.down(); await p.mouse.move(row[2] - 10, row[3] - 4, { steps: 6 }); await p.mouse.up();
-  ok(await ev(() => document.querySelectorAll('#tracks .key.sel').length) === 3, 'box select picks the 3 keys after frame 0');
+  ok(await ev(() => (document.querySelectorAll('#tracks .key.sel').length + [...document.querySelectorAll('#tracks .hold-bar.sel')].reduce((n, b) => n + Number(b.dataset.n || 0), 0))) === 3, 'box select picks the 3 keys after frame 0');
   await p.keyboard.press('Control+c'); await ev(() => ds3d.goto(70)); await p.mouse.click(row[0] + 200, row[3] + 60); await p.keyboard.press('Control+v');
   let k = await keys();
   ok(k.armR.join() === '0,30,60,70,100' && k.headYaw.join() === '0,30,70', 'Ctrl+C / Ctrl+V pastes the keys at the playhead');
   await p.keyboard.press('Control+a');
-  ok(await ev(() => document.querySelectorAll('#tracks .key.sel').length) === 8, 'Ctrl+A selects every key');
+  ok(await ev(() => (document.querySelectorAll('#tracks .key.sel').length + [...document.querySelectorAll('#tracks .hold-bar.sel')].reduce((n, b) => n + Number(b.dataset.n || 0), 0))) === 8, 'Ctrl+A selects every key');
   await p.click('#menubar .menu > button:text-is("Edit")'); await p.click('#menubar .menu-list button:has-text("Clear all keys")');
   ok(!Object.keys(await keys()).length, 'Clear all empties the shot');
   await p.keyboard.press('Control+z');

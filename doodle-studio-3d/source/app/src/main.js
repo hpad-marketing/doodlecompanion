@@ -5009,11 +5009,12 @@ function holdLane(id,owner,ppf,span) {
 }
 function holdText(id,v) { return id==='expression' ? (data.face.faces[v]||String(v)).replace(/^\d+\s*/,'') : String(round(v)); }
 function holdBar(id,run,ppf,owner,keys) {
-  const a=run[0], b=run[run.length-1], sel=selected&&selected.id===id&&run.some(k=>k.f===selected.f)&&owner===T();
+  const a=run[0], b=run[run.length-1], sel=owner===T()&&((selected&&selected.id===id&&run.some(k=>k.f===selected.f))||run.some(k=>multi.some(m=>m.k===k)));
   const el=h('div',{class:'hold-bar'+(sel?' sel':''),style:`left:${a.f*ppf}px;width:${Math.max(6,(b.f-a.f)*ppf)}px`,tabindex:0,
     title:`${LABEL[id]||id}: ${holdText(id,a.v)} held from frame ${a.f} to ${b.f}. Drag to move, double-click to change, Delete to remove.`,
-    'data-hold-from':a.f,'data-hold-to':b.f},(b.f-a.f)*ppf>48?h('span',{},holdText(id,a.v)):null);
+    'data-hold-from':a.f,'data-hold-to':b.f,'data-n':run.length},(b.f-a.f)*ppf>48?h('span',{},holdText(id,a.v)):null);
   const remove=()=>{ if(!activateKeyTrack(owner))return; pushUndo('Delete held value'); owner.tracks[id]=owner.tracks[id].filter(k=>!run.includes(k)); if(!owner.tracks[id].length)delete owner.tracks[id]; selected=null; apply(); drawTracks(); };
+  el._run=run;
   el.addEventListener('dblclick',e=>{e.stopPropagation();if(activateKeyTrack(owner))editTimelineKey(id,a,run);});
   el.addEventListener('keydown',e=>{if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();e.stopPropagation();remove();}});
   el.addEventListener('contextmenu',e=>{
@@ -5165,7 +5166,7 @@ function itemMark(it, i, ppf, sel) {
 }
 // blank lane: click seeks, drag draws a box that selects keys (Shift adds, Ctrl toggles)
 function laneDown(e) {
-  if (e.button !== 0 || e.target.closest('.key,.item-mark,.idle-mark,.marker')) return;
+  if (e.button !== 0 || e.target.closest('.key,.hold-bar,.item-mark,.idle-mark,.marker')) return;
   const owner=e.target.closest('.trow')?.keyTrackOwner||T();
   if(!activateKeyTrack(owner))return;
   const box = $('#tracks'), inner = box.querySelector('.lanes-x'), w = DOCK.winOf(box), ppf = pxPerFrame();
@@ -5187,6 +5188,7 @@ function laneDown(e) {
     if (toggle) { const s = new Set(before.map(m => m.k)); multi = [...before.filter(m => !hit.some(x => x.k === m.k)), ...hit.filter(x => !s.has(x.k))]; }
     else multi = add ? [...before, ...hit.filter(x => !before.some(m => m.k === x.k))] : hit;
     for (const el of inner.querySelectorAll('.trow[data-id] .key')) el.classList.toggle('sel', multi.some(m => m.k === el._k));
+    for (const el of inner.querySelectorAll('.trow[data-id] .hold-bar')) el.classList.toggle('sel', el._run.some(k => multi.some(m => m.k === k)));
   };
   const up = ev => {
     w.removeEventListener('pointermove', mv); w.removeEventListener('pointerup', up);
