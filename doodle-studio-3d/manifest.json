@@ -1,8 +1,8 @@
 {
- "version": "20261210-073032",
- "notes": "Combined build: Pad tab with PS4/PS5 controller live mode and OBS-style recording with your mic (MP4 + WAV), webcam mouth faster with teeth, brows and squint; podcast mode (decluttered room, robot off by default, switchable tabletop toys, room depth/width sliders and dolly-zoom lens); whiteboard presenter mode; props no longer blink in renders; tongue only on a performed tongue-out; rugs sit flat (no jitter); timeline Home goes to the start and the playhead stays out of the track names.",
+ "version": "20261210-085547",
+ "notes": "Pad: Options now starts and stops recording (PS is left alone, since Steam grabs it; pick another record button in the Pad tab; hold Create to save a camera angle). Walls between the camera and Bunny drop out automatically, posters on them too, in the 3D view, takes and renders. The room floor no longer cuts off outlines where feet and chair wheels touch it.",
  "runtime": "44.9.0",
- "published": "2026-12-10T02:00:37.863Z",
+ "published": "2026-12-10T03:25:48.490Z",
  "files": {
   "resources/app/audacity-bridge.cjs": {
    "sha256": "141b3527553615cf9919541c4c73afb02d51c1592afcea41768cb08d905ff6ac",
@@ -90,9 +90,9 @@
    "gz": "files/b1dd84e2aecfb7f2d557bb6138be02d63978544c5e5901b7f72ee6a010e5b672.gz"
   },
   "resources/app/blender/ds_bridge.py": {
-   "sha256": "e084d9a2b824b70f683c7f56efcb581fe2d05c30ebbaca8217622b8ba94dffb0",
-   "size": 28263,
-   "gz": "files/e084d9a2b824b70f683c7f56efcb581fe2d05c30ebbaca8217622b8ba94dffb0.gz"
+   "sha256": "5db5a32f8b98dcaee27dc1f5294b5575e401adac3c4e50b0e05313cbdc135a58",
+   "size": 28622,
+   "gz": "files/5db5a32f8b98dcaee27dc1f5294b5575e401adac3c4e50b0e05313cbdc135a58.gz"
   },
   "resources/app/blender/ds_concat.py": {
    "sha256": "d3ba493313489de3641a777d4a3327e6cb7b48a9f46634b10f1b6102e1ee22a2",
@@ -288,6 +288,11 @@
    "sha256": "9aa6579d36da18fcb3d245cf73193cf53f7c57a29dc54d80bbbc7c36f95f0517",
    "size": 5366,
    "gz": "files/9aa6579d36da18fcb3d245cf73193cf53f7c57a29dc54d80bbbc7c36f95f0517.gz"
+  },
+  "resources/app/blender/lib/wallcut.py": {
+   "sha256": "75b244037caed7310bf801b3a1e0475de88e29988f3137dd5213c490514452b6",
+   "size": 5426,
+   "gz": "files/75b244037caed7310bf801b3a1e0475de88e29988f3137dd5213c490514452b6.gz"
   },
   "resources/app/blender/lib/whiteboard.py": {
    "sha256": "ff171714490e6633381b2b5ef75c2376e017ee759ffa73c37588d908c1aafaf9",
@@ -530,9 +535,9 @@
    "gz": "files/641a54cc3d3370a84364b6189423e65b9ca3a9f3352f0a09cd13476d9eaf226c.gz"
   },
   "resources/app/ui/src/pad-live.js": {
-   "sha256": "e16e1e9d30b0a27c4f8a1286971439276543fc4e5486e6821342ceccb74904ad",
-   "size": 45303,
-   "gz": "files/e16e1e9d30b0a27c4f8a1286971439276543fc4e5486e6821342ceccb74904ad.gz"
+   "sha256": "c70408e1c2a2f1a4028970c2ef7b8ec0c0a20698a20a4263353e1cb818dbe782",
+   "size": 47065,
+   "gz": "files/c70408e1c2a2f1a4028970c2ef7b8ec0c0a20698a20a4263353e1cb818dbe782.gz"
   },
   "resources/app/ui/src/pad-touch.js": {
    "sha256": "ed1e274fb79f312a44356ec8523c38add5e3075917b1356f70c9e1b2bc8aa6f8",
@@ -600,9 +605,9 @@
    "gz": "files/4d44d385e2a85a9536ce0c93a51e13c5d60fa7803371392747db23a211337a52.gz"
   },
   "resources/app/ui/src/stage3d.js": {
-   "sha256": "4d9bdd3b5d413219d782d9d44447995c1cd3998397d6f43a06deb02ca6b9cb64",
-   "size": 40786,
-   "gz": "files/4d9bdd3b5d413219d782d9d44447995c1cd3998397d6f43a06deb02ca6b9cb64.gz"
+   "sha256": "f3e54dde1af0c58b48078e94374627649e9d883e12e9ac74e446d0c3e6d66fbd",
+   "size": 48887,
+   "gz": "files/f3e54dde1af0c58b48078e94374627649e9d883e12e9ac74e446d0c3e6d66fbd.gz"
   },
   "resources/app/ui/src/storytime.js": {
    "sha256": "883a45c7d619ecd824242592dcccc16f75c5add4aefef5cb743fd7ec7585c521",
@@ -750,9 +755,9 @@
    "gz": "files/a01dcbb93895e6819ae355598f16d8793aea29afee4030baa3fe84fc80eb57ee.gz"
   },
   "resources/app/ui/src/whiteboard-ui.js": {
-   "sha256": "c82d6cda9ed7a977802bb59e435981a0357dc7b2f10d36ed320646b69d262e0f",
-   "size": 16615,
-   "gz": "files/c82d6cda9ed7a977802bb59e435981a0357dc7b2f10d36ed320646b69d262e0f.gz"
+   "sha256": "7edb2db624a3a8f1147c1441dac9736e38b66e227dba2f6776176179b419a5bf",
+   "size": 16623,
+   "gz": "files/7edb2db624a3a8f1147c1441dac9736e38b66e227dba2f6776176179b419a5bf.gz"
   },
   "resources/app/ui/src/whiteboard.js": {
    "sha256": "86a6bb39dd63a4b95f3b45391b6a1e680ee321fd8de583ffd6bc8a5e7efd9a90",
