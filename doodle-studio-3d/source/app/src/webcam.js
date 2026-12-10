@@ -650,6 +650,7 @@ export function openWebcam(ctx, services = {}) {
             mouthSamples.push({ ...face.mouthSample, at: now }); mouthSamples = mouthSamples.filter(s=>now-s.at<1000);
             mouthFeedback.textContent = mouth.available ? `Mouth ${Math.round(mouth.level*100)}% · ${mouth.label} · ${face.mouthSample.gap == null ? 'jaw estimate' : 'jaw + inner lips'}` : 'Mouth landmarks unavailable';
             faceRaw = face.raw; faceCenter ||= { ...face.raw };
+            if (!(faceCenter.dist > 1) && face.raw.dist > 1) { faceCenter = { ...faceCenter, dist: face.raw.dist }; persistCenter(); ctx.changed(); }   // older calibrations have no distance yet
             if (!(faceCenter.headSpan > .02) && face.raw.headSpan > .02) {
               faceCenter = { ...faceCenter, headSpan: face.raw.headSpan };
               scene.webcamFaceSettings.center = { ...faceCenter }; ctx.changed();

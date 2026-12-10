@@ -105,8 +105,12 @@ export function readFace(result, faces, settings = {}) {
   const points = result.faceLandmarks[0], left = points[33], right = points[263];
   if (left && right && [left.x,left.y,right.x,right.y].every(Number.isFinite))
     raw.headSpan = Math.hypot(left.x-right.x,left.y-right.y,(left.z||0)-(right.z||0));
+  // distance to the webcam from the face model's own transform: unlike the eye span, it does not shrink when
+  // the head turns or nods (the span did, which read as leaning back and slid Bunny's head off his neck)
+  if (m && [m[12], m[13], m[14]].every(Number.isFinite)) { const d = Math.hypot(m[12], m[13], m[14]); if (d > 1) raw.dist = d; }
   const center = settings.center || raw, amount = settings.amount ?? 1;
-  const forward = raw.headSpan > .02 && center.headSpan > .02 ? (1-center.headSpan/raw.headSpan)*30*amount : 0;
+  const forward = raw.dist > 1 && center.dist > 1 ? (1-raw.dist/center.dist)*30*amount
+    : raw.headSpan > .02 && center.headSpan > .02 ? (1-center.headSpan/raw.headSpan)*30*amount : 0;
   const cheeky = emotion === 'smile' && smile > .35 && jaw < .23 && (mouth.gap == null || mouth.gap < .14);
   const mouthAct = cheeky ? 5 : emotion === 'smile' ? 1 : pout ? 2 : (emotion === 'sad' || emotion === 'frown') ? 3 : 0;
   const values = {
