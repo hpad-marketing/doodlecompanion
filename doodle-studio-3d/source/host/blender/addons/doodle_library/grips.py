@@ -758,15 +758,17 @@ def _set_ik(arm, side, value, frame):
     bpy.context.view_layer.update()
 
 
-def hold_window(sides, f, until, ease=4):
-    """Keep a grip only from frame f to `until`: the IK hand holds the spot the grip found, and the
-    arm eases into IK just before f and back to its own (Doodle Studio) angles just after `until`."""
+def hold_window(sides, f, until, ease=8):
+    """Keep a grip only from frame f to `until`. Call it at frame f, right after attach().
+
+    The IK hand holds the spot the grip found and rides on his torso (a marker on the torso bone
+    set at f), so it stays in the paw through hops, squash, turns and walking. The arm eases into IK
+    over `ease` frames before f and back to its own (Doodle Studio) angles after `until`."""
     arm = rig()
     if arm is None:
         return
     owner, _ = _arm_ik_owner(arm)
-    sc = bpy.context.scene
-    keep = sc.frame_current
+    tb = arm.pose.bones.get('torso')
     for side in ('R', 'L'):
         prop = 'arm_ik.' + side
         if side not in sides:
@@ -777,24 +779,41 @@ def hold_window(sides, f, until, ease=4):
         pb = arm.pose.bones.get('hand_ik.' + side)
         if pb is not None:
             # the per-frame pose pass keyed this control on every frame before the props came in:
-            # inside the hold only the grip's key counts
+            # through the hold and its eases only the grip's keys count, so the hand glides in and out
             ad = arm.animation_data
             from .motions import action_curves  # 5.x has no Action.fcurves
             for fc in (action_curves(ad.action) if ad and ad.action else []):
                 if fc.data_path.startswith('pose.bones["%s"]' % pb.name):
                     kps = fc.keyframe_points
                     for i in reversed(range(len(kps))):
-                        if f < kps[i].co.x <= until + 1:
+                        x = kps[i].co.x
+                        if f - ease < x < f or f < x < until + 1 + ease:
                             kps.remove(kps[i], fast=True)
                     fc.update()
-            sc.frame_set(f)
             rp = {'QUATERNION': 'rotation_quaternion', 'AXIS_ANGLE': 'rotation_axis_angle'}.get(pb.rotation_mode, 'rotation_euler')
+            pb.keyframe_insert('location', frame=f, group=pb.name)
+            pb.keyframe_insert(rp, frame=f, group=pb.name)
             pb.keyframe_insert('location', frame=until + 1, group=pb.name)
             pb.keyframe_insert(rp, frame=until + 1, group=pb.name)
+            if tb is not None:
+                # a marker on his torso where the grip put the hand; the hand copies it through the hold
+                bpy.context.view_layer.update()
+                mk = bpy.data.objects.new('dsl hold %s %d' % (side, f), None)
+                bpy.context.scene.collection.objects.link(mk)
+                mk.parent, mk.parent_type, mk.parent_bone = arm, 'BONE', tb.name
+                bpy.context.view_layer.update()
+                mk.matrix_world = arm.matrix_world @ pb.matrix
+                mk.hide_viewport = mk.hide_render = True
+                con = pb.constraints.new('COPY_TRANSFORMS')
+                con.name = 'dsl hold %d' % f
+                con.target = mk
+                for fr, v in ((f - 1, 0.0), (f, 1.0), (until + 1, 1.0), (until + 2, 0.0)):
+                    con.influence = v
+                    con.keyframe_insert('influence', frame=fr)
         for fr, v in ((f - ease, 0.0), (f, 1.0), (until + 1, 1.0), (until + 1 + ease, 0.0)):
             _set_prop(owner, prop, v)
             owner.keyframe_insert('["%s"]' % prop, frame=fr)
-    sc.frame_set(keep)
+    bpy.context.view_layer.update()
 
 
 def _pose_ik_hand(arm, side, hf, want, frame):
