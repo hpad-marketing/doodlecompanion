@@ -14,6 +14,7 @@ import bmesh
 from mathutils import Vector
 
 MOUNT = 0.30        # a piece within this of a side (m) goes with it
+NEAR = 1.20         # a piece standing this close to a dropped side goes too, once it blocks the characters
 COS30 = 0.866
 
 
@@ -102,7 +103,34 @@ def _keyed_hide(ob, frames, hidden):
             prev = v
 
 
-def apply(cam, first, last, room, log=print):
+def _blocks(cam, aims, lo, hi):
+    """does a line from the camera to any aim point pass through the box (lo, hi)?"""
+    for t in aims:
+        d = t - cam
+        t0, t1 = 0.0, 1.0
+        ok = True
+        for a in range(3):
+            if abs(d[a]) < 1e-9:
+                if cam[a] < lo[a] or cam[a] > hi[a]:
+                    ok = False
+                    break
+                continue
+            u0, u1 = (lo[a] - cam[a]) / d[a], (hi[a] - cam[a]) / d[a]
+            if u0 > u1:
+                u0, u1 = u1, u0
+            t0, t1 = max(t0, u0), min(t1, u1)
+            if t0 > t1:
+                ok = False
+                break
+        if ok:
+            return True
+    return False
+
+
+def apply(cam, first, last, room, log=print, aims=None):
+    """aims: {frame: [Vector]} points on the characters (middle, head); with them, a piece
+    standing by a dropped side goes too from the frame it first blocks them until the camera
+    comes back in, as in the editor"""
     sc = bpy.context.scene
     shells = [o for o in sc.objects if o.type == 'MESH' and o.get('dsl_shell') and not o.hide_render and not o.get('ds_wallcut_split')]
     if not shells or not cam:
@@ -129,13 +157,26 @@ def apply(cam, first, last, room, log=print):
         # pieces mounted on a side go with it
         for ob in pieces:
             corners = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
-            on = []
+            lo = Vector((min(c.x for c in corners), min(c.y for c in corners), min(c.z for c in corners)))
+            hi = Vector((max(c.x for c in corners), max(c.y for c in corners), max(c.z for c in corners)))
+            on, near = [], []
             for k, (n, p, _) in enumerate(sides):
                 d = [(c - p).dot(n) for c in corners]
                 if max(d) < MOUNT and min(d) > -MOUNT:
                     on.append(k)
-            if on:
-                _keyed_hide(ob, frames, {f: any(behind[k][f] for k in on) for f in frames})
+                elif max(d) < NEAR and min(d) > -MOUNT:
+                    near.append(k)
+            hide = {f: any(behind[k][f] for k in on) for f in frames}
+            if near and aims:
+                gone = False
+                for f in frames:
+                    out = any(behind[k][f] for k in near)
+                    pts = aims.get(f) or []
+                    held = any(all(lo[a] <= t[a] <= hi[a] for a in range(3)) for t in pts)   # what he sits on or holds stays
+                    gone = out and not held and (gone or _blocks(cams[f], pts, lo, hi))
+                    hide[f] = hide[f] or gone
+            if any(hide.values()):
+                _keyed_hide(ob, frames, hide)
         n_cut = sum(1 for b in behind if any(b.values()))
         cut += n_cut
         log(f'wallcut: {sh.name}: {n_cut} of {len(sides)} sides drop out while the camera is behind them')
