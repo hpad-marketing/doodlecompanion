@@ -390,6 +390,9 @@ def place(items, log):
                     if it.get('scale'):   # on top of the room (true) size the prop came in at
                         ob.scale = tuple(float(a) * b for a, b in zip(it['scale'], ob.scale))
                 if ob is not None and it.get('until') is not None:
+                    if f > 1:   # not there before its frame either (a bool key holds its value back to frame 0)
+                        ob.hide_render = True
+                        ob.keyframe_insert('hide_render', frame=f - 1)
                     for v, fr in ((True, f), (False, int(it['until']) + 2)):
                         ob.hide_render = not v
                         ob.keyframe_insert('hide_render', frame=fr)
