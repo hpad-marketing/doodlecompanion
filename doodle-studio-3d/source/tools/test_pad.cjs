@@ -45,14 +45,14 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await tap(5);
     const laugh = await p.evaluate(() => fetch('bunny3d.json').then(r => r.json()).then(j => j.face.faces.indexOf('03 Laughing')));
     ok(kk(await st(), 'expression').find(k => k.f === 10)?.v === laugh, 'R1 keys 03 Laughing at the playhead');
-    await tap(16);
+    await tap(9);
     ok(await p.evaluate(() => document.body.classList.contains('pad-rec') && getComputedStyle(document.querySelector('#hud')).visibility === 'hidden'), 'recording: the viewport labels are hidden');
     ok(/REC/.test(await p.evaluate(() => document.querySelector('.pad-chip').textContent)), 'the chip says REC');
     await p.evaluate(() => { __pad.axes[0] = -0.8; __pad.axes[3] = -0.6; });
     await wait(500); await p.evaluate(() => __press(6, true)); await wait(400); await p.evaluate(() => __press(6, false));
     await wait(1100);
     await p.evaluate(() => { __pad.axes[0] = 0; __pad.axes[3] = 0; });
-    await tap(16); await wait(300);
+    await tap(9); await wait(300);
     ok(await p.evaluate(() => !document.body.classList.contains('pad-rec')), 'the labels come back after the take');
     // like OBS: stopping saves the video by itself, into the folder picked once
     for (let t = 0; t < 480 && !fs.readdirSync(recDir).some(f => /\.mp4$/.test(f)); t++) await wait(500);
@@ -81,7 +81,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     // arms mode
     await tap(12);
     await p.evaluate(() => ds3d.padTab('ps')); await wait(200);
-    ok(/Steam/.test(await p.evaluate(() => document.querySelector('.pad-panel').textContent)), 'the Pad tab has the PS button switch and the Steam note');
+    ok(/Steam/.test(await p.evaluate(() => document.querySelector('.pad-panel').textContent)), 'the Pad tab has the record-button choice and the Steam note');
     await p.evaluate(() => ds3d.goto(40)); await wait(200);
     // △○✕□ actions: □ resets the whole pose, ✕ brings the eyes back
     await p.evaluate(() => { __pad.axes[0] = 0; }); await tap(12); await p.evaluate(() => { __pad.axes[0] = -1; }); await wait(800); await p.evaluate(() => { __pad.axes[0] = 0; }); await wait(300);
@@ -97,11 +97,13 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     ok(gz[kk(await st(), 'gaze').find(k => k.f === 40)?.v] === 'Center', 'clicking the touchpad brings the gaze back to the camera');
     ok(/Arms/.test(await p.evaluate(() => document.querySelector('.pad-chip').textContent)), 'D-pad ↑ switches the sticks to the arms');
     await p.evaluate(() => ds3d.goto(120)); await wait(200);
-    await tap(16);   // PS button: record
-    ok(await p.evaluate(async () => (await import('/src/pad-live.js')).padRecording()), 'the PS button starts recording');
+    await tap(9);   // Options: record (PS is left to Steam)
+    ok(await p.evaluate(async () => (await import('/src/pad-live.js')).padRecording()), 'the Options button starts recording');
     await p.evaluate(() => { __pad.axes[0] = -1; }); await wait(1300); await p.evaluate(() => { __pad.axes[0] = 0; }); await wait(500);
-    await tap(16); await wait(300);
+    await tap(9); await wait(300);
     ok(!(await p.evaluate(async () => (await import('/src/pad-live.js')).padRecording())), 'and stops it');
+    await tap(16); await wait(200);
+    ok(!(await p.evaluate(async () => (await import('/src/pad-live.js')).padRecording())), 'PS does nothing by default (Steam grabs it on Windows)');
     s = await st();
     const ak = kk(s, 'armL');
     ok(ak.length >= 4 && Math.max(...ak.map(k => k.v)) > 90 && Math.max(...ak.map(k => k.v)) <= 120, `left stick left raises the left arm, up to the 120° limit (max ${Math.max(...ak.map(k => k.v))})`);
@@ -120,7 +122,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await p.locator('.pad-panel .pad-axis').filter({ hasText: 'Left stick ← →' }).locator('input[type=number]').first().dispatchEvent('change');
     ok(await p.evaluate(() => ds3d.padState().mapping.body.arms.lx.lo) === 50 && await p.evaluate(() => ds3d.padState().mapping.faces.R1) === '22 Love', 'the panel saved the new limit and face for this scene');
     await p.evaluate(() => ds3d.goto(200)); await wait(200);
-    await tap(16); await p.evaluate(() => { __pad.axes[0] = -1; }); await wait(1200); await p.evaluate(() => { __pad.axes[0] = 0; }); await tap(16); await wait(300);
+    await tap(9); await p.evaluate(() => { __pad.axes[0] = -1; }); await wait(1200); await p.evaluate(() => { __pad.axes[0] = 0; }); await tap(9); await wait(300);
     const ak2 = kk(await st(), 'armL').filter(k => k.f >= 200);
     ok(ak2.length && Math.max(...ak2.map(k => k.v)) <= 50.01, `the new 50° limit holds (max ${Math.max(...ak2.map(k => k.v))})`);
     await p.evaluate(() => ds3d.undo());

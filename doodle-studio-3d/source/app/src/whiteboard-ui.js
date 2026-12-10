@@ -128,7 +128,7 @@ export function card(ctx) {
       h('button', { title: 'Hard cut at the playhead to the board filling the frame', onclick: () => run({ action: 'cut_board' }) }, 'Cut to board'),
       h('button', { title: 'Hard cut at the playhead back to him and the board', onclick: () => run({ action: 'cut_presenter' }) }, 'Back to presenter'),
       h('button', { title: 'His pointer hand reaches toward the board, keyed at the playhead (the Pad arms take over live)', onclick: () => run({ action: 'point' }) }, 'Point at board'),
-      s.drawings.some(d => d.mode === 'additive') ? h('button', { title: 'Additive drawings: the next part draws on from the playhead (Pad: Options while recording)', onclick: () => run({ action: 'cue' }) }, 'Next part here') : null),
+      s.drawings.some(d => d.mode === 'additive') ? h('button', { title: 'Additive drawings: the next part draws on from the playhead (Pad: a shape button set to Next part)', onclick: () => run({ action: 'cue' }) }, 'Next part here') : null),
   ] : [];
   return h('div', { class: 'podcast-card whiteboard-card' },
     h('h3', {}, 'Whiteboard mode'),

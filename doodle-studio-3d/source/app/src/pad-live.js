@@ -11,7 +11,7 @@
 //        camNow(home), snapshot(), base(id, snap), limits(id), key(id, f, v, ease), dropKeys(ids, from, to), pushUndo(label),
 //        refresh(), motions(), motionPicker(rows, opts), picture(row), useMotion(id), hud(show), chipHost() }
 
-// Standard Gamepad mapping (Chrome/Electron, DualSense over USB or Bluetooth). PS (16) can start and stop recording (scene.pad.psRecord).
+// Standard Gamepad mapping (Chrome/Electron, DualSense over USB or Bluetooth). Options (9) starts and stops recording by default (scene.pad.recordBtn: 'options' | 'ps' | 'touchpad'); PS is free by default because Steam grabs it.
 import { gestures, connectTouch } from './pad-touch.js';
 
 export const BTN = { cross: 0, circle: 1, square: 2, triangle: 3, L1: 4, R1: 5, L2: 6, R2: 7, create: 8, options: 9, L3: 10, R3: 11, up: 12, down: 13, left: 14, right: 15, ps: 16, touchpad: 17 };
@@ -39,7 +39,7 @@ export const DEFAULT_PAD = {
   touchGaze: true, headGaze: 8,
   gazeMode: 'webcam',   // 'webcam': the webcam tracks his eyes; 'center': his eyes stay on the camera (the touchpad can still aim them)
   followCam: false,     // head and eyes follow the camera wherever it goes   // touchpad: a finger aims the gaze, the head turns up to this many degrees with it
-  psRecord: true,   // the PS button starts and stops recording too (the touchpad always does)
+  recordBtn: 'options',   // which button starts and stops recording: 'options' (default; Steam grabs PS on Windows), 'ps', or 'touchpad' (hold the click a second)
   mic: true,        // record the live mic with the take (lossless 48 kHz/24-bit WAV, kept as a voice layer and muxed into the MP4)
   micFx: 'profile', // voice chain for the MP4 and its WAV: 'profile' (tuned for the Sennheiser Profile) or 'raw'
 };
@@ -65,7 +65,7 @@ let saving = false, lastSecs = -1, inspect = 'ps', inspectCalm = false;
 // ---------------------------------------------------------------- touchpad: gaze. A finger aims his eyes (and a little of his head) at that
 // part of the screen and the gaze holds when it lifts; a click brings him back to looking into the camera.
 const GAZE_GRID = [5, 3, 6, 1, 0, 2, 7, 4, 8];   // screen grid order: up-left, up, up-right / left, centre, right / down-left, down, down-right
-let headAim = { yaw: 0, nod: 0 }, headOff = { yaw: 0, nod: 0 }, gazeCell = -1, clickAt = 0, hid = null, touchAim = null;
+let headAim = { yaw: 0, nod: 0 }, headOff = { yaw: 0, nod: 0 }, gazeCell = -1, clickAt = 0, createAt = 0, createSaved = false, hid = null, touchAim = null;
 function aimGaze(x, y) {
   const pad = padOf(ctx.scene());
   if (pad.touchGaze === false) return;
@@ -151,6 +151,8 @@ export function padOf(scene) {
   for (const m of Object.keys(d.body)) for (const a of Object.keys(d.body[m])) out.body[m][a] = { ...d.body[m][a], ...(p.body?.[m]?.[a] || {}) };
   return out;
 }
+// which button records: older scenes saved psRecord (true = PS); every scene now defaults to Options
+export function recordButton(pad) { return ['options', 'ps', 'touchpad'].includes(pad?.recordBtn) ? pad.recordBtn : 'options'; }
 export function padConnected() {
   const pads = (navigator.getGamepads?.() || []).filter(Boolean);
   return pads.find(g => /dualsense|dualshock|wireless controller|054c/i.test(g.id)) || pads[0] || null;
@@ -347,18 +349,24 @@ export function padTick(now) {
     live.tx += Math.cos(r) * s; live.ty += Math.sin(r) * s;
     liveFrame = ctx.frame();
   }
-  // PS records (when switched on; otherwise a long press on the touchpad does). The touchpad click goes to the gesture reader: back to the camera
-  if (pad.psRecord !== false && down(BTN.ps)) toggleRecord();
+  // the record button (Options by default; PS or a long touchpad click if chosen). The touchpad click goes to the gesture reader: back to the camera
+  const rb = recordButton(pad);
+  if (rb === 'ps' && down(BTN.ps)) toggleRecord();
+  if (rb === 'options' && down(BTN.options)) toggleRecord();
   if (down(BTN.touchpad)) { touchGest.press(true); clickAt = now; }
-  if (up(BTN.touchpad)) { if (pad.psRecord === false && now - clickAt > 600) toggleRecord(); else touchGest.press(false); }
+  if (up(BTN.touchpad)) { if (rb === 'touchpad' && now - clickAt > 600) toggleRecord(); else touchGest.press(false); }
   for (const [slot] of FACE_SLOTS) { if (down(BTN[slot])) pressFace(slot); else if (up(BTN[slot])) releaseFace(); }
   for (const [slot, label] of PRESET_SLOTS) if (down(BTN[slot])) runShape(slot, label);
-  if (down(BTN.options)) {
+  // saving an angle: Options when it isn't the record button, otherwise holding Create for half a second
+  const saveAngle = () => {
     if (!bookmarks.length) bookmarks.push(ctx.camNow(true));   // angle 1 is always the home shot
     bookmarks.push({ ...(live || ctx.camNow()) }); bmIndex = bookmarks.length - 1;
-    ctx.toast(`Camera angle ${bookmarks.length} saved. Create eases through the saved angles.`, 2500);
-  }
-  if (down(BTN.create)) {
+    ctx.toast(`Camera angle ${bookmarks.length} saved. Tap Create to ease through the saved angles.`, 2500);
+  };
+  if (rb !== 'options' && down(BTN.options)) saveAngle();
+  if (down(BTN.create)) { createAt = now; createSaved = false; }
+  if (b[BTN.create] && !createSaved && createAt && now - createAt > 500) { createSaved = true; saveAngle(); }
+  if (up(BTN.create) && !createSaved) {
     if (!bookmarks.length) bookmarks.push(ctx.camNow(true));
     bmIndex = (bmIndex + 1) % bookmarks.length; live = live || ctx.camNow();
     glide = { from: { ...live }, to: bookmarks[bmIndex], t: 0, dur: 0.8 };
@@ -396,8 +404,8 @@ export function padPanel() {
   const folder = h('code', { class: 'pad-folder', title: 'Where recordings are saved' }, '…');
   const showFolder = f => { folder.textContent = f || `DeepInDoodles\\${sc.name || 'Scene'}\\work\\takes`; };
   ctx.api('record-folder', {}).then(r => showFolder(r.folder)).catch(() => showFolder(null));
-  const steamNote = h('p', { class: 'hint' }, 'Steam and the Xbox Game Bar can also react to the PS button. If one pops up, close Steam or turn off its Guide button (Steam › Settings › Controller).');
-  ctx.api('steam-running', {}).then(r => { if (r.running) { steamNote.textContent = 'Steam is running, so the PS button may open it too. Close Steam, or turn off its Guide button (Steam › Settings › Controller).'; steamNote.classList.add('warn'); } }).catch(() => {});
+  const steamNote = h('p', { class: 'hint' }, 'PS is left free because Steam and the Xbox Game Bar grab it on Windows.');
+  ctx.api('steam-running', {}).then(r => { if (r.running) { if (recordButton(padOf(ctx.scene())) === 'ps') { steamNote.textContent = 'Steam is running, so the PS button may open it too. Record with Options instead, or close Steam.'; steamNote.classList.add('warn'); } } }).catch(() => {});
   // a strip of face pictures, inline (no pop-up): click to set
   const faceStrip = (cur, set, allowNone) => h('div', { class: 'pad-strip', role: 'listbox', 'aria-label': 'Faces' },
     ...(allowNone ? [h('button', { role: 'option', 'aria-pressed': String(!cur), title: 'No face on this button', onclick: () => set(null) }, h('span', { class: 'pad-none' }, '—'), h('span', {}, 'None'))] : []),
@@ -421,12 +429,14 @@ export function padPanel() {
     L2: ['L2', 'Face while held'], L1: ['L1', 'Face while held'], R2: ['R2', 'Face while held'], R1: ['R1', 'Face while held'],
     dpad: ['D-pad', 'Mode: ← camera · ↑ arms · ↓ legs · → torso'], lstick: ['Left stick', 'Orbit · left limb'], rstick: ['Right stick', 'Push in, slide · right limb'],
     triangle: ['△', ''], circle: ['○', ''], cross: ['✕', ''], square: ['□', ''],
-    touchpad: ['Touchpad', 'Finger aims his eyes · click: back to the camera'], ps: ['PS', 'Record / stop'], mic: ['Mic', 'Your voice, recorded with every take'], create: ['Create', 'Ease to the next saved angle'], options: ['Options', 'Save the camera angle'],
+    touchpad: ['Touchpad', 'Finger aims his eyes · click: back to the camera'], ps: ['PS', 'Not used (Steam grabs it)'], mic: ['Mic', 'Your voice, recorded with every take'], create: ['Create', 'Tap: next saved angle · hold: save this angle'], options: ['Options', 'Record / stop'],
   };
   const sub = k => {
     if (FACE_SLOTS.some(f => f[0] === k)) return pad.faces[k] || 'No face';
     if (PRESET_SLOTS.some(f => f[0] === k)) { const a = pad.actions[k] || 'motion'; return a === 'motion' ? motions.find(r => r.id === pad.presets[k])?.name || 'No preset' : SHAPE_ACTIONS.find(x => x[0] === a)[1]; }
-    if (k === 'ps') return pad.psRecord !== false ? '● Record' : 'Not used';
+    if (k === 'ps') return recordButton(pad) === 'ps' ? '● Record' : 'Not used';
+    if (k === 'options') return recordButton(pad) === 'options' ? '● Record' : 'Save angle';
+    if (k === 'create') return recordButton(pad) === 'options' ? 'Angles' : 'Next angle';
     if (k === 'dpad') return MODES.find(x => x[0] === mode)[1] + ' now';
     if (k === 'touchpad') return pad.touchGaze !== false ? 'Gaze' : 'Click: centre';
     return KEYS[k][1];
@@ -484,17 +494,20 @@ export function padPanel() {
             h('button', { role: 'radio', 'aria-checked': String((pad.micFx || 'profile') === v), 'aria-pressed': String((pad.micFx || 'profile') === v), title: t, onclick: () => { pad.micFx = v; save(); draw(); } }, n)))),
         h('p', { class: 'hint' }, 'Recorded lossless (48 kHz, 24-bit) the moment you press record, kept as a voice layer on the timeline. The MP4 gets 320 kbps sound with the voice setting above, and a 24-bit WAV saves beside it for Premiere.')];
     }
-    if (k === 'ps') return [head,
-      h('div', { class: 'pad-row' }, check('PS starts and stops recording', pad.psRecord !== false, v => { pad.psRecord = v; }, 'Off: hold the touchpad click for a second instead'),
-        check('Save a video when I stop', pad.saveVideo !== false, v => { pad.saveVideo = v; })),
+    const recBtnRow = () => h('div', { class: 'pad-row' }, h('b', {}, 'Record with'),
+      h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Record button' }, ...[['options', 'Options', 'Press Options to start, again to stop'], ['ps', 'PS', 'Steam and the Xbox Game Bar can grab PS on Windows'], ['touchpad', 'Hold touchpad', 'Hold the touchpad click for a second']].map(([v, n, t]) =>
+        h('button', { role: 'radio', 'aria-checked': String(recordButton(pad) === v), 'aria-pressed': String(recordButton(pad) === v), title: t, onclick: () => { pad.recordBtn = v; save(); draw(); } }, n))),
+      check('Save a video when I stop', pad.saveVideo !== false, v => { pad.saveVideo = v; }));
+    const recPanel = () => [head, recBtnRow(),
       h('div', { class: 'pad-row' }, h('span', { class: 'hint' }, 'Saves to'), folder,
         h('button', { class: 'pad-mini', onclick: async () => { try { const r = await ctx.api('pick-record-folder', {}); showFolder(r.folder); } catch (e) { ctx.toast(e.message, 5000); } } }, 'Change…'),
         h('button', { class: 'pad-mini', title: 'Back to the scene\'s own takes folder', onclick: async () => { const r = await ctx.api('pick-record-folder', { clear: true }); showFolder(r.folder); } }, 'Default')),
-      h('p', { class: 'hint' }, 'Press PS (or ● Rec in the Canvas header), perform, press it again: the MP4 with your voice saves itself as Scene_take_001, 002… Your moves also stay on the timeline as keys.'), steamNote];
+      h('p', { class: 'hint' }, `Press ${{ options: 'Options', ps: 'PS', touchpad: 'and hold the touchpad click' }[recordButton(pad)]} (or ● Rec in the Canvas header), perform, press it again: the MP4 with your voice saves itself as Scene_take_001, 002… Your moves also stay on the timeline as keys.`), steamNote];
+    if (k === 'ps' || (k === 'options' && recordButton(pad) === 'options')) return recPanel();
     if (k === 'options' || k === 'create') return [head, h('div', { class: 'pad-row' },
       h('span', { class: 'hint' }, `${bookmarks.length || 1} angle${bookmarks.length > 1 ? 's' : ''} saved (the first is the home shot).`),
       h('button', { class: 'pad-mini', onclick: () => { bookmarks = []; bmIndex = -1; draw(); } }, 'Forget saved angles')),
-      h('p', { class: 'hint' }, 'Options saves where the camera is now. Create eases to the next saved angle. Sticks pressed in make any move slow and eased.')];
+      h('p', { class: 'hint' }, (recordButton(pad) === 'options' ? 'Hold Create for half a second to save where the camera is now' : 'Options saves where the camera is now') + '. Tap Create to ease to the next saved angle. Sticks pressed in make any move slow and eased.'), recBtnRow()];
     return [head];
   };
   const small = new Set(['triangle', 'circle', 'cross', 'square', 'create', 'options', 'L1', 'L2', 'R1', 'R2']);
