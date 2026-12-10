@@ -398,6 +398,8 @@ def ink_now(ctx):
         zoom = ctx['base_ortho'] / (depth * 36.0 / max(1.0, cam.data.lens))
     if int(ctx.get('ink_follow') or 0) == 2:   # thin out when far, never thicker up close
         return ctx['ink_base'] * max(ctx.get('thin_min', 0.5), min(1.0, zoom))
+    if int(ctx.get('ink_follow') or 0) == 3:   # thin out when far, keep the weight up close
+        return ctx['ink_base'] * max(ctx.get('thin_min', 0.5), min(ctx.get('hold_max', 2.5), zoom))
     return ctx['ink_base'] * max(0.4, min(3.5, zoom))
 
 

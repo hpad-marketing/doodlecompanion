@@ -318,7 +318,7 @@ body.pad-rec #hud{visibility:hidden}
 .pad-strip button[aria-pressed=true]{background:#1F1F1D;color:#E0A64B}
 .pad-strip button[aria-pressed=true] img{filter:invert(1) sepia(1) saturate(3) hue-rotate(5deg)}
 .pad-none{display:grid;place-items:center;width:64px;height:52px;font:800 20px system-ui}
-.pad-motions .libx-grid{max-height:170px}
+.pad-motions .libx-grid{max-height:none;grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
 .pad-axis{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
 .pad-axis b{width:8.5em;flex:none}
 .pad-axis select{width:12em}
@@ -360,3 +360,40 @@ body.pad-rec #hud{visibility:hidden}
 .room-shape h4, .my-assets h4 { margin: 10px 0 4px; }
 .room-slider { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .room-slider output { min-width: 4.2em; font-variant-numeric: tabular-nums; }
+
+/* Pad tab: every list is a grid with as many columns as fit (no long single rows) */
+.pad-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px;align-content:start}
+.pad-grid.big{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+.pad-grid.wide{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.pad-grid button{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;padding:4px;border:1.5px solid #1F1F1D;border-radius:8px;background:transparent;font:600 10px system-ui;white-space:normal;height:auto}
+.pad-grid.wide button{flex-direction:row;justify-content:flex-start;gap:8px;font-size:12px;padding:6px 10px}
+.pad-grid button img{width:100%;max-width:96px;height:56px;object-fit:contain}
+.pad-grid.big button img{max-width:none;height:84px;object-fit:cover;border-radius:4px}
+.pad-grid button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pad-grid button[aria-pressed=true]{background:#1F1F1D;color:#E0A64B}
+.pad-grid button[aria-pressed=true] img{filter:invert(1) sepia(1) saturate(3) hue-rotate(5deg)}
+.pad-grid.big button[aria-pressed=true] img{filter:none}
+.pad-del{position:absolute;top:2px;right:4px;font:800 12px system-ui;opacity:.75;cursor:pointer}
+/* the Pad menu: driven by the controller alone */
+.padm{position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:color-mix(in srgb,#1F1F1D 45%,transparent)}
+.padm-card{width:min(1280px,94vw);height:min(820px,90vh);display:flex;flex-direction:column;gap:10px;padding:14px;background:#E0A64B;color:#1F1F1D;border:2px solid #1F1F1D;border-radius:4px;box-shadow:8px 8px 0 #1F1F1D}
+.padm-tabs,.padm-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.padm-tabs button{font-size:15px;min-height:36px;padding:0 14px}
+.padm-key{font:800 11px system-ui;padding:2px 6px;border:1.5px solid #1F1F1D;border-radius:6px}
+.padm-x{margin-left:auto}
+.padm-grid{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;align-content:start;padding:4px}
+.padm-grid.big{grid-template-columns:repeat(auto-fill,minmax(118px,1fr))}
+.padm-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:96px;height:auto;padding:6px;border:2px solid #1F1F1D;border-radius:10px;background:transparent;color:#1F1F1D;white-space:normal;text-align:center;font:600 11px system-ui}
+.padm-tile b{font:800 12px system-ui;line-height:1.15}
+.padm-sub{font-size:10px;opacity:.8}
+.padm-pic img{width:100%;max-width:120px;height:76px;object-fit:contain}
+.padm-pic .pic,.padm-pic img,.padm-pic video,.padm-pic canvas{max-height:76px}
+.padm-glyph{font:800 26px system-ui;line-height:1}
+.padm-tile.on{background:color-mix(in srgb,#F3D08E 70%,transparent)}
+.padm-tile.sel{background:#1F1F1D;color:#E0A64B;outline:3px solid #F3D08E;outline-offset:-5px}
+.padm-tile.sel img{filter:invert(1) sepia(1) saturate(3) hue-rotate(5deg)}
+.padm-foot{display:flex;gap:14px;align-items:center;font:700 13px system-ui;border-top:1.5px solid #1F1F1D;padding-top:8px}
+.padm-note{margin-left:auto}
+/* the button guide along the bottom of the Canvas panel */
+.pad-legend{position:absolute;left:8px;right:8px;bottom:6px;z-index:5;display:flex;flex-wrap:wrap;gap:4px 12px;padding:5px 9px;background:#1F1F1D;color:#F3D08E;font:600 11px system-ui;border-radius:3px;pointer-events:none;opacity:.92}
+.pad-legend b{color:#E0A64B;font-weight:800}

@@ -511,9 +511,10 @@ function bakeLook() {
 }
 // Follow camera, live (Pad and webcam performance): where his head should point for a camera that is
 // not keyed yet. Same aim as the bake: the neck first, and the body angle he would need past its limit.
-export function liveLook(cam, f) {
+export function liveLook(cam, f, over = {}) {
   const p = ctx.project(), yawMax = limitOf('headYaw', 50) * 0.92, nodMax = limitOf('headNod', 18) * 0.95;
-  const val = id => valueAt(p, id, f), S = ctx.view.data.S, sc = val('s') || 1;
+  // over: where the Pad has him right now (walk mode moves and turns him before any key exists)
+  const val = id => (over && id in over ? Number(over[id]) : valueAt(p, id, f)), S = ctx.view.data.S, sc = val('s') || 1;
   const H = new THREE.Vector3(val('bodyX') / STAGE_BODY_UNIT * S, val('depth') * S, -val('bodyY') / STAGE_BODY_UNIT * S + 0.487 * sc);
   const d = posOf({ ...camAt(f), ...cam }).sub(H);
   const camYaw = Math.atan2(d.x, -d.y) / RAD, elev = Math.atan2(d.z, Math.hypot(d.x, d.y)) / RAD;

@@ -57,7 +57,7 @@ import * as POD from './podcast.js';
 import * as WB from './whiteboard.js';
 import * as WBUI from './whiteboard-ui.js';
 import { WhiteboardStage } from './whiteboard3d.js';
-import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture, faceThumb } from './libview.js';
+import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, motionFamily, picture as libPicture, faceThumb } from './libview.js';
 
 const $ = s => document.querySelector(s) || DOCK.query(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -166,7 +166,7 @@ const TIPS = {
   squashBody: 'The belly: plus squashes down and out, minus stretches up and thin. Volume stays the same, the feet stay planted and the face never changes size. Animate › Squash and stretch keys a whole hit for you.',
 };
 const EXTRA_RANGE = { handLScale: [1,2,.01], handRScale: [1,2,.01], elbowLForward: [0,120,.01], elbowRForward: [0,120,.01], headForward: [-5, 8, .01], browL: [-1, 2, .001], browR: [-1, 2, .001], mouthOpen: [-1, 1, .001], mouthWidth: [.45, 1.65, .001], mouthTeeth: [0, 1, 1], mouthAct: [0, 9, 1], legReach: [0, 100, 1], earLScale: [50, 150, 1], earRScale: [50, 150, 1], earLSquash: [-50, 30, 1], earRSquash: [-50, 30, 1], noseWiggle: [-100, 100, 1], noseSniff: [0, 100, 1],
-  bodyX: [-400, 400, 1], bodyY: [-200, 200, 1], depth: [-4, 4, 0.05], s: [0.3, 2, 0.01], bodyRot: [-45, 45, 1], breath: [0, 90, 1],
+  bodyX: [-1000, 1000, 1], bodyY: [-200, 200, 1], depth: [-8, 8, 0.05], s: [0.3, 2, 0.01], bodyRot: [-45, 45, 1], breath: [0, 90, 1],
   'cam.yaw': [-180, 180, 1], 'cam.pitch': [-60, 89, 1], 'cam.dist': [0.03, 120, 0.01], 'cam.lens': [2, 400, 0.1], 'cam.roll': [-45, 45, 1],
   'cam.tx': [-10, 10, 0.01], 'cam.ty': [-10, 10, 0.01], 'cam.tz': [-0.5, 10, 0.01], 'cam.focus': [0, 60, 0.05], 'cam.fstop': [0.7, 22, 0.1], squash: [-30, 30, 1], squashBody: [-30, 30, 1] };
 const LENSES = [2, 6, 10, 15, 24, 35, 50, 85, 135, 200, 400];
@@ -635,9 +635,9 @@ const sceneFrames = () => scene.shots.reduce((n, s) => n + s.length, 0);
 // ---------------------------------------------------------------- values
 function current(id) {
   if(timelineTake?.phase==='review' && timelineTake.shot===project && timelineTake.audition) return valueAt({...project,...timelineTake.after},id,frame);
-  if (playing && !webcamRecording) return valueAt(project, id, frame);
-  const pb = PAD.liveBody();   // DualSense live: the limbs being driven right now
+  const pb = PAD.liveBody();   // Pad live: what the controller drives right now (limbs, walk, a held face, a motion preview)
   if (pb && id in pb) return pb[id];
+  if (playing && !webcamRecording) return valueAt(project, id, frame);
   return webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : id in preview ? preview[id] : valueAt(project, id, frame);
 }
 
@@ -705,7 +705,7 @@ function viewportValues() {
   return handClearance.values;
 }
 function apply() {
-  view.inkScale = (project.ink ?? 100) / 100;
+  view.inkScale = (project.ink ?? 100) / 100; view.inkMode = inkModeOf(project);
   const vals = seatClamp(viewportValues());
   if (pathWhat && !playing) {
     const sig = JSON.stringify([project.tracks, project.layers, project.length, loadedChar]);
@@ -2587,8 +2587,8 @@ function buildPanel() {
         const sl = h('input', { type: 'range', min: 40, max: 250, step: 5, value: project.ink ?? 100, style: 'flex:1' });
         const set = v => { v = Math.max(40, Math.min(250, Math.round(Number(v) || 100))); pushUndo(); project.ink = v; num.value = sl.value = v; updateHud(); };
         sl.addEventListener('input', () => { num.value = sl.value; }); sl.addEventListener('change', () => set(sl.value)); num.addEventListener('change', () => set(num.value));
-        const mode = h('select', { title: 'How lines respond when the camera moves', onchange: e => { pushUndo(); project.inkMode = e.target.value === 'thin' ? undefined : e.target.value; delete project.inkLock; updateHud(); } },
-          ...[['thin', 'Thin out as the camera pulls back'], ['same', 'Same size at any distance'], ['grow', 'Grow close up, thin far away']].map(([v, t]) => h('option', { value: v, selected: inkModeOf(project) === v }, t)));
+        const mode = h('select', { title: 'How lines respond when the camera moves', onchange: e => { pushUndo(); project.inkMode = e.target.value === 'hold' ? undefined : e.target.value; delete project.inkLock; updateHud(); } },
+          ...[['hold', 'Keep the weight close up, thin out far away'], ['thin', 'Thin out far away, never thicker close up'], ['same', 'Same size at any distance'], ['grow', 'Grow close up, thin far away (strong)']].map(([v, t]) => h('option', { value: v, selected: inkModeOf(project) === v }, t)));
         const all = h('button', { title: 'Copy this line size, camera setting and line noise to every shot in the scene', onclick: () => { pushUndo(); for (const sh of scene.shots) { sh.ink = project.ink ?? 100; sh.inkMode = project.inkMode; sh.inkNoise = project.inkNoise; delete sh.inkLock; } all.textContent = 'Done ✓'; setTimeout(() => { all.textContent = 'Use for every shot'; }, 1500); } }, 'Use for every shot');
         const nNum = h('input', { type: 'number', min: 0, max: 100, step: 5, value: project.inkNoise ?? 50, style: 'width:4.5em' });
         const nSl = h('input', { type: 'range', min: 0, max: 100, step: 5, value: project.inkNoise ?? 50, style: 'flex:1' });
@@ -5555,7 +5555,14 @@ async function exportTakeNow({ from = null, to = null, width = null, height = nu
   return exportTake({ h, api, toast, view: () => view, scene: () => scene, project: () => project, range: timelineRange, goto, frame: () => frame, sceneStart,
     setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null, mode: () => stageOf(scene, project, frame).mode || '' }, { range, width, height, record, mic });
 }
-// DualSense live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
+// the motion rows the Pad shows, with their group (Hand-made, Performance, Mocap, Blender), rebuilt only when the library changes
+let padMotionCache = [null, []];
+function padMotions() {
+  const rows = libraryRows();
+  if (padMotionCache[0] !== rows) padMotionCache = [rows, rows.filter(r => r.category === 'motion').map(r => ({ ...r, family: ({ Doodle: 'Hand-made' })[motionFamily(r)] || motionFamily(r) }))];
+  return padMotionCache[1];
+}
+// Pad live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
 PAD.initPad({ h, toast, scene: () => scene, project: () => project, whiteboard: a => whiteboardNow(a), faces: () => data.face.faces, frame: () => frame, playing: () => playing,
   togglePlay: () => togglePlay(), refresh: () => { apply(); drawTracks(); }, label: id => LABEL[id] || id,
   faceThumb: i => faceThumb(data, i), picture: row => libPicture(h, row), motionPicker: (rows, opts) => motionPicker(h, rows, opts),
@@ -5573,8 +5580,14 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, whiteboard: 
   micCancel: () => voiceRecorder.finish().catch(() => {}),
   micStart: f => { voicePanel(); return voiceRecorder.begin({ whilePlaying: true, offsetSeconds: (sceneStart() + f) / scene.fps, baseVoicePath: null, timelineLayer: true }); },
   // the voice layer joins the take's own undo step, so one Ctrl+Z removes the moves and the voice together
-  micStop: async () => { const take = await voiceRecorder.finish(); if (take) { appendAudioLayer(take.path, { offset: take.offset, seconds: take.seconds, kind: 'voice' }); drawTracks(); } return take; }, chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, restValue(id)); drawTracks(); }, liveLook: (cam, f) => liveLook(cam, f),
-  pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
+  micHold: on => voiceRecorder.hold?.(on),
+  micStop: async () => { const take = await voiceRecorder.finish(); if (take) { appendAudioLayer(take.path, { offset: take.offset, seconds: take.seconds, kind: 'voice' }); drawTracks(); } return take; }, chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, restValue(id)); drawTracks(); }, liveLook: (cam, f, over) => liveLook(cam, f, over),
+  pushUndo: label => pushUndo(label), motions: () => padMotions(),
+  baseAll: snap => { const o = {}; const t = snap ? { ...T(), tracks: snap } : null; for (const id of BUNNY_IDS) o[id] = webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : t ? valueAt(t, id, frame) : valueAt(project, id, frame); return seatClamp(o); },
+  restValues: () => Object.fromEntries(BUNNY_IDS.map(id => [id, restValue(id)])),
+  rig: () => view.rig, motionClip: id => api('library-motion', { id }), motionIds: () => BUNNY_IDS.concat(FACE_IDS),
+  thumb: () => { try { const c = view.renderer.domElement, k = 160 / Math.max(c.width, c.height), t = document.createElement('canvas'); view.render(); t.width = Math.round(c.width * k); t.height = Math.round(c.height * k); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.7); } catch { return null; } },
+  podcast: a => podcastNow(a), seated: () => !!seatNow(), legendHost: () => document.querySelector('#dock-canvas'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
   if (!project.webcamLoop || timelineTake) throw Error('Mark In and Out before exporting a range.');
@@ -6047,6 +6060,7 @@ function loop() {
     exportTake: a => exportTakeNow(a || {}),
     padTab: key => { const r = setTab('pad'); if (key) PAD.padInspect(key); return r; },
     padState: () => ({ connected: PAD.padConnected()?.id || null, live: PAD.liveCam(), recording: PAD.padRecording(), mapping: PAD.padOf(scene) }),
+    inkNow: () => ({ mode: view.inkMode || 'hold', zoom: +view.inkZoom().toFixed(3), follow: +view.inkFollow().toFixed(3), px: +view.outlineUniforms.inkPx.value.toFixed(2) }),
     undoStats: () => ({ ...hist.sizes(), bytes: hist.bytes(), changeLog: claude.list().length }),
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
     renderPartsPreview: () => renderParts(project, { code: project.code, audio: null, shot: bridge(project) }).map(x => ({ code: x.code, range: x.range || null, set: x.shot.stage?.set || null, frames: x.shot.frames.length })),
@@ -6129,7 +6143,7 @@ function loop() {
     // Materials tab (materials.js): list looks and palettes, apply a look to a target, clear it, set the light
     materials(a) { return MAT.mcp(matCtx(), a || {}); },
     setShotLook(p) {
-      pushUndo(); if (p.horizonLock != null) project.horizonLock = !!p.horizonLock; if (p.ink != null) project.ink = Math.max(40, Math.min(250, Number(p.ink))); if (p.inkLock != null) { project.inkMode = p.inkLock ? 'same' : 'grow'; delete project.inkLock; } if (p.noise != null) { const v = Math.max(0, Math.min(100, Math.round(Number(p.noise) || 0))); project.inkNoise = v === 50 ? undefined : v; } if (p.inkMode != null && ['thin', 'same', 'grow'].includes(p.inkMode)) { project.inkMode = p.inkMode === 'thin' ? undefined : p.inkMode; delete project.inkLock; }
+      pushUndo(); if (p.horizonLock != null) project.horizonLock = !!p.horizonLock; if (p.ink != null) project.ink = Math.max(40, Math.min(250, Number(p.ink))); if (p.inkLock != null) { project.inkMode = p.inkLock ? 'same' : 'grow'; delete project.inkLock; } if (p.noise != null) { const v = Math.max(0, Math.min(100, Math.round(Number(p.noise) || 0))); project.inkNoise = v === 50 ? undefined : v; } if (p.inkMode != null && ['hold', 'thin', 'same', 'grow'].includes(p.inkMode)) { project.inkMode = p.inkMode === 'hold' ? undefined : p.inkMode; delete project.inkLock; }
       for (const [k, v] of Object.entries(p.rules || {})) if (RULES.some(r => r[0] === k)) { project.rules ||= {}; if (v === false) project.rules[k] = false; else delete project.rules[k]; }
       if (p.captionSnap != null) { P.captionsOf(scene).snap = p.captionSnap ? undefined : false; drawPost(); }
       apply(); buildPanel();

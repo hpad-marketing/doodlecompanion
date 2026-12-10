@@ -101,13 +101,16 @@ PIVOT_Z = 4.145 * S
 BASE_ORTHO = 17.07 * S
 INK_BASE = float(settings['ink_px']) if 'ink_px' in settings.keys() else 12.73
 # how lines respond to the camera (ink_follow):
-#   2 (default) thin out as the camera pulls back so wide shots don't clog with ink, never
+#   3 (default, user 2026-12-10: close-ups must not look thin-lined) thin out as the camera pulls
+#     back, and keep the weight on him up close by growing with the close-up, up to HOLD_MAX
+#   2 thin out as the camera pulls back so wide shots don't clog with ink, never
 #     thicker than the set line size up close (user, 2026-11-03: "let the thickness alter the
 #     density according to camera movement")
 #   0 one stroke weight at every distance and angle
 #   1 the 2D studio's drawing-style ink that also grows as the camera moves in
-INK_FOLLOW = int((shot.get('settings') or {}).get('ink_follow', 2))
+INK_FOLLOW = int((shot.get('settings') or {}).get('ink_follow', 3))
 THIN_MIN = 0.5   # wide shots keep at least this much of the line size, so lines never vanish
+HOLD_MAX = 2.5   # 'hold': a close-up grows the line up to this much, as the viewport does
 
 
 def ink_scale(zoom):
@@ -115,6 +118,8 @@ def ink_scale(zoom):
         return max(0.4, min(3.5, zoom))
     if INK_FOLLOW == 2:
         return max(THIN_MIN, min(1.0, zoom))
+    if INK_FOLLOW == 3:
+        return max(THIN_MIN, min(HOLD_MAX, zoom))
     return 1.0
 
 
@@ -544,7 +549,7 @@ if LIVE:
                   'frame': int(opts[opts.index('--frame') + 1]) if '--frame' in opts else None,
                   'arm': arm, 'cam': cam, 'settings': settings, 'meta': meta, 'S': S, 'pose_bones': pose_bones,
                   'apply': lambda v: apply(constraints.prepare(v, arm)), 'camera_3d': camera_3d,
-                  'ink_follow': INK_FOLLOW, 'thin_min': THIN_MIN, 'ink_base': INK_BASE, 'pivot_z': PIVOT_Z, 'base_ortho': BASE_ORTHO})
+                  'ink_follow': INK_FOLLOW, 'thin_min': THIN_MIN, 'hold_max': HOLD_MAX, 'ink_base': INK_BASE, 'pivot_z': PIVOT_Z, 'base_ortho': BASE_ORTHO})
 elif still:
     sc.frame_set(still)
     sc.render.filepath = os.path.join(out_dir, 'still.png')

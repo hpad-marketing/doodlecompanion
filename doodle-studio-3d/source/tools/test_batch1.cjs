@@ -27,7 +27,7 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   ok(sh.frames[0].cam.focus === 3 && sh.frames[0].cam.fstop === 1.4, 'rack focus reaches Blender');
   ok(sh.frames[0].cam.roll === 0, 'horizon lock zeroes the roll');
   ok(Math.abs(sh.settings.ink_px - 19.095) < 0.01, 'line weight 150% -> ink_px ' + sh.settings.ink_px);
-  ok(r.inkMode === 'thin' && sh.settings.ink_follow === 2, 'lines thin out as the camera pulls back by default');
+  ok(r.inkMode === 'hold' && sh.settings.ink_follow === 3, 'by default lines thin out as the camera pulls back and keep their weight close up');
   r = await ev(() => ds3d.setShotLook({ inkMode: 'same' }));
   ok(r.inkMode === 'same' && (await bridge()).settings.ink_follow === 0, 'same size keeps one stroke at any distance');
   r = await ev(() => ds3d.setShotLook({ inkLock: false }));

@@ -487,6 +487,40 @@ export class Viewport {
     if (!mouthOnly) this.faceTex.needsUpdate = true;
   }
 
+  // How the line weight answers the camera, the same curve as the render (ds_bridge ink_for_camera):
+  // zoom 1 = the default full-body framing. 'hold' (default): lines thin out on wide shots (never under
+  // half) and keep their weight on Bunny up close by growing with the close-up (up to 2.5x), so a
+  // close-up never looks thin-lined. 'thin': never thicker than the line size. 'same': one screen width.
+  // 'grow': the 2D studio's drawing ink.
+  inkFollow() {
+    const mode = this.inkMode || 'hold';
+    if (mode === 'same') return 1;
+    const z = this.inkZoom();
+    if (mode === 'thin') return Math.max(0.5, Math.min(1, z));
+    if (mode === 'grow') return Math.max(0.4, Math.min(3.5, z));
+    return Math.max(0.5, Math.min(2.5, z));
+  }
+  inkZoom() {
+    const S = this.data.S, root = this.rig.bones.get('root'), A = this.rig.A.get('root');
+    const P = root ? root.headV.clone() : new THREE.Vector3();
+    if (root && A) P.applyMatrix4(A);
+    P.z += 4.145 * S;
+    this.group.updateMatrixWorld(); P.applyMatrix4(this.group.matrixWorld);
+    const fwd = new THREE.Vector3(); this.camera.getWorldDirection(fwd);
+    const depth = Math.max(0.05, P.sub(this.camera.position).dot(fwd));
+    const H = this.camera.isOrthographicCamera ? (this.camera.top - this.camera.bottom) / (this.camera.zoom || 1) : 2 * depth * Math.tan(this.camera.fov * Math.PI / 360);
+    return (17.07 * S) / Math.max(1e-6, H);
+  }
+  // the middle of his face, where he stands now
+  faceAt() {
+    const b = this.rig.bones.get('head'), A = this.rig.A.get('head');
+    if (!b) return new THREE.Vector3(0, -0.3, 0.55);
+    const p = b.headV.clone().lerp(b.tailV, 0.45);
+    p.y -= 0.2;   // the face sits on the front of the head (rest pose faces -y)
+    if (A) p.applyMatrix4(A);
+    this.group.updateMatrixWorld();
+    return p.applyMatrix4(this.group.matrixWorld);
+  }
   // face strokes keep the outline's screen width, as Blender draws them
   faceInkScale() {
     return this._faceInk || 1;
@@ -624,7 +658,7 @@ export class Viewport {
     cam.updateMatrixWorld();
     val(cam.matrixWorld); val(cam.projectionMatrix);
     const [w, h] = this.size || [this.canvas.width, this.canvas.height];
-    num(w); num(h); num(this.renderer.getPixelRatio()); num(this.inkScale); val(this.scene.background);
+    num(w); num(h); num(this.renderer.getPixelRatio()); num(this.inkScale); val(this.inkMode || 'hold'); val(this.scene.background);
     for (const k in LIT) val(LIT[k].value);   // the shared light and shadow uniforms (lit.js)
     this.scene.traverse(o => {
       num(o.id); num(o.visible);
@@ -677,7 +711,7 @@ export class Viewport {
       this.scene.background = null;
       for (const object of hidden) object.visible = false;
       res.set(width, height);
-      ink.value = Math.max(MIN_INK_PX, INK_PX_1920 * height / 1920 * this.inkScale);
+      ink.value = Math.max(MIN_INK_PX, INK_PX_1920 * height / 1920 * this.inkScale * this.inkFollow());
       const litHeight = LIT.litHeight.value;
       LIT.litHeight.value = height;
       try { renderer.render(this.scene, this.camera); }
@@ -709,8 +743,8 @@ export class Viewport {
       for (const o of helpers) o.visible = false;
       if (Math.abs(aspect - width / height) > 1e-4) { this.aspect = width / height; this.setCamera({}); }
       res.set(width, height);
-      ink.value = Math.max(MIN_INK_PX, INK_PX_1920 * height / 1920 * this.inkScale);
-      const headDist = this.camera.position.distanceTo(new THREE.Vector3(0, -0.3, 0.55));
+      ink.value = Math.max(MIN_INK_PX, INK_PX_1920 * height / 1920 * this.inkScale * this.inkFollow());
+      const headDist = this.camera.position.distanceTo(this.faceAt());
       const wpp = 2 * headDist * Math.tan(this.camera.fov * Math.PI / 360) / height;
       const want = (ink.value * wpp) / (0.1132 * this.data.S);
       if (!this._faceInk || Math.abs(want / this._faceInk - 1) > 0.08) { this._faceInk = want; this.drawFace(); }
@@ -735,9 +769,9 @@ export class Viewport {
     const [w, h] = this.size || [this.canvas.width, this.canvas.height];
     const pr = this.renderer.getPixelRatio();
     this.outlineUniforms.res.value.set(w * pr, h * pr);
-    this.outlineUniforms.inkPx.value = Math.max(MIN_INK_PX * pr, INK_PX_1920 * (h * pr / 1920) * this.inkScale);
-    // face strokes: same screen width as the outline at the head's distance
-    const headDist = this.camera.position.distanceTo(new THREE.Vector3(0, -0.3, 0.55));
+    this.outlineUniforms.inkPx.value = Math.max(MIN_INK_PX * pr, INK_PX_1920 * (h * pr / 1920) * this.inkScale * this.inkFollow());
+    // face strokes: same screen width as the outline at the head's real distance (he may have walked off the spot)
+    const headDist = this.camera.position.distanceTo(this.faceAt());
     const wpp = 2 * headDist * Math.tan(this.camera.fov * Math.PI / 360) / (h * pr);
     const want = (this.outlineUniforms.inkPx.value * wpp) / (0.1132 * this.data.S);
     if (!this._faceInk || Math.abs(want / this._faceInk - 1) > 0.08) { this._faceInk = want; this.drawFace(); }
