@@ -218,7 +218,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     ok(!(await p.evaluate(() => ds3d.state().values?.motionName)), '△ in camera mode is the push-in, not the motion');
     // R3 tap: the shot ladder goes tighter
     await p.evaluate(() => ds3d.padSet({ lockOn: false, handheld: 0 }));
-    const d8 = (await camOf()).dist; await p.evaluate(() => __press(11, true)); await wait(120); await p.evaluate(() => __press(11, false)); await wait(1000);
+    const d8 = (await camOf()).dist; await p.evaluate(() => __press(11, true)); await wait(170); await p.evaluate(() => __press(11, false)); await wait(1100);
     const d9 = (await camOf()).dist;
     ok(d9 < d8 - 0.1, `tap R3: one shot size tighter (${d8.toFixed(2)} → ${d9.toFixed(2)})`);
     await p.evaluate(() => ds3d.padSet({ camMode: 'orbit', lockOn: false, autoFrame: false, handheld: 0 }));

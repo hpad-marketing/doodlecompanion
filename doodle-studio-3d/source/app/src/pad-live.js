@@ -600,7 +600,7 @@ export function padTick(now) {
     }
     for (const [btn, dir] of [['R3', 1], ['L3', -1]]) {
       if (down(BTN[btn])) stickTap[btn] = now;
-      if (up(BTN[btn]) && stickTap[btn] && now - stickTap[btn] < 260 && !b[BTN[btn === 'R3' ? 'L3' : 'R3']]) {
+      if (up(BTN[btn]) && stickTap[btn] && now - stickTap[btn] < 320 && !b[BTN[btn === 'R3' ? 'L3' : 'R3']]) {
         live = live || ctx.camNow();
         const r = director.ladderStep(live, dir, (sz, from) => CP.shotFor?.(sz, from));
         if (r.cam) { glide = { from: { ...live }, to: Object.fromEntries(CAM.map(c => [c, r.cam[c] ?? live[c]])), t: 0, dur: 0.7 }; ctx.toast(r.name, 900); }
