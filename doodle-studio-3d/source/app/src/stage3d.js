@@ -321,7 +321,21 @@ export class Stage {
         const { sides, parts, lines } = o.userData.shellCut;
         const planes = sides.map(sd => ({ p: sd.p.clone().applyMatrix4(o.matrixWorld), n: sd.n.clone().transformDirection(o.matrixWorld) }));
         const behind = planes.map(pl => d.subVectors(cam, pl.p).dot(pl.n) < -1e-3);   // the camera is outside this side
-        parts.forEach((m, k) => { m.visible = !behind[k]; });
+        parts.forEach((m, k) => {
+          m.visible = !behind[k];
+          // the floor is drawn first and hides nothing: outlines resting on it (his feet, a chair's
+          // wheels) are pushed back from the camera and used to sink under it, cut off
+          // ("outlines clipping into the base", user 2026-12-10)
+          if (planes[k].n.z > 0.7) {
+            m.renderOrder = -10;
+            if (m.material.depthWrite !== false) {
+              this.floorFills ||= new Map();
+              let f = this.floorFills.get(m.material);
+              if (!f) { f = m.material.clone(); f.uniforms = m.material.uniforms; f.depthWrite = false; f.userData.floorOf = m.material; this.floorFills.set(m.material, f); }
+              m.material = f;
+            }
+          }
+        });
         for (const l of lines) { l.userData.cut = l.userData.sides.some(k => behind[k]); l.visible = l.userData.inkOn !== false && !l.userData.cut; }
         // pieces mounted on a side that dropped out go with it (layer 0 only, so the set's own on/off stays as it is)
         const cutPlanes = planes.filter((_, k) => behind[k]);
