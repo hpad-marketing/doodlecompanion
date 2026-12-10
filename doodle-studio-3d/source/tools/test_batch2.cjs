@@ -48,9 +48,13 @@ const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; }
   dialogs.length = 0;
   await p.reload();
   await p.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 60000 });
+  await p.waitForSelector('.ds-recovery', { timeout: 10000 }).catch(() => {});
+  const offered = await p.locator('.ds-recovery').textContent().catch(() => '');
+  ok(!!(await ev(() => ds3d.state()).catch(() => null)), 'the app still answers (MCP) while the recovery card is open');
+  await p.click('.ds-recovery button:has-text("Reopen it")').catch(() => {});
   await p.waitForTimeout(800);
   st = await ev(() => ds3d.state());
-  ok(dialogs.some(d => d.includes('did not close properly')) && st.scene === 'Crash Test' && st.frame === 12 && Math.round(st.values.headYaw) === 33, `recovery offered and restored at frame ${st.frame}`);
+  ok(/did not close properly/.test(offered || '') && !dialogs.some(d => d.includes('did not close properly')) && st.scene === 'Crash Test' && st.frame === 12 && Math.round(st.values.headYaw) === 33, `recovery offered and restored at frame ${st.frame}`);
   // disk check (dev server reports 3 GB free)
   dialogs.length = 0;
   await ev(() => ds3d.render({}));
