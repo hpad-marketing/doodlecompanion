@@ -36,6 +36,8 @@ const NEEDS = {
 const SLOW = { scene50: 1500, scene: 900, render: 900, stage: 900, mirror: 900, lights: 900, materials: 900 };
 
 const args = Object.fromEntries(process.argv.slice(2).map(a => { const [k, ...v] = a.replace(/^--/, '').split('='); return [k, v.length ? v.join('=') : true]; }));
+// the whole tree of a suite: a process group on Linux/macOS; on Windows process.kill(-pid) does nothing, so taskkill /T
+const killTree = pid => { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); else process.kill(-pid, 'SIGKILL'); };
 const nameOf = f => f.replace(/^test_/, '').replace(/\.(c|m)?js$/, '');
 let suites = fs.readdirSync(TOOLS).filter(f => /^test_.+\.(cjs|mjs)$/.test(f)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'en', { numeric: true }));
 if (args.only) { const want = String(args.only).split(',').map(s => s.trim()); suites = suites.filter(f => want.includes(nameOf(f))); }
@@ -67,10 +69,10 @@ function runOne(file) {
     child.stdout.on('data', d => { out += d; if (args.verbose) process.stdout.write(d); });
     child.stderr.on('data', d => { out += d; if (args.verbose) process.stderr.write(d); });
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, limit);
+    const timer = setTimeout(() => { timedOut = true; try { killTree(child.pid); } catch {} }, limit);
     child.on('close', code => {
       clearTimeout(timer);
-      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+      try { killTree(child.pid); } catch {}
       // older render suites print NOTIFY <job> <state> instead of ok/FAIL: a failed render is a failure
       const fails = out.split('\n').filter(l => /^FAIL\b/.test(l) || /^NOTIFY .* failed\b/.test(l));
       const passed = code === 0 && !fails.length && !timedOut;

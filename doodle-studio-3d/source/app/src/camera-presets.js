@@ -257,6 +257,8 @@ function makeBunnyTarget(view, ctx, part) {
         // ms keeps his whole head in the width and the waist above the frame edge, so it reads wider than mcu on a level camera
         case 'ms': return { points: B.pick(z => z >= m.waist - 0.04), xPoints: skull, box: [-0.92, 0.86], xBox: [-0.96, 0.96], anchor: 'top' };
         case 'mcu': return { points: B.pick(z => z >= m.chest && z <= m.skullTop), xPoints: skull, box: [-1, 0.74], xBox: [-1.18, 1.18], anchor: 'top' };
+        // shoulders-in medium close-up with his head and ears whole (the Pad's push-in and the top of its shot ladder)
+        case 'mcuw': return { points: B.pick(z => z >= m.chest), xPoints: skull, box: [-1, 0.9], xBox: [-1.12, 1.12], anchor: 'top' };
         case 'cu': return { points: skull, xPoints: eyes, box: [-1.05, 1.05], xBox: [-1.15, 1.15] };
         case 'ecu': return { points: eyes, xPoints: eyes, box: [-0.35, 0.35], xBox: [-1.5, 1.5] };
       }
@@ -511,9 +513,10 @@ function bakeLook() {
 }
 // Follow camera, live (Pad and webcam performance): where his head should point for a camera that is
 // not keyed yet. Same aim as the bake: the neck first, and the body angle he would need past its limit.
-export function liveLook(cam, f) {
+export function liveLook(cam, f, over = {}) {
   const p = ctx.project(), yawMax = limitOf('headYaw', 50) * 0.92, nodMax = limitOf('headNod', 18) * 0.95;
-  const val = id => valueAt(p, id, f), S = ctx.view.data.S, sc = val('s') || 1;
+  // over: where the Pad has him right now (walk mode moves and turns him before any key exists)
+  const val = id => (over && id in over ? Number(over[id]) : valueAt(p, id, f)), S = ctx.view.data.S, sc = val('s') || 1;
   const H = new THREE.Vector3(val('bodyX') / STAGE_BODY_UNIT * S, val('depth') * S, -val('bodyY') / STAGE_BODY_UNIT * S + 0.487 * sc);
   const d = posOf({ ...camAt(f), ...cam }).sub(H);
   const camYaw = Math.atan2(d.x, -d.y) / RAD, elev = Math.atan2(d.z, Math.hypot(d.x, d.y)) / RAD;
@@ -615,4 +618,19 @@ export function cameraPresetsPanel(c) {
   };
   draw();
   return box;
+}
+
+// ---------------------------------------------------------------- the Pad's camera modes (pad-camera.js) reach in here
+// Where his eyes are right now (the Pad's live pose included), and which way he faces
+export function bunnyEye() {
+  if (!ctx) return null;
+  const t = target('bunny'), e = t.eyePoint();
+  return { x: e.x, y: e.y, z: e.z, turn: t.facing(), floorZ: t.floorZ() };
+}
+// A level framing of Bunny at a shot size, keeping the camera's yaw and lens (sizes: ws fs ms mcu …)
+export function shotFor(size, from, { keepYaw = true } = {}) {
+  if (!ctx) return null;
+  const tgt = target('bunny');
+  const base = { ...camNow(), ...from, yaw: keepYaw ? from.yaw : wrapYaw(tgt.facing()), roll: 0, pitch: 0 };
+  return solve(base, { ...tgt.region(size), placeX: 0 }, ctx.view.aspect, { heightZ: null, floorZ: tgt.floorZ() });
 }

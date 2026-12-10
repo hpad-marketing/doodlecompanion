@@ -447,6 +447,11 @@ def _search(kind, side, hf, A, local, samp, upright, body, budget=5000, reach_k=
     reach = _reach(side) * reach_k
     P = _grip_point(kind, hf)
     spots = []
+    if _LIFT[0]:  # held up in front of his chest, where the camera sees it (a phone held out, a mug raised)
+        # his head overhangs his chest and his arms are short, so most of these are held out in front of his tummy
+        for f, o, dn in ((1.0, 0.1, 0.55), (1.0, 0.25, 0.5), (1.0, 0.1, 0.75), (1.0, 0.3, 0.3), (0.9, 0.45, 0.6),
+                         (1.0, 0.3, 0.15), (0.7, 0.5, 0.8), (0.8, 0.6, 0.35), (0.6, 0.7, 0.25)):
+            spots.append(sh + (out * o + fwd * f - up * dn).normalized() * reach)
     for f in (0.35, 0.6, 0.15, 0.0):
         for dn in (0.55, 0.3, 0.8, 1.2):
             spots.append(sh + (out + fwd * f - up * dn).normalized() * reach)
@@ -509,7 +514,18 @@ def _search(kind, side, hf, A, local, samp, upright, body, budget=5000, reach_k=
     return best
 
 
-def attach(ob, side=None, pose=True, frame=None, check=True, force_kind=None):
+_LIFT = [False]   # set by attach(lift=True): try spots in front of his chest first
+
+
+def attach(ob, side=None, pose=True, frame=None, check=True, force_kind=None, lift=False):
+    _LIFT[0] = bool(lift)
+    try:
+        return _attach(ob, side, pose, frame, check, force_kind)
+    finally:
+        _LIFT[0] = False
+
+
+def _attach(ob, side=None, pose=True, frame=None, check=True, force_kind=None):
     """Hold `ob`, then look again from the pose the arm ended in: moving the arm moves his
     sleeve, so a spot that was clear before the arm moved can be blocked after. Up to three
     looks; the cleanest one is kept."""
@@ -620,7 +636,7 @@ def _attach_once(ob, side=None, pose=True, frame=None, check=True, force_kind=No
             best = alt
     kind, Rp, Rb, H = best['kind'], best['Rp'], best['Rb'], best['H']
     if os.environ.get('DSL_DEBUG'):
-        print('GRIPDBG search', ob.name, 'clip', best['clip'], 'yaw', best['yaw'], 'lean', best['lean'], 'kind', kind)
+        print('GRIPDBG search', ob.name, 'clip', best['clip'], 'yaw', best['yaw'], 'lean', best['lean'], 'kind', kind, 'lift', _LIFT[0], 'H', tuple(round(x, 3) for x in best['H']), 'sh', tuple(round(x, 3) for x in _shoulder(side)))
     _set_ik(arm, side, 1.0, frame)
     for k in (0.9, 0.82, 0.74):
         _pose_ik_hand(arm, side, hf, Matrix.Translation(H) @ Rb.to_4x4(), frame)
@@ -739,6 +755,75 @@ def _set_ik(arm, side, value, frame):
             owner.keyframe_insert('["%s"]' % prop, frame=frame)
         except Exception:
             pass
+    bpy.context.view_layer.update()
+
+
+def hold_window(sides, f, until, ease=8):
+    """Keep a grip only from frame f to `until`. Call it at frame f, right after attach().
+
+    The IK hand holds the spot the grip found and rides on his torso (a marker on the torso bone
+    set at f), so it stays in the paw through hops, squash, turns and walking. The arm eases into IK
+    over `ease` frames before f and back to its own (Doodle Studio) angles after `until`."""
+    arm = rig()
+    if arm is None:
+        return
+    owner, _ = _arm_ik_owner(arm)
+    tb = arm.pose.bones.get('torso')
+    for side in ('R', 'L'):
+        prop = 'arm_ik.' + side
+        if side not in sides:
+            # a two-hand try may have switched the other arm to IK at f: it stays on its own angles
+            if _set_prop(owner, prop, 0.0):
+                owner.keyframe_insert('["%s"]' % prop, frame=f)
+            continue
+        pb = arm.pose.bones.get('hand_ik.' + side)
+        if pb is not None:
+            # the per-frame pose pass keyed this control on every frame before the props came in:
+            # through the hold and its eases only the grip's keys count, so the hand glides in and out
+            ad = arm.animation_data
+            from .motions import action_curves  # 5.x has no Action.fcurves
+            for fc in (action_curves(ad.action) if ad and ad.action else []):
+                if fc.data_path.startswith('pose.bones["%s"]' % pb.name):
+                    kps = fc.keyframe_points
+                    for i in reversed(range(len(kps))):
+                        x = kps[i].co.x
+                        if f - ease < x < f or f < x < until + 1 + ease:
+                            kps.remove(kps[i], fast=True)
+                    fc.update()
+            rp = {'QUATERNION': 'rotation_quaternion', 'AXIS_ANGLE': 'rotation_axis_angle'}.get(pb.rotation_mode, 'rotation_euler')
+            pb.keyframe_insert('location', frame=f, group=pb.name)
+            pb.keyframe_insert(rp, frame=f, group=pb.name)
+            pb.keyframe_insert('location', frame=until + 1, group=pb.name)
+            pb.keyframe_insert(rp, frame=until + 1, group=pb.name)
+            if tb is not None:
+                # a marker on his torso where the grip put the hand; the hand copies it through the hold
+                bpy.context.view_layer.update()
+                mk = bpy.data.objects.new('dsl hold %s %d' % (side, f), None)
+                bpy.context.scene.collection.objects.link(mk)
+                mk.parent, mk.parent_type, mk.parent_bone = arm, 'BONE', tb.name
+                bpy.context.view_layer.update()
+                mk.matrix_world = arm.matrix_world @ pb.matrix
+                mk.hide_viewport = mk.hide_render = True
+                con = pb.constraints.new('COPY_TRANSFORMS')
+                con.name = 'dsl hold %d' % f
+                con.target = mk
+                for fr, v in ((f - 1, 0.0), (f, 1.0), (until + 1, 1.0), (until + 2, 0.0)):
+                    con.influence = v
+                    con.keyframe_insert('influence', frame=fr)
+        for fr, v in ((f - ease, 0.0), (f, 1.0), (until + 1, 1.0), (until + 1 + ease, 0.0)):
+            _set_prop(owner, prop, v)
+            owner.keyframe_insert('["%s"]' % prop, frame=fr)
+        # the gripping paw stops pushing his cloth shirt while it swings up and holds: with the
+        # hand as a cloth collider, a fast IK reach dragged the shirt off onto the floor
+        ho = bpy.data.objects.get('%s_hand.%s' % (arm.name[:-4] if arm.name.endswith('_rig') else 'BUNNY', side))
+        if ho is not None and ho.collision is not None and any(m.type == 'COLLISION' for m in ho.modifiers):
+            try:
+                for fr, v in ((f - ease - 1, True), (f - ease, False), (until + 1 + ease, False), (until + 2 + ease, True)):
+                    ho.collision.use = v
+                    ho.collision.keyframe_insert('use', frame=fr)
+                ho.collision.use = True
+            except (TypeError, AttributeError):
+                pass
     bpy.context.view_layer.update()
 
 

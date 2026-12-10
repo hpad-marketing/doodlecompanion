@@ -57,7 +57,7 @@ import * as POD from './podcast.js';
 import * as WB from './whiteboard.js';
 import * as WBUI from './whiteboard-ui.js';
 import { WhiteboardStage } from './whiteboard3d.js';
-import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, picture as libPicture, faceThumb } from './libview.js';
+import { libraryBrowser, faceGrid, mouthGrid, setPanel, lightPanel, wardrobePanel, mouthSetPanel, itemsPanel, libUi, glyphOf, motionPicker, motionFamily, picture as libPicture, faceThumb } from './libview.js';
 
 const $ = s => document.querySelector(s) || DOCK.query(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -166,7 +166,7 @@ const TIPS = {
   squashBody: 'The belly: plus squashes down and out, minus stretches up and thin. Volume stays the same, the feet stay planted and the face never changes size. Animate › Squash and stretch keys a whole hit for you.',
 };
 const EXTRA_RANGE = { handLScale: [1,2,.01], handRScale: [1,2,.01], elbowLForward: [0,120,.01], elbowRForward: [0,120,.01], headForward: [-5, 8, .01], browL: [-1, 2, .001], browR: [-1, 2, .001], mouthOpen: [-1, 1, .001], mouthWidth: [.45, 1.65, .001], mouthTeeth: [0, 1, 1], mouthAct: [0, 9, 1], legReach: [0, 100, 1], earLScale: [50, 150, 1], earRScale: [50, 150, 1], earLSquash: [-50, 30, 1], earRSquash: [-50, 30, 1], noseWiggle: [-100, 100, 1], noseSniff: [0, 100, 1],
-  bodyX: [-400, 400, 1], bodyY: [-200, 200, 1], depth: [-4, 4, 0.05], s: [0.3, 2, 0.01], bodyRot: [-45, 45, 1], breath: [0, 90, 1],
+  bodyX: [-1000, 1000, 1], bodyY: [-200, 200, 1], depth: [-8, 8, 0.05], s: [0.3, 2, 0.01], bodyRot: [-45, 45, 1], breath: [0, 90, 1],
   'cam.yaw': [-180, 180, 1], 'cam.pitch': [-60, 89, 1], 'cam.dist': [0.03, 120, 0.01], 'cam.lens': [2, 400, 0.1], 'cam.roll': [-45, 45, 1],
   'cam.tx': [-10, 10, 0.01], 'cam.ty': [-10, 10, 0.01], 'cam.tz': [-0.5, 10, 0.01], 'cam.focus': [0, 60, 0.05], 'cam.fstop': [0.7, 22, 0.1], squash: [-30, 30, 1], squashBody: [-30, 30, 1] };
 const LENSES = [2, 6, 10, 15, 24, 35, 50, 85, 135, 200, 400];
@@ -635,9 +635,9 @@ const sceneFrames = () => scene.shots.reduce((n, s) => n + s.length, 0);
 // ---------------------------------------------------------------- values
 function current(id) {
   if(timelineTake?.phase==='review' && timelineTake.shot===project && timelineTake.audition) return valueAt({...project,...timelineTake.after},id,frame);
-  if (playing && !webcamRecording) return valueAt(project, id, frame);
-  const pb = PAD.liveBody();   // DualSense live: the limbs being driven right now
+  const pb = PAD.liveBody();   // Pad live: what the controller drives right now (limbs, walk, a held face, a motion preview)
   if (pb && id in pb) return pb[id];
+  if (playing && !webcamRecording) return valueAt(project, id, frame);
   return webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : id in preview ? preview[id] : valueAt(project, id, frame);
 }
 
@@ -705,7 +705,7 @@ function viewportValues() {
   return handClearance.values;
 }
 function apply() {
-  view.inkScale = (project.ink ?? 100) / 100;
+  view.inkScale = (project.ink ?? 100) / 100; view.inkMode = inkModeOf(project);
   const vals = seatClamp(viewportValues());
   if (pathWhat && !playing) {
     const sig = JSON.stringify([project.tracks, project.layers, project.length, loadedChar]);
@@ -2587,8 +2587,8 @@ function buildPanel() {
         const sl = h('input', { type: 'range', min: 40, max: 250, step: 5, value: project.ink ?? 100, style: 'flex:1' });
         const set = v => { v = Math.max(40, Math.min(250, Math.round(Number(v) || 100))); pushUndo(); project.ink = v; num.value = sl.value = v; updateHud(); };
         sl.addEventListener('input', () => { num.value = sl.value; }); sl.addEventListener('change', () => set(sl.value)); num.addEventListener('change', () => set(num.value));
-        const mode = h('select', { title: 'How lines respond when the camera moves', onchange: e => { pushUndo(); project.inkMode = e.target.value === 'thin' ? undefined : e.target.value; delete project.inkLock; updateHud(); } },
-          ...[['thin', 'Thin out as the camera pulls back'], ['same', 'Same size at any distance'], ['grow', 'Grow close up, thin far away']].map(([v, t]) => h('option', { value: v, selected: inkModeOf(project) === v }, t)));
+        const mode = h('select', { title: 'How lines respond when the camera moves', onchange: e => { pushUndo(); project.inkMode = e.target.value === 'hold' ? undefined : e.target.value; delete project.inkLock; updateHud(); } },
+          ...[['hold', 'Keep the weight close up, thin out far away'], ['thin', 'Thin out far away, never thicker close up'], ['same', 'Same size at any distance'], ['grow', 'Grow close up, thin far away (strong)']].map(([v, t]) => h('option', { value: v, selected: inkModeOf(project) === v }, t)));
         const all = h('button', { title: 'Copy this line size, camera setting and line noise to every shot in the scene', onclick: () => { pushUndo(); for (const sh of scene.shots) { sh.ink = project.ink ?? 100; sh.inkMode = project.inkMode; sh.inkNoise = project.inkNoise; delete sh.inkLock; } all.textContent = 'Done ✓'; setTimeout(() => { all.textContent = 'Use for every shot'; }, 1500); } }, 'Use for every shot');
         const nNum = h('input', { type: 'number', min: 0, max: 100, step: 5, value: project.inkNoise ?? 50, style: 'width:4.5em' });
         const nSl = h('input', { type: 'range', min: 0, max: 100, step: 5, value: project.inkNoise ?? 50, style: 'flex:1' });
@@ -4779,6 +4779,8 @@ function drawTracks() {
     h('div',{class:'tname'},renameTimelineLabel('group:voice','Voice'),
       timelineIcon('mic','Microphone input settings',()=>setTab('audio','record')),
       scene.audio?.path ? deleteAudioButton('main voice',deleteVoice) : null),voiceLane));
+  rows.splice(1, 0, ...padTakeRows(ppf, lane));
+  box.classList.toggle('pad-editing', !!project.layers?.[editLayer]?.pad);
   rows.push(locationRow(ppf, lane));
   const wantMusic = scene.music?.fromSong ? null : scene.music?.path || null;
   if (wantMusic !== (musicInfo()?.path || null)) loadMusic(api, wantMusic, scene.music?.volume).then(() => drawTracks()).catch(() => {});
@@ -4800,7 +4802,7 @@ function drawTracks() {
   const actionLayers = [...(project.layers || [])];
   if (liveAction?.take && timelineTake.phase !== 'recording') actionLayers[timelineTake.recordLayer] = liveAction;
   actionLayers.forEach((layer, index) => {
-    if (!layer?.take) return;
+    if (!layer?.take || layer.pad) return;
     const pending = !!timelineTake;
     const choose = () => {
       if (pending) return;
@@ -4981,9 +4983,58 @@ function keyTrackRow(id,owner,ppf,span,lane,box,nested=false) {
     rowMenu(e);drawTracks();
   });
   const row=h('div',{class:'trow'+(nested?' dialogue-child':'')+(owner===T()&&rowSel.has(id)?' rsel':''),
-    'data-id':id},name,lane(displayedKeys(owner.tracks[id]||[],ppf,span,k=>k.f).map(k=>keyEl(id,k,ppf,owner))));
+    'data-id':id},name,lane(holdLane(id,owner,ppf,span)));
   row.keyTrackOwner=owner;
   return row;
+}
+// Held values show as one bar: a run of keys with the same value (a face held for 3 s, a pose kept still)
+// is a single span you drag to move, double-click to change, or delete in one go. Lone keys stay dots.
+const HOLD_EPS = 1e-3;
+function holdRuns(keys) {
+  const runs = [];
+  for (let i = 0; i < keys.length;) {
+    let j = i;
+    while (j + 1 < keys.length && Math.abs(keys[j + 1].v - keys[i].v) < HOLD_EPS) j++;
+    runs.push(keys.slice(i, j + 1)); i = j + 1;
+  }
+  return runs;
+}
+function holdLane(id,owner,ppf,span) {
+  const keys=owner.tracks[id]||[], out=[], lone=[];
+  for(const run of holdRuns(keys)) {
+    if(run.length<2||run[run.length-1].f<span.from||run[0].f>span.to){ if(run.length<2) lone.push(run[0]); continue; }
+    out.push(holdBar(id,run,ppf,owner,keys));
+  }
+  return [...out,...displayedKeys(lone,ppf,span,k=>k.f).map(k=>keyEl(id,k,ppf,owner))];
+}
+function holdText(id,v) { return id==='expression' ? (data.face.faces[v]||String(v)).replace(/^\d+\s*/,'') : String(round(v)); }
+function holdBar(id,run,ppf,owner,keys) {
+  const a=run[0], b=run[run.length-1], sel=owner===T()&&((selected&&selected.id===id&&run.some(k=>k.f===selected.f))||run.some(k=>multi.some(m=>m.k===k)));
+  const el=h('div',{class:'hold-bar'+(sel?' sel':''),style:`left:${a.f*ppf}px;width:${Math.max(6,(b.f-a.f)*ppf)}px`,tabindex:0,
+    title:`${LABEL[id]||id}: ${holdText(id,a.v)} held from frame ${a.f} to ${b.f}. Drag to move, double-click to change, Delete to remove.`,
+    'data-hold-from':a.f,'data-hold-to':b.f,'data-n':run.length},(b.f-a.f)*ppf>48?h('span',{},holdText(id,a.v)):null);
+  const remove=()=>{ if(!activateKeyTrack(owner))return; pushUndo('Delete held value'); owner.tracks[id]=owner.tracks[id].filter(k=>!run.includes(k)); if(!owner.tracks[id].length)delete owner.tracks[id]; selected=null; apply(); drawTracks(); };
+  el._run=run;
+  el.addEventListener('dblclick',e=>{e.stopPropagation();if(activateKeyTrack(owner))editTimelineKey(id,a,run);});
+  el.addEventListener('keydown',e=>{if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();e.stopPropagation();remove();}});
+  el.addEventListener('contextmenu',e=>{
+    e.preventDefault();e.stopPropagation();
+    if(!activateKeyTrack(owner))return;
+    ctxMenu(e,[['Change held value…',()=>editTimelineKey(id,a,run)],['Delete held value',remove],['Go to start',()=>goto(a.f)],['Go to end',()=>goto(b.f)]]);
+  });
+  el.addEventListener('pointerdown',e=>{
+    if(e.button!==0)return;
+    e.stopPropagation();
+    if(!activateKeyTrack(owner))return;
+    multi=[]; selected={id,f:a.f};
+    const w=DOCK.winOf(el), x0=e.clientX, f0=run.map(k=>k.f), i0=keys.indexOf(a), i1=keys.indexOf(b);
+    const lo=(i0>0?keys[i0-1].f+1:0)-a.f, hi=(i1<keys.length-1?keys[i1+1].f-1:project.length-1)-b.f;
+    let moved=false; pushUndo('Move held value');
+    const mv=ev=>{const d=Math.max(lo,Math.min(hi,Math.round((ev.clientX-x0)/ppf)));if(run[0].f!==f0[0]+d){run.forEach((k,i)=>k.f=f0[i]+d);moved=true;el.style.left=`${run[0].f*ppf}px`;selected.f=run[0].f;}};
+    const up=()=>{w.removeEventListener('pointermove',mv);w.removeEventListener('pointerup',up);if(!moved)hist.pop();else apply();el.focus?.({preventScroll:true});goto(run[0].f);drawTracks();};
+    w.addEventListener('pointermove',mv);w.addEventListener('pointerup',up);
+  });
+  return el;
 }
 function rowLabel(id) { return timelineName('track:' + id, defaultRowLabel(id)); }
 function defaultRowLabel(id) { const nm = PARTS.find(p => p[2].includes(id) && p[0] !== 'whole')?.[1]; return (nm ? nm + ' · ' : '') + (LABEL[id] || id); }
@@ -5115,7 +5166,7 @@ function itemMark(it, i, ppf, sel) {
 }
 // blank lane: click seeks, drag draws a box that selects keys (Shift adds, Ctrl toggles)
 function laneDown(e) {
-  if (e.button !== 0 || e.target.closest('.key,.item-mark,.idle-mark,.marker')) return;
+  if (e.button !== 0 || e.target.closest('.key,.hold-bar,.item-mark,.idle-mark,.marker')) return;
   const owner=e.target.closest('.trow')?.keyTrackOwner||T();
   if(!activateKeyTrack(owner))return;
   const box = $('#tracks'), inner = box.querySelector('.lanes-x'), w = DOCK.winOf(box), ppf = pxPerFrame();
@@ -5137,6 +5188,7 @@ function laneDown(e) {
     if (toggle) { const s = new Set(before.map(m => m.k)); multi = [...before.filter(m => !hit.some(x => x.k === m.k)), ...hit.filter(x => !s.has(x.k))]; }
     else multi = add ? [...before, ...hit.filter(x => !before.some(m => m.k === x.k))] : hit;
     for (const el of inner.querySelectorAll('.trow[data-id] .key')) el.classList.toggle('sel', multi.some(m => m.k === el._k));
+    for (const el of inner.querySelectorAll('.trow[data-id] .hold-bar')) el.classList.toggle('sel', el._run.some(k => multi.some(m => m.k === k)));
   };
   const up = ev => {
     w.removeEventListener('pointermove', mv); w.removeEventListener('pointerup', up);
@@ -5192,7 +5244,7 @@ function summaryKeys(ids, ppf, span, owner=T()) {
   return displayedKeys([...fs].sort((a,b)=>a-b),ppf,span,f=>f).map(f => h('div', { class: 'key', 'data-key-frame': f, style: `left:${f * ppf}px;opacity:.55`, title: `Frame ${f}. Click to go there; Shift+click selects every key on this frame.`, onclick: e => { goto(f); if (e.shiftKey&&activateKeyTrack(owner)) { multi = ids.flatMap(id => owner.tracks[id].filter(k => k.f === f).map(k => ({ id, k }))); drawTracks(); } } }));
 }
 
-function editTimelineKey(id,key) {
+function editTimelineKey(id,key,run=[key]) {
   if(timelineTake)return;
   const shot=project,layer=T();
   goto(key.f);
@@ -5203,12 +5255,12 @@ function editTimelineKey(id,key) {
     const save=()=>{
       const value=Number(input.value);
       if(project!==shot||!layer.tracks[id]?.includes(key)||!Number.isFinite(value))return;
-      pushUndo('Edit key value');
-      key.v=id==='expression'?value:Math.max(range(id)[0],Math.min(range(id)[1],value));
+      pushUndo(run.length>1?'Edit held value':'Edit key value');
+      for(const k of run)k.v=id==='expression'?value:Math.max(range(id)[0],Math.min(range(id)[1],value));
       close();apply();drawTracks();
     };
     input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();save();}});
-    return [h('label',{},'Frame '+key.f+' ',input),h('button',{class:'primary',onclick:save},'Apply')];
+    return [h('label',{},(run.length>1?'Frames '+run[0].f+'–'+run[run.length-1].f+' (held) ':'Frame '+key.f+' '),input),h('button',{class:'primary',onclick:save},'Apply')];
   });
 }
 function keyEl(id,k,ppf,owner=T()) {
@@ -5555,16 +5607,100 @@ async function exportTakeNow({ from = null, to = null, width = null, height = nu
   return exportTake({ h, api, toast, view: () => view, scene: () => scene, project: () => project, range: timelineRange, goto, frame: () => frame, sceneStart,
     setExporting: on => { playing = on; }, name: () => name, root: () => scene.renderRoot || null, mode: () => stageOf(scene, project, frame).mode || '' }, { range, width, height, record, mic });
 }
-// DualSense live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
+// the motion rows the Pad shows, with their group (Hand-made, Performance, Mocap, Blender), rebuilt only when the library changes
+let padMotionCache = [null, []];
+// ---------------------------------------------------------------- Pad takes: each controller take records into its own layer,
+// shown in the mustard "Pad takes" section of the timeline. It previews over the shot (and can be edited like any
+// layer) but stays out of renders until ✓ Use bakes it into the main timeline; ✕ Drop throws it away.
+let padRecLayer = null;
+const padTakes = () => (project.layers || []).filter(L => L?.pad && L.take);
+function padTakeBegin(f) {
+  const n = 1 + Math.max(0, ...padTakes().map(L => Number(/(\d+)$/.exec(L.name)?.[1]) || 0));
+  for (const L of padTakes()) if (L.pending && L.take.start < project.length && L.take.end > f) L.on = false;   // a new take over the same time: older ones stop previewing
+  const L = { layer: true, pad: true, pending: true, name: `Pad take ${n}`, on: true, weight: 1, tracks: {}, take: { start: f, end: f + 1 } };
+  (project.layers ||= []).push(L); padRecLayer = L; drawTracks();
+  return project.layers.length - 1;
+}
+function padTakeEnd(f) {
+  const L = padRecLayer; padRecLayer = null;
+  if (!L || !project.layers?.includes(L)) return null;
+  L.take.end = Math.max(L.take.start + 1, Math.min(project.length, f + 1));
+  for (const [id, keys] of Object.entries(L.tracks)) {   // a held value keeps only its first and last key (one bar)
+    keys.sort((a, b) => a.f - b.f);
+    L.tracks[id] = keys.filter((k, i) => i === 0 || i === keys.length - 1 || !(Math.abs(keys[i - 1].v - k.v) < 1e-3 && Math.abs(keys[i + 1].v - k.v) < 1e-3));
+    if (!L.tracks[id].length) delete L.tracks[id];
+  }
+  dirty = true; drawTracks(); apply();
+  return L.name;
+}
+function padTakeUse(L) {
+  if (!project.layers?.includes(L)) return;
+  if (playing) togglePlay();
+  pushUndo('Use ' + L.name);
+  const { start, end } = L.take, base = { tracks: project.tracks };
+  for (const [id, keys] of Object.entries(L.tracks)) {
+    if (!keys.length) continue;
+    const before = start > 0 ? valueAt(base, id, start - 1) : null, after = end < project.length ? valueAt(base, id, end) : null;
+    const had = project.tracks[id]?.length;
+    const kept = (project.tracks[id] || []).filter(k => k.f < start || k.f >= end);
+    if (had && before != null && !kept.some(k => k.f === start - 1)) kept.push({ f: start - 1, v: before, ease: 'linear' });
+    if (had && after != null && !kept.some(k => k.f === end)) kept.push({ f: end, v: after, ease: 'linear' });
+    project.tracks[id] = [...kept, ...keys.filter(k => k.f >= start && k.f < end).map(k => ({ ...k }))].sort((a, b) => a.f - b.f);
+  }
+  const i = project.layers.indexOf(L);
+  project.layers.splice(i, 1);
+  if (editLayer === i) editLayer = -1; else if (editLayer > i) editLayer--;
+  selected = null; multi = []; dirty = true;
+  buildTimelineTools(); drawTracks(); apply();
+  toast(`✓ ${L.name} is in the main timeline`, 2500);
+}
+function padTakeDrop(L) {
+  const i = project.layers?.indexOf(L) ?? -1; if (i < 0) return;
+  if (playing) togglePlay();
+  pushUndo('Drop ' + L.name);
+  project.layers.splice(i, 1);
+  if (editLayer === i) editLayer = -1; else if (editLayer > i) editLayer--;
+  selected = null; multi = []; dirty = true;
+  buildTimelineTools(); drawTracks(); apply();
+}
+function padTakeRows(ppf, lane) {
+  const takes = padTakes(); if (!takes.length) return [];
+  const rows = [h('div', { class: 'trow pad-takes-head' }, h('div', { class: 'tname group', title: 'Takes from the controller. Each one previews over the shot until you use it (✓) or drop it (✕).' }, 'Pad takes'),
+    lane([h('span', { class: 'wave-name' }, `${takes.length} take${takes.length > 1 ? 's' : ''} waiting · ▶ preview, ✎ edit its keys, ✓ use, ✕ drop`)]))];
+  for (const L of takes) {
+    const i = project.layers.indexOf(L), editing = editLayer === i;
+    const edit = () => { if (timelineTake) return; editLayer = editing ? -1 : i; if (!editing) L.on = true; selected = null; multi = []; buildTimelineTools(); drawTracks(); apply(); goto(L.take.start); };
+    const block = blockEl({ a: L.take.start, b: L.take.end, label: L.name + (L.on === false ? ' · off' : ''), ppf, ends: false, cls: 'pad-take' + (L.on === false ? ' off' : ''),
+      title: 'Drag to move the take. Click to edit its keys.', click: edit,
+      commit: start => { if (start === L.take.start) { drawTracks(); return; } pushUndo('Move ' + L.name); const d = start - L.take.start; for (const keys of Object.values(L.tracks)) for (const k of keys) k.f += d; L.take.start = start; L.take.end += d; drawTracks(); apply(); },
+      menu: [['Preview ' + (L.on === false ? 'on' : 'off'), () => { L.on = L.on === false; drawTracks(); apply(); }], ['Edit keys', edit], ['✓ Use in the main timeline', () => padTakeUse(L)], ['✕ Drop', () => padTakeDrop(L)]] });
+    const name = renameOnDoubleClick(h('span', { class: 'tn' }, L.name), L.name, v => { L.name = v; }, L.name);
+    rows.push(h('div', { class: 'trow block-row pad-take-row', 'data-pad-take': L.name }, h('div', { class: 'tname' }, name,
+      h('button', { class: L.on === false ? '' : 'on', title: L.on === false ? 'Preview this take over the shot' : 'Stop previewing it', 'aria-pressed': String(L.on !== false), onclick: () => { L.on = L.on === false; drawTracks(); apply(); } }, '▶'),
+      h('button', { class: editing ? 'on' : '', title: 'Edit this take’s keys (the rows below show them)', 'aria-pressed': String(editing), onclick: edit }, '✎'),
+      h('button', { title: 'Use it: bake it into the main timeline', 'aria-label': 'Use ' + L.name, onclick: () => padTakeUse(L) }, '✓'),
+      h('button', { title: 'Drop this take', 'aria-label': 'Drop ' + L.name, onclick: () => padTakeDrop(L) }, '✕')), lane([block])));
+  }
+  return rows;
+}
+function padMotions() {
+  const rows = libraryRows();
+  if (padMotionCache[0] !== rows) padMotionCache = [rows, rows.filter(r => r.category === 'motion').map(r => ({ ...r, family: ({ Doodle: 'Hand-made' })[motionFamily(r)] || motionFamily(r) }))];
+  return padMotionCache[1];
+}
+// Pad live mode (pad-live.js): sticks fly the camera, buttons pull faces and presets, recorded as keys
 PAD.initPad({ h, toast, scene: () => scene, project: () => project, whiteboard: a => whiteboardNow(a), faces: () => data.face.faces, frame: () => frame, playing: () => playing,
   togglePlay: () => togglePlay(), refresh: () => { apply(); drawTracks(); }, label: id => LABEL[id] || id,
   faceThumb: i => faceThumb(data, i), picture: row => libPicture(h, row), motionPicker: (rows, opts) => motionPicker(h, rows, opts),
-  camNow: home => Object.fromEntries(['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'].map(k => [k, home ? valueAt(project, 'cam.' + k, 0) : current('cam.' + k)])),
+  camNow: home => Object.fromEntries(['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz', 'lens', 'roll'].map(k => [k, home ? valueAt(project, 'cam.' + k, 0) : current('cam.' + k)])),
   snapshot: () => JSON.parse(JSON.stringify(T().tracks)),
   base: (id, snap) => (webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : snap ? valueAt({ ...T(), tracks: snap }, id, frame) : valueAt(project, id, frame)),
   limits: id => { const r = range(id); return [r[0], r[1]]; },   // seated in podcast mode: range() holds legs and seat height
-  key: (id, f, v, ease) => { const t = DISCRETE.has(id) ? project : T(); setKey(t, id, f, v, ease); scheduleTracks(); },
-  dropKeys: (ids, a, b) => { for (const id of ids) { const tr = T().tracks[id]; if (tr) T().tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
+  key: (id, f, v, ease) => { const L = padRecLayer && project.layers?.includes(padRecLayer) ? padRecLayer : null, t = L || (DISCRETE.has(id) ? project : T()); setKey(t, id, f, v, ease); if (L) L.take.end = Math.max(L.take.end, f + 1); scheduleTracks(); },
+  dropKeys: (ids, a, b) => { const t = padRecLayer && project.layers?.includes(padRecLayer) ? padRecLayer : T(); for (const id of ids) { const tr = t.tracks[id]; if (tr) t.tracks[id] = tr.filter(x => x.f < a || x.f > b); } },
+  padTakeBegin: f => padTakeBegin(f), padTakeEnd: f => padTakeEnd(f),
+  padTakeList: () => padTakes().map(L => ({ name: L.name, on: L.on !== false, start: L.take.start, end: L.take.end })), padTakeUse: n => padTakeUse(padTakes().find(L => L.name === n)), padTakeDrop: n => padTakeDrop(padTakes().find(L => L.name === n)),
+  padTakePreview: n => { const L = padTakes().find(x => x.name === n); if (L) { L.on = L.on === false; drawTracks(); apply(); goto(L.take.start); } },
   hud: show => document.body.classList.toggle('pad-rec', !show), api,
   saveTake: (range, mic) => exportTakeNow({ range, record: true, mic }),
   // live mic for Pad recordings: the same recorder as the Voice panel, started while the timeline plays
@@ -5573,8 +5709,14 @@ PAD.initPad({ h, toast, scene: () => scene, project: () => project, whiteboard: 
   micCancel: () => voiceRecorder.finish().catch(() => {}),
   micStart: f => { voicePanel(); return voiceRecorder.begin({ whilePlaying: true, offsetSeconds: (sceneStart() + f) / scene.fps, baseVoicePath: null, timelineLayer: true }); },
   // the voice layer joins the take's own undo step, so one Ctrl+Z removes the moves and the voice together
-  micStop: async () => { const take = await voiceRecorder.finish(); if (take) { appendAudioLayer(take.path, { offset: take.offset, seconds: take.seconds, kind: 'voice' }); drawTracks(); } return take; }, chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, restValue(id)); drawTracks(); }, liveLook: (cam, f) => liveLook(cam, f),
-  pushUndo: label => pushUndo(label), motions: () => libraryRows().filter(r => r.category === 'motion'),
+  micHold: on => voiceRecorder.hold?.(on),
+  micStop: async () => { const take = await voiceRecorder.finish(); if (take) { appendAudioLayer(take.path, { offset: take.offset, seconds: take.seconds, kind: 'voice' }); drawTracks(); } return take; }, chipHost: () => document.querySelector('#dock-canvas .dock-title'), openPadTab: () => setTab('pad'), resetPose: (f, undo) => { if (undo) pushUndo('Reset pose'); for (const id of BUNNY_IDS) setValue(id, restValue(id)); drawTracks(); }, liveLook: (cam, f, over) => liveLook(cam, f, over),
+  pushUndo: label => pushUndo(label), motions: () => padMotions(),
+  baseAll: snap => { const o = {}; const t = snap ? { ...T(), tracks: snap } : null; for (const id of BUNNY_IDS) o[id] = webcamMotionOverlay && id in webcamMotionOverlay ? webcamMotionOverlay[id] : t ? valueAt(t, id, frame) : valueAt(project, id, frame); return seatClamp(o); },
+  restValues: () => Object.fromEntries(BUNNY_IDS.map(id => [id, restValue(id)])),
+  rig: () => view.rig, motionClip: id => api('library-motion', { id }), motionIds: () => BUNNY_IDS.concat(FACE_IDS),
+  thumb: () => { try { const c = view.renderer.domElement, k = 160 / Math.max(c.width, c.height), t = document.createElement('canvas'); view.render(); t.width = Math.round(c.width * k); t.height = Math.round(c.height * k); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.7); } catch { return null; } },
+  podcast: a => podcastNow(a), seated: () => !!seatNow(), legendHost: () => document.querySelector('#dock-canvas'),
   useMotion: id => useItem(libCtx(), id, { prompt: false }).then(r => { apply(); drawTracks(); return r; }) });
 async function renderMarkedRange() {
   if (!project.webcamLoop || timelineTake) throw Error('Mark In and Out before exporting a range.');
@@ -6046,7 +6188,12 @@ function loop() {
     importAsset: a => importAssetNow(a || {}),
     exportTake: a => exportTakeNow(a || {}),
     padTab: key => { const r = setTab('pad'); if (key) PAD.padInspect(key); return r; },
+    setTrack: (id, keys) => { pushUndo('Set track'); project.tracks[id] = keys.map(([f, v]) => ({ f, v, ease: 'linear' })); drawTracks(); apply(); },
+    padTakes: () => padTakes().map(L => ({ name: L.name, on: L.on !== false, pending: !!L.pending, start: L.take.start, end: L.take.end, ids: Object.keys(L.tracks) })),
+    padTakeUse: name => padTakeUse(padTakes().find(L => L.name === name)), padTakeDrop: name => padTakeDrop(padTakes().find(L => L.name === name)),
+    padSet: o => { scene.pad = JSON.parse(JSON.stringify({ ...PAD.padOf(scene), ...o })); return PAD.padOf(scene); },
     padState: () => ({ connected: PAD.padConnected()?.id || null, live: PAD.liveCam(), recording: PAD.padRecording(), mapping: PAD.padOf(scene) }),
+    inkNow: () => ({ mode: view.inkMode || 'hold', zoom: +view.inkZoom().toFixed(3), follow: +view.inkFollow().toFixed(3), px: +view.outlineUniforms.inkPx.value.toFixed(2) }),
     undoStats: () => ({ ...hist.sizes(), bytes: hist.bytes(), changeLog: claude.list().length }),
     // what a render of the active shot would send: one part per location (tests, and a dry run for Claude)
     renderPartsPreview: () => renderParts(project, { code: project.code, audio: null, shot: bridge(project) }).map(x => ({ code: x.code, range: x.range || null, set: x.shot.stage?.set || null, frames: x.shot.frames.length })),
@@ -6129,7 +6276,7 @@ function loop() {
     // Materials tab (materials.js): list looks and palettes, apply a look to a target, clear it, set the light
     materials(a) { return MAT.mcp(matCtx(), a || {}); },
     setShotLook(p) {
-      pushUndo(); if (p.horizonLock != null) project.horizonLock = !!p.horizonLock; if (p.ink != null) project.ink = Math.max(40, Math.min(250, Number(p.ink))); if (p.inkLock != null) { project.inkMode = p.inkLock ? 'same' : 'grow'; delete project.inkLock; } if (p.noise != null) { const v = Math.max(0, Math.min(100, Math.round(Number(p.noise) || 0))); project.inkNoise = v === 50 ? undefined : v; } if (p.inkMode != null && ['thin', 'same', 'grow'].includes(p.inkMode)) { project.inkMode = p.inkMode === 'thin' ? undefined : p.inkMode; delete project.inkLock; }
+      pushUndo(); if (p.horizonLock != null) project.horizonLock = !!p.horizonLock; if (p.ink != null) project.ink = Math.max(40, Math.min(250, Number(p.ink))); if (p.inkLock != null) { project.inkMode = p.inkLock ? 'same' : 'grow'; delete project.inkLock; } if (p.noise != null) { const v = Math.max(0, Math.min(100, Math.round(Number(p.noise) || 0))); project.inkNoise = v === 50 ? undefined : v; } if (p.inkMode != null && ['hold', 'thin', 'same', 'grow'].includes(p.inkMode)) { project.inkMode = p.inkMode === 'hold' ? undefined : p.inkMode; delete project.inkLock; }
       for (const [k, v] of Object.entries(p.rules || {})) if (RULES.some(r => r[0] === k)) { project.rules ||= {}; if (v === false) project.rules[k] = false; else delete project.rules[k]; }
       if (p.captionSnap != null) { P.captionsOf(scene).snap = p.captionSnap ? undefined : false; drawPost(); }
       apply(); buildPanel();

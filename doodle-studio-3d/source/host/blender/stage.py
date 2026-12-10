@@ -379,7 +379,13 @@ def place(items, log):
                     except ImportError:
                         pass
                     fit_to_hand(ob, side or 'R', log)
-                    grips.attach(ob, side=side, frame=f)
+                    _keep_f = bpy.context.scene.frame_current
+                    bpy.context.scene.frame_set(f)   # grip from his pose at the item's own frame
+                    rep = grips.attach(ob, side=side, frame=f, lift=bool(it.get('lift')), force_kind=it.get('grip'))
+                    if it.get('until') is not None and hasattr(grips, 'hold_window'):
+                        sides = ('R', 'L') if (rep or {}).get('kind') == 'two' else ((rep or {}).get('side') or side or 'R',)
+                        grips.hold_window(sides, f, int(it['until']))
+                    bpy.context.scene.frame_set(_keep_f)
                 if ob is not None:
                     ob['ds_item'] = idx   # the editor's item index (the live Blender link maps moves back by it)
                 # turn and size set in the editor's 3D view (degrees, XYZ)
@@ -390,6 +396,9 @@ def place(items, log):
                     if it.get('scale'):   # on top of the room (true) size the prop came in at
                         ob.scale = tuple(float(a) * b for a, b in zip(it['scale'], ob.scale))
                 if ob is not None and it.get('until') is not None:
+                    if f > 1:   # not there before its frame either (a bool key holds its value back to frame 0)
+                        ob.hide_render = True
+                        ob.keyframe_insert('hide_render', frame=f - 1)
                     for v, fr in ((True, f), (False, int(it['until']) + 2)):
                         ob.hide_render = not v
                         ob.keyframe_insert('hide_render', frame=fr)
