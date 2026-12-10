@@ -17,6 +17,8 @@
 // Standard Gamepad mapping (Chrome/Electron, DualSense or DualShock 4 over USB or Bluetooth).
 import { gestures, connectTouch } from './pad-touch.js';
 import { lean, Walker, Stepper, FollowThrough, FEEL_DEFAULT, FEEL_PARTS, approach } from './pad-motion.js';
+import * as CP from './camera-presets.js';
+import { CamDirector, CAM_DEFAULTS, CAM_MODES, WALK_CAMS, BEATS, BEAT_BUTTONS, LADDER } from './pad-camera.js';
 import { openMenu, closeMenu, menuOpen, menuInput, menuRedraw, menuNote, menuAssign } from './pad-menu.js';
 
 export const BTN = { cross: 0, circle: 1, square: 2, triangle: 3, L1: 4, R1: 5, L2: 6, R2: 7, create: 8, options: 9, L3: 10, R3: 11, up: 12, down: 13, left: 14, right: 15, ps: 16, touchpad: 17 };
@@ -60,21 +62,23 @@ export const DEFAULT_PAD = {
   walkLook: true,       // walk mode: his head and eyes stay on the camera while he walks
   walkSpeed: 1,
   recCam: true,         // a take keys the camera moves
+  takeTo: 'stack',      // 'stack': each take lands in Pad takes (preview, edit, ✓ use / ✕ drop); 'direct': straight onto the main timeline
   recBody: true,        // a take keys his moves, faces and gaze
   crane: 'R',          // camera mode: this shoulder pair moves the camera straight up (1) and down (2) instead of pulling faces: 'R', 'L' or 'off'
   feel: FEEL_DEFAULT,   // follow-through
+  ...CAM_DEFAULTS,      // camera modes, walk cameras, lock on, auto frame, handheld, heavy, beats, rail (pad-camera.js)
   mic: true,        // record the live mic with the take (lossless 48 kHz/24-bit WAV, kept as a voice layer and muxed into the MP4)
   micFx: 'profile', // voice chain for the MP4 and its WAV: 'profile' (tuned for the Sennheiser Profile) or 'raw'
 };
-const CAM = ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'];
+const CAM = ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz', 'lens', 'roll'];
 const DEAD = 0.12, KEY_EVERY = 3, TWIST_SOFT = 28;
 const clone = o => JSON.parse(JSON.stringify(o));
 
 let baseSnap = null, ctx = null, mode = 'camera', live = null, body = {}, shown = {}, face = {}, touched = new Set(), rec = null, last = 0, prevButtons = [];
 let vel = { yaw: 0, pitch: 0, dolly: 0, slide: 0, crane: 0 }, stick = { lx: 0, ly: 0, rx: 0, ry: 0 }, angleIx = -1, glide = null, liveFrame = -1, chip = null, recBtn = null;
 let leanState = {}, twistSpill = 0, menuFamily = 'All', boardOn = false;
-const walker = new Walker(), stepper = new Stepper(), feel = new FollowThrough();
-let clip = null;   // a motion playing live: { name, frames: [{id: v}], t, fps, ids }
+const director = new CamDirector(), walker = new Walker(), stepper = new Stepper(), feel = new FollowThrough();
+let clip = null, stickTap = {};   // a motion playing live: { name, frames: [{id: v}], t, fps, ids }
 const listeners = new Set();
 export function initPad(c) {
   ctx = c;
@@ -205,7 +209,7 @@ export function setPadMode(m) {
 export function padOf(scene) {
   const p = scene.pad || {}, d = clone(DEFAULT_PAD);
   const old = !(p.v >= 2);   // scenes saved before the Pad rework: torso sticks, record button and shape buttons move to the new layout
-  const out = { ...d, ...p, v: 2, faces: { ...d.faces, ...(p.faces || {}) }, feel: { ...d.feel, ...(p.feel || {}) }, angles: Array.isArray(p.angles) ? p.angles : [], body: d.body };
+  const out = { ...d, ...p, v: 2, faces: { ...d.faces, ...(p.faces || {}) }, feel: { ...d.feel, ...(p.feel || {}) }, beats: { ...d.beats, ...(p.beats || {}) }, angles: Array.isArray(p.angles) ? p.angles : [], body: d.body };
   if (old) { if (!p.recordBtn || p.recordBtn === 'options') out.recordBtn = 'create'; if (p.presets && !p.quickMotion) out.quickMotion = Object.values(p.presets).find(Boolean) || null; }
   delete out.presets; delete out.actions;
   for (const m of Object.keys(d.body)) for (const a of Object.keys(d.body[m])) out.body[m][a] = { ...d.body[m][a], ...(old && m === 'torso' ? {} : p.body?.[m]?.[a] || {}) };
@@ -221,7 +225,7 @@ export function padConnected() {
   return pads.find(g => /dualsense|dualshock|wireless controller|054c/i.test(g.id)) || pads[0] || null;
 }
 // what the 3D view should show right now instead of the keyed values (null when the controller is idle)
-export const liveCam = () => live;
+export const liveCam = () => (live ? director.shown(live, padOf(ctx.scene())) : null);
 export const liveBody = () => { const o = { ...shown, ...face }; return Object.keys(o).length ? o : null; };
 
 const shape = v => { const a = Math.abs(v); return a < DEAD ? 0 : Math.sign(v) * ((a - DEAD) / (1 - DEAD)) ** 2; };
@@ -251,7 +255,8 @@ function startRecording() {
   ctx.pushUndo('Controller take');
   const f = ctx.frame();
   rec = { from: f, lastF: f, lastKey: -1e9 };
-  baseSnap = ctx.snapshot();   // "centred" means the animation as it was before this take, not the keys it is writing
+  baseSnap = ctx.snapshot();
+  if (padOf(ctx.scene()).takeTo !== 'direct' && ctx.padTakeBegin) rec.layer = ctx.padTakeBegin(f);   // the take goes to its own layer in the Pad takes section   // "centred" means the animation as it was before this take, not the keys it is writing
   touched = new Set(Object.keys(shown));
   keyAll(f);
   { const pad = padOf(ctx.scene()); if (face.gaze == null && (pad.gazeMode === 'center' || following(pad))) ctx.key('gaze', f, 0, 'hold'); }   // eyes on the camera for this take
@@ -265,11 +270,12 @@ function startRecording() {
   Promise.resolve().then(() => ctx.micStart(f)).then(() => { if (rec !== r) { ctx.micCancel?.(); return; } r.mic = true; }, e => { r.mic = false; ctx.toast('Recording without the mic: ' + e.message, 6000); })
     .finally(() => { recLabel(); if (rec === r && !ctx.playing()) ctx.togglePlay(); });
 }
-function clearLive() { live = null; body = {}; shown = {}; face = {}; clip = null; glide = null; walker.reset(); feel.reset(); stepper.reset(); leanState = {}; twistSpill = 0; }
+function clearLive() { director.reset(); live = null; body = {}; shown = {}; face = {}; clip = null; glide = null; walker.reset(); feel.reset(); stepper.reset(); leanState = {}; twistSpill = 0; }
 function stopRecording(f = ctx.frame()) {
   if (!rec) return;
   keyAll(f);
   const r = rec; rec = null; baseSnap = null;
+  const takeName = r.layer != null ? ctx.padTakeEnd?.(f) : null;
   if (r.paused) ctx.micHold?.(false);
   if (ctx.playing()) ctx.togglePlay();
   clearLive(); touched = new Set();
@@ -282,7 +288,7 @@ function stopRecording(f = ctx.frame()) {
   const micTake = r.mic ? Promise.resolve(r.mic === 'starting' ? null : ctx.micStop()).catch(e => { ctx.toast('The mic take did not save: ' + e.message, 7000); return null; }) : Promise.resolve(null);
   if (pad.saveVideo === false || f - r.from < 2) {
     micTake.finally(() => { saving = false; recLabel(); });
-    return ctx.toast(`Recorded frames ${r.from}–${f} as keys${r.mic ? ', and your voice as a layer' : ''}. Export take turns them into an MP4.`, 5000);
+    return ctx.toast(takeName ? `${takeName} (frames ${r.from}–${f}) is in Pad takes. ✓ uses it, ✕ drops it.` : `Recorded frames ${r.from}–${f} as keys${r.mic ? ', and your voice as a layer' : ''}. Export take turns them into an MP4.`, 5000);
   }
   micTake.then(m => ctx.saveTake({ in: r.from, out: f }, m ? { path: m.path, fx: pad.micFx || 'profile' } : null))
     .catch(e => ctx.toast('The recording kept its keys, but the video did not save: ' + e.message, 8000))
@@ -314,7 +320,7 @@ function boardCut(which) {
     if (live || rec) {
       const was = { ...(live || ctx.camNow()) }, f = ctx.frame();
       live = { ...was, ...to }; glide = null;
-      if (rec) { if (f > 0) for (const k of CAM) ctx.key('cam.' + k, f - 1, +was[k].toFixed(4), 'hold'); keyAll(f); }
+      if (rec) { if (f > 0) for (const k of CAM) if (was[k] != null) ctx.key('cam.' + k, f - 1, +Number(was[k]).toFixed(4), 'hold'); keyAll(f); }
     } else ctx.whiteboard({ action: which === 'board' ? 'cut_board' : 'cut_presenter', frame: ctx.frame() });
     ctx.toast(which === 'board' ? 'Cut to the board (✕ again cuts back)' : 'Back to Bunny', 1600);
   } catch (e) { ctx.toast(e.message, 3000); }
@@ -338,7 +344,7 @@ function resetPose() {
 }
 function keyAll(f) {
   const pad = padOf(ctx.scene());
-  if (live && pad.recCam !== false) { for (const k of CAM) ctx.key('cam.' + k, f, +live[k].toFixed(4), 'linear'); touched.add('cam'); }
+  if (live && pad.recCam !== false) { const c = director.shown(live, pad); for (const k of CAM) if (c[k] != null) ctx.key('cam.' + k, f, +Number(c[k]).toFixed(4), 'linear'); touched.add('cam'); }
   if (pad.recBody !== false) for (const [id, v] of Object.entries(shown)) { ctx.key(id, f, +Number(v).toFixed(id === 'depth' ? 4 : 2), 'linear'); touched.add(id); }
   if (rec) rec.lastKey = f;
 }
@@ -405,9 +411,17 @@ export function goAngle(i, how) {
   if ((how || pad.angleMove) === 'cut') {
     const was = { ...live }, f = ctx.frame();
     live = { ...live, ...to }; glide = null;
-    if (rec) { if (f > 0) for (const k of CAM) ctx.key('cam.' + k, f - 1, +was[k].toFixed(4), 'hold'); keyAll(f); }
-  } else glide = { from: { ...live }, to, t: 0, dur: 0.8 };
+    if (rec) { if (f > 0) for (const k of CAM) if (was[k] != null) ctx.key('cam.' + k, f - 1, +Number(was[k]).toFixed(4), 'hold'); keyAll(f); }
+  } else glide = { from: { ...live }, to, t: 0, dur: (how || pad.angleMove) === 'whip' ? 0.24 : 0.8, whip: (how || pad.angleMove) === 'whip' };
+  director.reset();
   liveFrame = ctx.frame();
+}
+// a hard cut to a camera (punch in and its cut back): hold the old framing on the frame before
+const camHere = () => { const c = { ...(live || ctx.camNow()) }; for (const k of CAM) if (c[k] != null) c[k] = +Number(c[k]).toFixed(4); return c; };
+function cutCam(cam) {
+  const was = { ...(live || ctx.camNow()) }, f = ctx.frame();
+  live = { ...was, ...cam }; glide = null; liveFrame = f;
+  if (rec) { if (f > 0) for (const k of CAM) if (was[k] != null) ctx.key('cam.' + k, f - 1, +Number(was[k]).toFixed(4), 'hold'); keyAll(f); }
 }
 function nextAngle() {
   const pad = padOf(ctx.scene());
@@ -432,6 +446,11 @@ export function openPadMenu(at = 'modes') {
       onOff('recCam', 'Camera moves', 'key where you fly the camera'),
       onOff('recBody', 'His moves', 'key limbs, walk, faces, gaze'),
       onOff('saveVideo', 'Save a video', 'an MP4 when you stop'),
+      { label: pad0().takeTo === 'direct' ? 'Takes go: main timeline' : 'Takes go: Pad takes', glyph: '☰', sub: '✕ changes it · Pad takes wait for your ✓', run: () => { const q = pad0(); q.takeTo = q.takeTo === 'direct' ? 'stack' : 'direct'; save(q); } },
+      ...(ctx.padTakeList?.() || []).slice(-6).reverse().flatMap(t => [
+        { label: `▶ ${t.name}`, glyph: t.on ? '▶' : '▷', sub: `${t.on ? 'previewing' : 'off'} · frames ${t.start}–${t.end - 1}`, on: t.on, run: () => { ctx.padTakePreview(t.name); } },
+        { label: `✓ Use ${t.name}`, glyph: '✓', sub: 'into the main timeline', run: () => { ctx.padTakeUse(t.name); menuNote(`${t.name} is in the main timeline`); } },
+        { label: `✕ Drop ${t.name}`, glyph: '✕', sub: 'throw it away', run: () => { ctx.padTakeDrop(t.name); menuNote(`${t.name} dropped`); } }]),
       { label: `Record with ${{ create: 'Create', options: 'Options', ps: 'PS', touchpad: 'touchpad hold' }[recordButton(pad0())]}`, glyph: '⏺', sub: '✕ changes it', run: () => { const q = pad0(), l = ['create', 'options', 'ps', 'touchpad']; q.recordBtn = l[(l.indexOf(recordButton(q)) + 1) % l.length]; save(q); } },
     ] },
     { id: 'modes', name: 'Modes', hint: '✕ use this mode · ○ close', tiles: () => MODES.map(([m, n, , arrow]) => ({ label: n, sub: `D-pad ${arrow}`, glyph: { camera: '🎥', arms: '💪', legs: '🦵', torso: '↻', walk: '🚶' }[m], on: mode === m,
@@ -450,7 +469,16 @@ export function openPadMenu(at = 'modes') {
         { label: 'Save this view', glyph: '＋', sub: 'where the camera is now', run: () => { saveAngle(); } },
         ...pad0().angles.map((a, i) => ({ label: `Angle ${i + 1}`, sub: `${Math.round(a.yaw)}° · ${(+a.dist).toFixed(1)} m`, pic: a.pic ? h('img', { src: a.pic, alt: '' }) : null, glyph: a.pic ? null : String(i + 1), on: i === angleIx,
           run: btn => { if (btn === 'square') { deleteAngle(i); menuNote(`Angle ${i + 1} deleted`); return; } goAngle(i); return 'close'; } })),
-        { label: pad0().angleMove === 'cut' ? 'Moves: cut' : 'Moves: eased', glyph: '⇄', sub: 'how Options goes to the next angle', run: () => { const q = pad0(); q.angleMove = q.angleMove === 'cut' ? 'ease' : 'cut'; save(q); } },
+        { label: `Moves: ${{ cut: 'cut', whip: 'whip', ease: 'eased' }[pad0().angleMove] || 'eased'}`, glyph: '⇄', sub: 'how Options goes to the next angle', run: () => { const q = pad0(), l = ['ease', 'cut', 'whip']; q.angleMove = l[(l.indexOf(q.angleMove) + 1) % 3]; save(q); } },
+        ...CAM_MODES.map(([id, name, sub]) => ({ label: name, glyph: { orbit: '◎', fly: '✈', jib: '⤴', rail: '═' }[id], sub, on: pad0().camMode === id, run: () => { const q = pad0(); q.camMode = id; save(q); director.reset(); if (id === 'rail' && !(q.rail?.a && q.rail?.b)) menuNote('Set the rail: put the camera at the start, ✕ "Rail start", then the end, ✕ "Rail end"'); } })),
+        { label: 'Rail start', glyph: 'A', sub: pad0().rail?.a ? 'set · ✕ to set it here again' : 'the camera as it is now', run: () => { const q = pad0(); q.rail = { ...(q.rail || {}), a: camHere() }; save(q); menuNote('Rail start set'); } },
+        { label: 'Rail end', glyph: 'B', sub: pad0().rail?.b ? 'set · ✕ to set it here again' : 'the camera as it is now', run: () => { const q = pad0(); q.rail = { ...(q.rail || {}), b: camHere() }; save(q); director.railU = 1; menuNote('Rail end set. Left stick rides it.'); } },
+        ...WALK_CAMS.map(([id, name]) => ({ label: `Walk: ${name}`, glyph: { still: '■', chase: '↟', track: '⇉' }[id], sub: id === 'chase' ? 'right stick swings around him' : id === 'track' ? 'right stick flips the side' : 'the camera doesn’t follow him', on: (pad0().walkCam || 'still') === id, run: () => { const q = pad0(); q.walkCam = id; save(q); } })),
+        { label: `Lock on: ${pad0().lockOn ? 'on' : 'off'}`, glyph: '⌖', sub: 'the aim stays on his face', on: !!pad0().lockOn, run: () => { const q = pad0(); q.lockOn = !q.lockOn; if (q.lockOn) q.autoFrame = false; save(q); } },
+        { label: `Auto frame: ${pad0().autoFrame ? 'on' : 'off'}`, glyph: '▣', sub: 'keeps him where he is in frame', on: !!pad0().autoFrame, run: () => { const q = pad0(); q.autoFrame = !q.autoFrame; if (q.autoFrame) q.lockOn = false; save(q); director.autoOff = null; } },
+        { label: `Handheld: ${['off', 'light', 'medium', 'strong'][[0, 0.3, 0.6, 1].indexOf(pad0().handheld || 0)] || 'on'}`, glyph: '〰', sub: '✕ for more sway', on: (pad0().handheld || 0) > 0, run: () => { const q = pad0(), l = [0, 0.3, 0.6, 1]; q.handheld = l[(l.indexOf(q.handheld || 0) + 1) % 4]; save(q); } },
+        { label: `Heavy camera: ${pad0().heavy ? 'on' : 'off'}`, glyph: '⚓', sub: 'slow to start, slow to stop', on: !!pad0().heavy, run: () => { const q = pad0(); q.heavy = !q.heavy; save(q); } },
+        ...BEATS.map(([id, name]) => ({ label: `${name}: ${(BEAT_BUTTONS.find(x => x[0] === (pad0().beats?.[id] || 'off')) || BEAT_BUTTONS[0])[1]}`, glyph: { push: '⇲', punch: '⊡', vertigo: '⇿' }[id], sub: 'hold in camera mode · ✕ changes the button', run: () => { const q = pad0(), l = BEAT_BUTTONS.map(x => x[0]); q.beats = { ...q.beats, [id]: l[(l.indexOf(q.beats?.[id] || 'off') + 1) % l.length] }; save(q); } })),
         { label: `Speed ${pad0().camSpeed || 1}×`, glyph: (pad0().camSpeed || 1) < 1 ? '🐢' : (pad0().camSpeed || 1) > 1 ? '🐇' : '•', sub: '✕ next speed: how fast the sticks fly it', run: () => { cycleCamSpeed(); } },
         { label: `Crane: ${{ R: 'R1 up · R2 down', L: 'L1 up · L2 down', off: 'off' }[pad0().crane || 'R']}`, glyph: '⇅', sub: 'camera straight up / down', run: () => { const q = pad0(), l = ['R', 'L', 'off']; q.crane = l[(l.indexOf(q.crane || 'R') + 1) % 3]; save(q); } }] },
     { id: 'stage', name: 'Stage', hint: '✕ do it · ○ close', tiles: () => {
@@ -514,7 +542,7 @@ export function padTick(now) {
   // stick pressed in = slow and eased; on its own = swift. Both pressed together: reset the pose.
   const slowL = b[BTN.L3], slowR = b[BTN.R3];
   if (b[BTN.L3] && b[BTN.R3] && (down(BTN.L3) || down(BTN.R3))) resetPose();
-  const tauL = slowL ? pad.slow : pad.swift, tauR = slowR ? pad.slow : pad.swift, kL = slowL ? 0.35 : 1, kR = slowR ? 0.35 : 1;
+  let tauL = slowL ? pad.slow : pad.swift, tauR = slowR ? pad.slow : pad.swift, kL = slowL ? 0.35 : 1, kR = slowR ? 0.35 : 1;
   // D-pad: what the sticks drive (↓ twice: walk)
   if (down(BTN.left)) { if (mode === 'camera') cycleCamSpeed(); else setPadMode('camera'); }
   if (down(BTN.up)) setPadMode('arms');
@@ -523,14 +551,20 @@ export function padTick(now) {
   if (!rec && listeners.size) for (const [btn, key] of [['L1', 'L1'], ['L2', 'L2'], ['R1', 'R1'], ['R2', 'R2'], ['triangle', 'triangle'], ['circle', 'circle'], ['cross', 'cross'], ['square', 'square'], ['options', 'options'], ['create', 'create'], ['touchpad', 'touchpad'], ['L3', 'lstick'], ['R3', 'rstick'], ['up', 'dpad'], ['down', 'dpad'], ['left', 'dpad'], ['right', 'dpad']])
     if (down(BTN[btn]) && inspect !== key) { padInspect(key); break; }   // the Pad tab follows the button you press
   let walkIn = null, leanIn = null;
-  if (mode === 'camera') {
+  const heavy = pad.heavy ? 2.6 : 1;
+  const cp = mode === 'camera' ? craneOf(pad) : null, craneV = cp ? (g.buttons[BTN[cp + '1']]?.value || (b[BTN[cp + '1']] ? 1 : 0)) - (g.buttons[BTN[cp + '2']]?.value || (b[BTN[cp + '2']] ? 1 : 0)) : 0;
+  if (mode === 'camera' && pad.camMode !== 'orbit' && !(pad.camMode === 'rail' && !(pad.rail?.a && pad.rail?.b))) {
+    // fly, jib and rail: pad-camera.js drives the camera; the crane pair still lifts it straight up / down (fly) or in orbit terms
+    for (const key of Object.keys(vel)) vel[key] = approach(vel[key], 0, dt, 0.1);
+    if (pad.camMode !== 'fly') vel.crane = approach(vel.crane, craneV * 0.5 * k, dt, 0.25 * heavy);
+  } else if (mode === 'camera') {
+    tauL *= heavy; tauR *= heavy;
     vel.yaw = approach(vel.yaw, ax.lx * 60 * k * kL, dt, tauL * 3);
     vel.pitch = approach(vel.pitch, ax.ly * 30 * k * kL, dt, tauL * 3);
     vel.dolly = approach(vel.dolly, -ax.ry * 0.7 * k * kR, dt, tauR * 3);
     vel.slide = approach(vel.slide, ax.rx * 0.6 * k * kR, dt, tauR * 3);
     // crane: straight up / down (the camera and its aim rise together), on the shoulder pair picked in the Pad tab
-    const cp = craneOf(pad), up = cp ? (g.buttons[BTN[cp + '1']]?.value || (b[BTN[cp + '1']] ? 1 : 0)) : 0, dn = cp ? (g.buttons[BTN[cp + '2']]?.value || (b[BTN[cp + '2']] ? 1 : 0)) : 0;
-    vel.crane = approach(vel.crane, (up - dn) * 0.5 * k * (slowL || slowR ? 0.35 : 1), dt, 0.25);
+    vel.crane = approach(vel.crane, craneV * 0.5 * k * (slowL || slowR ? 0.35 : 1), dt, 0.25 * heavy);
   } else if (mode === 'walk') {
     for (const key of Object.keys(vel)) vel[key] = approach(vel[key], 0, dt, 0.1);
     walkIn = { lx: ax.lx, ly: ax.ly, slow: slowL ? 0.4 : 1 };
@@ -555,12 +589,30 @@ export function padTick(now) {
     }
   }
   const moving = Math.abs(vel.yaw) + Math.abs(vel.pitch) * 2 + Math.abs(vel.dolly) * 60 + Math.abs(vel.slide) * 60 + Math.abs(vel.crane) * 60 > 0.05;
-  if ((moving || glide) && !live) live = ctx.camNow();
+  // camera beats (held shape buttons in camera mode) and the shot ladder (tap R3 tighter, L3 wider)
+  if (mode === 'camera') {
+    for (const [kind] of BEATS) {
+      const btn = pad.beats?.[kind]; if (!btn || btn === 'off' || BTN[btn] == null) continue;
+      if (down(BTN[btn])) { live = live || ctx.camNow(); glide = null; const cut = director.beatDown(kind, live, (sz, from) => CP.shotFor?.(sz, from)); if (cut) cutCam(cut); liveFrame = ctx.frame(); }
+      if (up(BTN[btn])) { const back = live && director.beatUp(kind, live); if (back) cutCam(back); }
+    }
+    for (const [btn, dir] of [['R3', 1], ['L3', -1]]) {
+      if (down(BTN[btn])) stickTap[btn] = now;
+      if (up(BTN[btn]) && stickTap[btn] && now - stickTap[btn] < 260 && !b[BTN[btn === 'R3' ? 'L3' : 'R3']]) {
+        live = live || ctx.camNow();
+        const r = director.ladderStep(live, dir, (sz, from) => CP.shotFor?.(sz, from));
+        if (r.cam) { glide = { from: { ...live }, to: Object.fromEntries(CAM.map(c => [c, r.cam[c] ?? live[c]])), t: 0, dur: 0.7 }; ctx.toast(r.name, 900); }
+        stickTap[btn] = 0;
+      }
+    }
+  }
+  const directed = (mode === 'camera' && pad.camMode !== 'orbit') || (mode === 'walk' && pad.walkCam && pad.walkCam !== 'still') || pad.lockOn || pad.autoFrame || director.beat || pad.handheld > 0;
+  if ((moving || glide || (directed && (ctx.playing() || rec || Math.abs(ax.lx) + Math.abs(ax.ly) + Math.abs(ax.rx) + Math.abs(ax.ry) + Math.abs(craneV) > 0 || director.beat))) && !live) live = ctx.camNow();
   if (live) {
     if (glide) {   // easing to a saved angle
       glide.t = Math.min(1, glide.t + dt / glide.dur);
-      const e = glide.t < 0.5 ? 4 * glide.t ** 3 : 1 - (-2 * glide.t + 2) ** 3 / 2;
-      for (const c of CAM) live[c] = glide.from[c] + (glide.to[c] - glide.from[c]) * e;
+      const e = glide.whip ? 1 - (1 - glide.t) ** 4 : glide.t < 0.5 ? 4 * glide.t ** 3 : 1 - (-2 * glide.t + 2) ** 3 / 2;
+      for (const c of CAM) if (glide.from[c] != null && glide.to[c] != null) live[c] = c === 'yaw' ? glide.from.yaw + (((glide.to.yaw - glide.from.yaw + 180) % 360 + 360) % 360 - 180) * e : glide.from[c] + (glide.to[c] - glide.from[c]) * e;
       if (glide.t >= 1) glide = null;
     }
     live.yaw += vel.yaw * dt;
@@ -569,6 +621,10 @@ export function padTick(now) {
     const r = live.yaw * Math.PI / 180, s = vel.slide * dt * live.dist / 3;
     live.tx += Math.cos(r) * s; live.ty += Math.sin(r) * s;
     live.tz = Math.max(-0.5, Math.min(10, live.tz + vel.crane * dt));
+    if (!glide) {
+      const him = (pad.lockOn || pad.autoFrame || (mode === 'walk' && pad.walkCam !== 'still')) ? CP.bunnyEye?.() : null;
+      director.tick(live, dt, { ax, crane: craneV * 0.6 * k, slow: slowL || slowR ? 0.35 : 1, k, mode }, him, pad);
+    }
     liveFrame = ctx.frame();
   }
   // record: Create by default (Options, PS or a long touchpad click if chosen). The touchpad click goes to the gesture reader: back to the camera
@@ -579,7 +635,8 @@ export function padTick(now) {
   if (up(BTN.touchpad)) { if (rb === 'touchpad' && now - clickAt > 600) toggleRecord(); else touchGest.press(false); }
   const crane = mode === 'camera' ? craneOf(pad) : null;   // in camera mode the crane pair moves the camera, not his face
   for (const [slot] of FACE_SLOTS) { if (crane && slot[0] === crane) continue; if (down(BTN[slot])) pressFace(slot); else if (up(BTN[slot])) releaseFace(); }
-  for (const [slot] of PRESET_SLOTS) if (down(BTN[slot])) runShape(slot);
+  const beatBtns = mode === 'camera' ? new Set(Object.values(pad.beats || {})) : new Set();
+  for (const [slot] of PRESET_SLOTS) if (down(BTN[slot]) && !beatBtns.has(slot)) runShape(slot);
   compose(dt, { walkIn, leanIn });
   // while recording: key every few frames, replacing the old keys of what the controller moved
   if (rec) {
@@ -654,13 +711,15 @@ export function legendRows() {
   if (menuOpen()) return [['D-pad / L-stick', 'move'], ['✕', 'choose'], ['△', 'pin (faces: shoulder, motions: △)'], ['□', 'delete (angles)'], ['L1 R1', 'page'], ['L2 R2', 'group'], ['○', 'close']];
   const faces = FACE_SLOTS.filter(([k]) => !(mode === 'camera' && craneOf(pad) === k[0])).map(([k]) => `${k} ${(pad.faces[k] || '—').replace(/^\d+\s*/, '')}`).join(' · ');
   const modeRows = {
-    camera: [['← again', `speed ${pad.camSpeed || 1}×`], ['L-stick', 'orbit'], ['R-stick', '↑↓ push in · ←→ slide'], ...(craneOf(pad) ? [[`${craneOf(pad)}1 / ${craneOf(pad)}2`, 'camera straight up / down']] : []), ['L3 / R3 held', 'slow, eased']],
+    camera: [['← again', `speed ${pad.camSpeed || 1}×`], ...({ fly: [['L-stick', 'fly'], ['R-stick', 'aim']], jib: [['R-stick', 'lift / swing the jib'], ['L-stick', 'roll the base']], rail: pad.rail?.a && pad.rail?.b ? [['L-stick', 'ride the rail']] : [['Rail', 'set start and end in the menu']] }[pad.camMode] || [['L-stick', 'orbit'], ['R-stick', '↑↓ push in · ←→ slide']]),
+      ...BEATS.filter(([id]) => pad.beats?.[id] && pad.beats[id] !== 'off').map(([id, name]) => [{ triangle: '△', square: '□', circle: '○', cross: '✕' }[pad.beats[id]] + ' held', name.toLowerCase()]), ['R3 / L3 tap', 'tighter / wider'], ...(craneOf(pad) ? [[`${craneOf(pad)}1 / ${craneOf(pad)}2`, 'camera straight up / down']] : []), ['L3 / R3 held', 'slow, eased']],
     arms: [['L-stick', 'left arm'], ['R-stick', 'right arm'], ['L3 / R3 held', 'slow']],
     legs: [['L-stick', 'left leg'], ['R-stick', 'right leg'], ['↓ again', 'walk mode']],
     torso: [['L-stick', '←→ twist (body turns past the waist) · ↑↓ bow'], ['R-stick', 'lean, foot planted']],
-    walk: [['L-stick', 'walk (↑ away from camera)'], ['L3 held', 'walk slowly'], ['↓', 'back to legs']],
+    walk: [['L-stick', 'walk (↑ away from camera)'], ...(pad.walkCam === 'chase' ? [['R-stick', 'swing the camera round him']] : pad.walkCam === 'track' ? [['R-stick', 'flip the camera side']] : []), ['L3 held', 'walk slowly'], ['↓', 'back to legs']],
   }[mode];
-  return [['D-pad', '← camera ↑ arms ↓ legs/walk → torso'], ...modeRows, ['Faces', faces], ['△', clipName(pad) || 'pick a motion'], ['○', 'board: next part'], ['✕', 'board ⇄ Bunny'], ['□', 'podcast on/off'],
+  const beatOn = mode === 'camera' ? new Set(Object.values(pad.beats || {})) : new Set();
+  return [['D-pad', '← camera ↑ arms ↓ legs/walk → torso'], ...modeRows, ['Faces', faces], ...[['triangle', '△', clipName(pad) || 'pick a motion'], ['circle', '○', 'board: next part'], ['cross', '✕', 'board ⇄ Bunny'], ['square', '□', 'podcast on/off']].filter(([k]) => !beatOn.has(k)).map(([, g, t]) => [g, t]),
     ['Touchpad', 'eyes · click: to camera'], [ab, `next angle · hold: menu`], [rb, rec ? 'stop' : 'record'], ...(rec ? [['Menu › Record', rec.paused ? 'resume' : 'pause']] : []), ['L3+R3', 'reset pose']];
 }
 const clipName = pad => ctx.motions().find(r => r.id === pad.quickMotion)?.name;

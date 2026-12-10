@@ -397,3 +397,17 @@ body.pad-rec #hud{visibility:hidden}
 /* the button guide along the bottom of the Canvas panel */
 .pad-legend{position:absolute;left:8px;right:8px;bottom:6px;z-index:5;display:flex;flex-wrap:wrap;gap:4px 12px;padding:5px 9px;background:#1F1F1D;color:#F3D08E;font:600 11px system-ui;border-radius:3px;pointer-events:none;opacity:.92}
 .pad-legend b{color:#E0A64B;font-weight:800}
+/* held values: one bar per run of equal keys */
+#tracks .hold-bar{position:absolute;top:4px;height:13px;box-sizing:border-box;border:1.5px solid var(--fg);border-radius:7px;background:color-mix(in srgb,var(--fg) 22%,transparent);cursor:grab;overflow:hidden;font-size:9px;font-weight:800;line-height:10px;padding:0 6px;white-space:nowrap;color:var(--fg)}
+#tracks .hold-bar.sel,#tracks .hold-bar:focus-visible{background:var(--fg);color:var(--bg);outline:none}
+#tracks .hold-bar:active{cursor:grabbing}
+/* Pad takes: their own mustard section; a take is previewed until it is used (✓) or dropped (✕) */
+#tracks .pad-takes-head .tname,#tracks .pad-takes-head .lane{background:#E0A64B;color:#1F1F1D}
+#tracks .pad-take-row .tname{background:#F3D08E;color:#1F1F1D;display:flex;gap:4px;align-items:center}
+#tracks .pad-take-row .tname button{font-size:10px;padding:0 5px;min-height:18px;border:1.5px solid #1F1F1D;background:#F3D08E;color:#1F1F1D;border-radius:5px}
+#tracks .pad-take-row .tname button.on{background:#1F1F1D;color:#F3D08E}
+#tracks .pad-take-row .lane{background:color-mix(in srgb,#E0A64B 30%,transparent)}
+#tracks .block.pad-take{background:#E0A64B;color:#1F1F1D;border:2px solid #1F1F1D}
+#tracks .block.pad-take.off{background:#F3D08E;opacity:.7}
+#tracks.pad-editing .lane{background:color-mix(in srgb,#E0A64B 16%,transparent)}
+#tracks.pad-editing .ruler .tname{background:#E0A64B;color:#1F1F1D}

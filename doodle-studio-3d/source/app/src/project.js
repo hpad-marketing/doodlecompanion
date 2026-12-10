@@ -293,7 +293,7 @@ export function toBridgeShot(project, allIds, faceNames, character, stage = {}, 
     shot: project.label || project.code || 'Shot',
     character: project.timelineName || project.timelineNames?.['group:bunny'],
     names: project.timelineNames || {},
-    layers: (project.layers || []).map(({ name, on, weight, tracks, take }) => ({ name, on, weight, tracks, ...(take ? { take } : {}) })),
+    layers: (project.layers || []).filter(L => !L.pending).map(({ name, on, weight, tracks, take }) => ({ name, on, weight, tracks, ...(take ? { take } : {}) })),
     screenDrawings: (project.drawings || []).filter(d => !drawingIds.has(d.id)),
   };
   const gaps = hiddenSpans(project, project.length);

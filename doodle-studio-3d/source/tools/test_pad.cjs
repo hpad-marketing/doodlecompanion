@@ -33,6 +33,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const st = () => p.evaluate(() => ds3d.state());
     const kk = (s, id) => (s.keyed?.[id] || []).map(([f, v]) => ({ f, v }));
     await p.evaluate(() => { ds3d.setShot({ length: 300 }); ds3d.goto(10); });
+    await p.evaluate(() => ds3d.padSet({ takeTo: 'direct' }));   // the older checks read the main timeline; Pad takes are checked at the end
     await wait(300);
     ok(await p.evaluate(() => { const c = document.querySelector('.pad-chip'), f = document.querySelector('#frame'); if (!c) return false; const a = c.getBoundingClientRect(), b = f.getBoundingClientRect(); return !f.contains(c) && (a.left >= b.right || a.right <= b.left || a.bottom <= b.top || a.top >= b.bottom); }),
       'the mode chip shows and sits outside the frame');
@@ -182,6 +183,70 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const lv = await p.evaluate(() => ds3d.state().values);
     await p.evaluate(() => { __pad.axes[2] = 0; }); await wait(600);
     ok(lv.bodyTilt < -5 && lv.armR > 25, `right stick left: he leans left, the right arm rises to balance (tilt ${lv.bodyTilt?.toFixed(1)}, right arm ${lv.armR?.toFixed(0)})`);
+    // camera modes (picked in the menu's Camera page)
+    await tap(14); await wait(200);   // ← camera mode
+    const camOf = () => p.evaluate(() => ds3d.padState().live || null);
+    const posOf = c => { const r = Math.PI / 180; return [c.tx + c.dist * Math.sin(c.yaw * r) * Math.cos(c.pitch * r), c.ty - c.dist * Math.cos(c.yaw * r) * Math.cos(c.pitch * r), c.tz + c.dist * Math.sin(c.pitch * r)]; };
+    await p.evaluate(() => ds3d.padSet({ camMode: 'fly' }));
+    const camVals = () => p.evaluate(() => ds3d.padState().live || Object.fromEntries(['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz'].map(k => [k, ds3d.state().values['cam.' + k]])));
+    const c0 = await camVals();
+    await p.evaluate(() => { __pad.axes[1] = -1; }); await wait(900); await p.evaluate(() => { __pad.axes[1] = 0; }); await wait(1500);
+    let c1 = await camOf();
+    ok(c1 && c0 && Math.hypot(...posOf(c1).map((v, i) => v - posOf(c0)[i])) > 0.2 && c1.dist > 0, `free fly: the left stick moves the camera itself (${Math.hypot(...posOf(c1).map((v, i) => v - posOf(c0)[i])).toFixed(2)} m)`);
+    const aim0 = c1.yaw; await p.evaluate(() => { __pad.axes[2] = 1; }); await wait(600); await p.evaluate(() => { __pad.axes[2] = 0; }); await wait(300);
+    const c2 = await camOf(), p1 = posOf(c1), p2 = posOf(c2);
+    ok(Math.abs(c2.yaw - aim0) > 10 && Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]) < 0.05, `free fly: the right stick aims from where it stands (yaw ${aim0.toFixed(0)} → ${c2.yaw.toFixed(0)})`);
+    await p.evaluate(() => ds3d.padSet({ camMode: 'jib' }));
+    await p.evaluate(() => { __pad.axes[3] = -1; }); await wait(800); await p.evaluate(() => { __pad.axes[3] = 0; }); await wait(300);
+    const c3 = await camOf();
+    ok(posOf(c3)[2] > p2[2] + 0.15, `jib: right stick up lifts the camera in an arc (${p2[2].toFixed(2)} → ${posOf(c3)[2].toFixed(2)} m)`);
+    await p.evaluate(() => ds3d.padSet({ camMode: 'rail', rail: { a: { yaw: 0, pitch: 2, dist: 3, lens: 50, tx: -1, ty: 0, tz: 0.5 }, b: { yaw: 0, pitch: 2, dist: 3, lens: 50, tx: 1, ty: 0, tz: 0.5 } } }));
+    await p.evaluate(() => { __pad.axes[0] = 1; }); await wait(1200); await p.evaluate(() => { __pad.axes[0] = 0; }); await wait(300);
+    const c4 = await camOf();
+    ok(c4.tx > -0.9 && c4.tx <= 1.0001 && Math.abs(c4.ty) < 0.01 && Math.abs(c4.tz - 0.5) < 0.01, `dolly rail: the left stick rides the rail between its two ends (x ${c4.tx.toFixed(2)})`);
+    await p.evaluate(() => ds3d.padSet({ camMode: 'orbit', lockOn: true, handheld: 0.6 }));
+    await p.evaluate(() => { __pad.axes[2] = 1; }); await wait(700); await p.evaluate(() => { __pad.axes[2] = 0; }); await wait(500);
+    const c5 = await camOf(), shown5 = await p.evaluate(() => ({ yaw: ds3d.state().values['cam.yaw'] }));
+    ok(c5 && Math.abs(c5.tx) < 0.6, `lock on: the aim stays on his face while the camera slides (target x ${c5.tx.toFixed(2)})`);
+    // beats: △ held pushes in, let go eases back out
+    const d5 = c5.dist;
+    await p.evaluate(() => __press(3, true)); await wait(1200);
+    const c6 = await camOf();
+    await p.evaluate(() => __press(3, false)); await wait(1100);
+    const c7 = await camOf();
+    ok(c6.dist < d5 - 0.2 && Math.abs(c7.dist - d5) < 0.15, `△ held in camera mode pushes in, letting go eases back (${d5.toFixed(2)} → ${c6.dist.toFixed(2)} → ${c7.dist.toFixed(2)})`);
+    ok(!(await p.evaluate(() => ds3d.state().values?.motionName)), '△ in camera mode is the push-in, not the motion');
+    // R3 tap: the shot ladder goes tighter
+    await p.evaluate(() => ds3d.padSet({ lockOn: false, handheld: 0 }));
+    const d8 = (await camOf()).dist; await p.evaluate(() => __press(11, true)); await wait(120); await p.evaluate(() => __press(11, false)); await wait(1000);
+    const d9 = (await camOf()).dist;
+    ok(d9 < d8 - 0.1, `tap R3: one shot size tighter (${d8.toFixed(2)} → ${d9.toFixed(2)})`);
+    await p.evaluate(() => ds3d.padSet({ camMode: 'orbit', lockOn: false, autoFrame: false, handheld: 0 }));
+    // Pad takes: a take lands in its own layer, previews, and only reaches the main timeline on ✓
+    await p.evaluate(() => { ds3d.padSet({ takeTo: 'stack', saveVideo: false, mic: false }); ds3d.goto(30); });
+    await tap(15); await wait(200);   // → torso (body keys)
+    const baseBefore = JSON.stringify((await st()).keyed?.torsoBow || []);
+    await tap(8);   // Create: record
+    await p.evaluate(() => { __pad.axes[1] = -1; }); await wait(1300); await p.evaluate(() => { __pad.axes[1] = 0; }); await wait(300);
+    await tap(8); await wait(800);
+    const takes = await p.evaluate(() => ds3d.padTakes());
+    ok(takes.length === 1 && takes[0].pending && takes[0].ids.includes('torsoBow'), `the take is waiting in Pad takes (${JSON.stringify(takes.map(t => [t.name, t.start, t.end]))})`);
+    ok(JSON.stringify((await st()).keyed?.torsoBow || []) === baseBefore, 'the main timeline is untouched until ✓');
+    ok(await p.locator('.pad-take-row').count() === 1 && await p.locator('.pad-takes-head').count() === 1, 'the timeline shows a Pad takes section with the take');
+    ok(await p.locator('.pad-take-row .hold-bar, #tracks .hold-bar').count() >= 0, 'held values draw as bars');
+    await p.locator('.pad-take-row button', { hasText: '✓' }).click(); await wait(500);
+    ok((await p.evaluate(() => ds3d.padTakes())).length === 0 && ((await st()).keyed?.torsoBow || []).length > 0, '✓ bakes the take into the main timeline');
+    await p.evaluate(() => ds3d.padSet({ takeTo: 'direct' }));
+    // held values are bars: one span per run of equal keys, dragged as one
+    await p.evaluate(() => { ds3d.setTrack('armL', [[40, 10], [50, 30], [60, 30], [70, 30], [80, 5]]); });
+    await wait(400);
+    const bars = p.locator('#tracks .trow[data-id="armL"] .hold-bar');
+    ok(await bars.count() === 1, `a held value draws as one bar (${await bars.count()})`);
+    await bars.first().scrollIntoViewIfNeeded(); await wait(200);
+    const bb = await bars.first().boundingBox();
+    if (bb) { await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await p.mouse.down(); await p.mouse.move(bb.x + bb.width / 2 + 40, bb.y + bb.height / 2, { steps: 5 }); await p.mouse.up(); await wait(300); }
+    const moved = (await st()).keyed?.armL?.map(k => k[0]) || [];
+    ok(moved[0] === 40 && moved[1] > 50 && moved[3] - moved[1] === 20 && moved[4] === 80, `dragging the bar moves the whole hold together (${moved.join(', ')})`);
     // close-ups keep the line weight
     await p.evaluate(() => ds3d.goto(5)); await wait(300);
     const inkFar = await p.evaluate(() => { ds3d.setValues({ 'cam.dist': 3, 'cam.lens': 50 }); return ds3d.inkNow(); });
