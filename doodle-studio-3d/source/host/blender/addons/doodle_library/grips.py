@@ -447,6 +447,11 @@ def _search(kind, side, hf, A, local, samp, upright, body, budget=5000, reach_k=
     reach = _reach(side) * reach_k
     P = _grip_point(kind, hf)
     spots = []
+    if _LIFT[0]:  # held up in front of his chest, where the camera sees it (a phone held out, a mug raised)
+        # his head overhangs his chest and his arms are short, so most of these are held out in front of his tummy
+        for f, o, dn in ((1.0, 0.1, 0.55), (1.0, 0.25, 0.5), (1.0, 0.1, 0.75), (1.0, 0.3, 0.3), (0.9, 0.45, 0.6),
+                         (1.0, 0.3, 0.15), (0.7, 0.5, 0.8), (0.8, 0.6, 0.35), (0.6, 0.7, 0.25)):
+            spots.append(sh + (out * o + fwd * f - up * dn).normalized() * reach)
     for f in (0.35, 0.6, 0.15, 0.0):
         for dn in (0.55, 0.3, 0.8, 1.2):
             spots.append(sh + (out + fwd * f - up * dn).normalized() * reach)
@@ -509,7 +514,18 @@ def _search(kind, side, hf, A, local, samp, upright, body, budget=5000, reach_k=
     return best
 
 
-def attach(ob, side=None, pose=True, frame=None, check=True, force_kind=None):
+_LIFT = [False]   # set by attach(lift=True): try spots in front of his chest first
+
+
+def attach(ob, side=None, pose=True, frame=None, check=True, force_kind=None, lift=False):
+    _LIFT[0] = bool(lift)
+    try:
+        return _attach(ob, side, pose, frame, check, force_kind)
+    finally:
+        _LIFT[0] = False
+
+
+def _attach(ob, side=None, pose=True, frame=None, check=True, force_kind=None):
     """Hold `ob`, then look again from the pose the arm ended in: moving the arm moves his
     sleeve, so a spot that was clear before the arm moved can be blocked after. Up to three
     looks; the cleanest one is kept."""
@@ -620,7 +636,7 @@ def _attach_once(ob, side=None, pose=True, frame=None, check=True, force_kind=No
             best = alt
     kind, Rp, Rb, H = best['kind'], best['Rp'], best['Rb'], best['H']
     if os.environ.get('DSL_DEBUG'):
-        print('GRIPDBG search', ob.name, 'clip', best['clip'], 'yaw', best['yaw'], 'lean', best['lean'], 'kind', kind)
+        print('GRIPDBG search', ob.name, 'clip', best['clip'], 'yaw', best['yaw'], 'lean', best['lean'], 'kind', kind, 'lift', _LIFT[0], 'H', tuple(round(x, 3) for x in best['H']), 'sh', tuple(round(x, 3) for x in _shoulder(side)))
     _set_ik(arm, side, 1.0, frame)
     for k in (0.9, 0.82, 0.74):
         _pose_ik_hand(arm, side, hf, Matrix.Translation(H) @ Rb.to_4x4(), frame)
@@ -740,6 +756,45 @@ def _set_ik(arm, side, value, frame):
         except Exception:
             pass
     bpy.context.view_layer.update()
+
+
+def hold_window(sides, f, until, ease=4):
+    """Keep a grip only from frame f to `until`: the IK hand holds the spot the grip found, and the
+    arm eases into IK just before f and back to its own (Doodle Studio) angles just after `until`."""
+    arm = rig()
+    if arm is None:
+        return
+    owner, _ = _arm_ik_owner(arm)
+    sc = bpy.context.scene
+    keep = sc.frame_current
+    for side in ('R', 'L'):
+        prop = 'arm_ik.' + side
+        if side not in sides:
+            # a two-hand try may have switched the other arm to IK at f: it stays on its own angles
+            if _set_prop(owner, prop, 0.0):
+                owner.keyframe_insert('["%s"]' % prop, frame=f)
+            continue
+        pb = arm.pose.bones.get('hand_ik.' + side)
+        if pb is not None:
+            # the per-frame pose pass keyed this control on every frame before the props came in:
+            # inside the hold only the grip's key counts
+            ad = arm.animation_data
+            from .motions import action_curves  # 5.x has no Action.fcurves
+            for fc in (action_curves(ad.action) if ad and ad.action else []):
+                if fc.data_path.startswith('pose.bones["%s"]' % pb.name):
+                    kps = fc.keyframe_points
+                    for i in reversed(range(len(kps))):
+                        if f < kps[i].co.x <= until + 1:
+                            kps.remove(kps[i], fast=True)
+                    fc.update()
+            sc.frame_set(f)
+            rp = {'QUATERNION': 'rotation_quaternion', 'AXIS_ANGLE': 'rotation_axis_angle'}.get(pb.rotation_mode, 'rotation_euler')
+            pb.keyframe_insert('location', frame=until + 1, group=pb.name)
+            pb.keyframe_insert(rp, frame=until + 1, group=pb.name)
+        for fr, v in ((f - ease, 0.0), (f, 1.0), (until + 1, 1.0), (until + 1 + ease, 0.0)):
+            _set_prop(owner, prop, v)
+            owner.keyframe_insert('["%s"]' % prop, frame=fr)
+    sc.frame_set(keep)
 
 
 def _pose_ik_hand(arm, side, hf, want, frame):
